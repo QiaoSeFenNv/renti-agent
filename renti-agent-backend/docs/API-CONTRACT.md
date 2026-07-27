@@ -46,6 +46,7 @@
 | POST | /api/recommendations/search | 基于 Requirement 的启发式推荐 top3 + markers | services/recommendations.py |
 | POST | /api/search/map-intent | 核心：自然语言/地图点击 → 意图解析+周边房源推荐+markers+toolTrace（记 history/audit/interaction） | services/map_intent.py |
 | POST | /api/search/map-target | 仅定位不搜房（center+pois） | services/map_intent.py |
+| GET | /api/listings/latest?city=&limit= | 最新采集在架房源（publishedAt 倒序，默认 100 条/上限 200；地图工作台首屏默认全量展示） | 新增（2026-07-15） |
 | GET | /api/listings/{listingId} | 房源详情（含 PropertyDetail 结构） | services/listing_ingestion.py `published_listing_detail_payload` |
 | POST | /api/listings/{listingId}/detail-analysis | 房源深度分析（缓存+LLM/规则） | services/property_analysis.py |
 
@@ -102,6 +103,7 @@
 | PUT | /api/admin/listing-ingestion/crawler-schedules/{pluginId} | 更新调度 | 同上 |
 | POST | /api/admin/listing-ingestion/crawler-schedules/run-due | 触发到期任务 | 同上 |
 | POST | /api/admin/listing-ingestion/import | 手动导入房源 JSON | services/listing_ingestion.py |
+| POST | /api/admin/listing-ingestion/enrich-images | 存量房源相册回填（详情页补图，单批默认 40 条，可反复调用） | 新增（2026-07-17） |
 | POST | /api/admin/listing-ingestion/crawl/lianjia-shanghai | 链家上海爬取 | services/listing_crawlers.py |
 | GET | /api/admin/listing-ingestion/candidates?status=&limit=&page= | 候选列表 | services/listing_ingestion.py |
 | POST | /api/admin/listing-ingestion/candidates/{id}/approve\|reject | 审核 | 同上 |

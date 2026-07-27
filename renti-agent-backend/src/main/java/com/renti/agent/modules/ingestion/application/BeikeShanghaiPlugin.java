@@ -62,6 +62,8 @@ public class BeikeShanghaiPlugin implements CrawlerPlugin {
                 "pages", 2,
                 "limit", 120,
                 "districts", "",
+                "requestDelayMs", 8_000,
+                "detailDelayMs", 3_500,
                 "cleanupMissing", false);
     }
 

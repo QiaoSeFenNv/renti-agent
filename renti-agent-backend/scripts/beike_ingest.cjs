@@ -20,6 +20,7 @@
 
 const path = require('path')
 const fs = require('fs')
+const { boundedDelayMs, accessRestrictionReason } = require('./lib/crawler_common.cjs')
 
 // --------------------------------------------------------------------------- puppeteer 解析
 
@@ -181,9 +182,56 @@ function extractCardsInPage() {
   return rows
 }
 
+// --------------------------------------------------------------------------- 详情页补图
+
+/**
+ * 列表页只有 1-3 张缩略图；对图片偏少的房源逐个访问详情页抓相册（上限 detailImages 条，
+ * 每条最多 15 张），限速随机延时控制反爬风险。普通失败仅记日志；访问限制会终止整次采集。
+ */
+async function enrichDetailImages(page, items, detailImages, detailDelayMs) {
+  if (detailImages <= 0) return null
+  const targets = items.filter((it) => (it.images || []).length < 4 && it.url).slice(0, detailImages)
+  if (targets.length === 0) return null
+  log('[beike_ingest] 详情页补图：' + targets.length + ' 条')
+  for (const it of targets) {
+    try {
+      await page.goto(it.url, { waitUntil: 'domcontentloaded', timeout: 40000 })
+      await sleep(jitter(900, 1500))
+      const diag = await page.evaluate(() => ({
+        title: document.title,
+        bodyText: document.body ? document.body.innerText.slice(0, 4000) : '',
+      }))
+      const restriction = accessRestrictionReason(diag)
+      if (restriction) {
+        log('[beike_ingest] 详情页触发访问限制，停止补图：' + restriction)
+        return { url: it.url, reason: restriction }
+      }
+      const gallery = await page.evaluate(() => {
+        const urls = []
+        for (const img of document.querySelectorAll('img')) {
+          const src = img.getAttribute('data-src') || img.getAttribute('src') || ''
+          if (/^https?:/.test(src) && /ljcdn\.com\/lease-image/.test(src) && !urls.includes(src)) urls.push(src)
+          if (urls.length >= 15) break
+        }
+        return urls
+      })
+      if (gallery.length > 0) {
+        const merged = [...gallery]
+        for (const old of it.images || []) if (!merged.includes(old)) merged.push(old)
+        it.images = merged.slice(0, 15)
+        it.image = it.images[0]
+      }
+    } catch (err) {
+      log('[beike_ingest] 详情补图失败 ' + it.url + '：' + err.message)
+    }
+    await sleep(jitter(detailDelayMs, detailDelayMs + Math.max(1000, Math.round(detailDelayMs / 2))))
+  }
+  return null
+}
+
 // --------------------------------------------------------------------------- 抓取主流程
 
-async function crawl(cfg, entryUrls, maxPages, limit, noProxy) {
+async function crawl(cfg, entryUrls, maxPages, limit, noProxy, detailImages, requestDelayMs, detailDelayMs) {
   const puppeteer = resolvePuppeteer()
   const chrome = resolveChrome()
   const proxy = noProxy ? '' : (process.env.CRAWLER_PROXY || 'http://127.0.0.1:7897')
@@ -229,10 +277,19 @@ async function crawl(cfg, entryUrls, maxPages, limit, noProxy) {
           await page
             .waitForSelector('.content__list--item', { timeout: 15000 })
             .catch(() => {})
+          const diag = await page.evaluate(() => ({
+            title: document.title,
+            bodyText: document.body ? document.body.innerText.slice(0, 4000) : '',
+          }))
+          const restriction = accessRestrictionReason(diag)
+          if (restriction) {
+            errors.push(url + ': access_restricted_' + restriction)
+            log('[beike_ingest] 访问限制 @ ' + url + '：' + restriction + '，停止本次采集')
+            return { items, errors }
+          }
           const rows = await page.evaluate(extractCardsInPage)
           if (rows.length === 0) {
-            const diag = await page.evaluate(() => ({ title: document.title, bodyLen: document.body ? document.body.innerText.length : 0 }))
-            log('[beike_ingest] 0 卡片 @ ' + url + ' title="' + diag.title + '" bodyLen=' + diag.bodyLen)
+            log('[beike_ingest] 0 卡片 @ ' + url + ' title="' + diag.title + '" bodyLen=' + diag.bodyText.length)
           }
           let added = 0
           for (const row of rows) {
@@ -258,10 +315,14 @@ async function crawl(cfg, entryUrls, maxPages, limit, noProxy) {
           log('[beike_ingest] 抓取失败 ' + url + '：' + err.message)
           break
         }
-        await sleep(jitter(1200, 2800))
+        await sleep(jitter(requestDelayMs, requestDelayMs + Math.max(1500, Math.round(requestDelayMs / 2))))
       }
       if (items.length >= limit) break
-      await sleep(jitter(1500, 3200))
+      await sleep(jitter(requestDelayMs, requestDelayMs + Math.max(1500, Math.round(requestDelayMs / 2))))
+    }
+    const detailRestriction = await enrichDetailImages(page, items, detailImages, detailDelayMs)
+    if (detailRestriction) {
+      errors.push(detailRestriction.url + ': access_restricted_' + detailRestriction.reason)
     }
   } finally {
     await browser.close().catch(() => {})
@@ -272,7 +333,10 @@ async function crawl(cfg, entryUrls, maxPages, limit, noProxy) {
 // --------------------------------------------------------------------------- CLI
 
 function parseArgs(argv) {
-  const out = { provider: 'beike', pages: 2, limit: 120, output: 'items', districts: '', url: '', noProxy: false }
+  const out = {
+    provider: 'beike', pages: 2, limit: 120, output: 'items', districts: '', url: '',
+    noProxy: false, detailImages: 24, requestDelayMs: 8000, detailDelayMs: 3500,
+  }
   for (let i = 2; i < argv.length; i++) {
     const a = argv[i]
     if (a === '--provider') out.provider = argv[++i]
@@ -282,6 +346,9 @@ function parseArgs(argv) {
     else if (a === '--districts') out.districts = argv[++i]
     else if (a === '--url') out.url = argv[++i]
     else if (a === '--no-proxy') out.noProxy = true
+    else if (a === '--detail-images') out.detailImages = parseInt(argv[++i], 10)
+    else if (a === '--request-delay-ms') out.requestDelayMs = parseInt(argv[++i], 10)
+    else if (a === '--detail-delay-ms') out.detailDelayMs = parseInt(argv[++i], 10)
   }
   return out
 }
@@ -293,6 +360,9 @@ async function main() {
 
   const maxPages = Math.max(1, Math.min(10, opts.pages || 2))
   const limit = Math.max(1, Math.min(500, opts.limit || 120))
+  const detailImages = Math.max(0, Math.min(100, Number.isFinite(opts.detailImages) ? opts.detailImages : 24))
+  const requestDelayMs = boundedDelayMs(opts.requestDelayMs, 8000, 3000, 30000)
+  const detailDelayMs = boundedDelayMs(opts.detailDelayMs, 3500, 2500, 30000)
 
   let entryUrls
   if (opts.url) {
@@ -304,8 +374,12 @@ async function main() {
     entryUrls = [cfg.base]
   }
 
-  log('[beike_ingest] provider=' + cfg.provider + ' 入口=' + entryUrls.length + ' pages≤' + maxPages + ' limit=' + limit)
-  const { items, errors } = await crawl(cfg, entryUrls, maxPages, limit, opts.noProxy)
+  log('[beike_ingest] provider=' + cfg.provider + ' 入口=' + entryUrls.length + ' pages≤' + maxPages +
+    ' limit=' + limit + ' detailImages=' + detailImages + ' requestDelayMs=' + requestDelayMs +
+    ' detailDelayMs=' + detailDelayMs)
+  const { items, errors } = await crawl(
+    cfg, entryUrls, maxPages, limit, opts.noProxy, detailImages, requestDelayMs, detailDelayMs,
+  )
 
   if (opts.output === 'items') {
     process.stdout.write(

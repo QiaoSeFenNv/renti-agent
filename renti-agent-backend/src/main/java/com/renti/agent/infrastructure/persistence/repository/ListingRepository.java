@@ -17,6 +17,8 @@ public interface ListingRepository
 
     List<ListingEntity> findByCityAndStatus(String city, String status);
 
+    Page<ListingEntity> findByCityAndStatus(String city, String status, Pageable pageable);
+
     List<ListingEntity> findByStatus(String status);
 
     Page<ListingEntity> findByStatus(String status, Pageable pageable);
@@ -24,6 +26,10 @@ public interface ListingRepository
     long countByStatus(String status);
 
     long countByCityAndStatus(String city, String status);
+
+    List<ListingEntity> findByProvider(String provider);
+
+    long deleteByProvider(String provider);
 
     /** 待核验：active 且从未核验或核验已过期，最久未核验优先。 */
     @Query("""

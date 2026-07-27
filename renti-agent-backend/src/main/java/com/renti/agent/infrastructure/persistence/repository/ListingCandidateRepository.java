@@ -36,6 +36,8 @@ public interface ListingCandidateRepository extends JpaRepository<ListingCandida
 
     long countByStatus(String status);
 
+    long deleteByProvider(String provider);
+
     List<ListingCandidateEntity> findByStatusAndJobIdIn(String status, Collection<Long> jobIds);
 
     /** 坐标回填：查同小区的已有候选（payload 内 community 精确匹配） */

@@ -23,7 +23,7 @@ import {
   toNumber,
 } from '../features/workspace/utils.js'
 import useAmap from '../hooks/useAmap.js'
-import { agentService, searchService } from '../services/searchService.js'
+import { agentService, listingService, searchService } from '../services/searchService.js'
 import { userService } from '../services/userService.js'
 import { useAuthStore } from '../store/authStore.js'
 
@@ -72,12 +72,12 @@ function CityWorkspacePage() {
   const [settings, setSettings] = useState(null)
   const [settingsLoaded, setSettingsLoaded] = useState(false)
   const [queryText, setQueryText] = useState(() => searchParams.get('q') || '')
-  const [search, setSearch] = useState({ status: 'idle', error: '', result: null, engine: 'intent' })
+  const [search, setSearch] = useState({ status: 'idle', error: '', result: null, engine: 'latest' })
   const [radius, setRadius] = useState(null)
   const [sort, setSort] = useState('score_desc')
   const [page, setPage] = useState(1)
   const [selectedId, setSelectedId] = useState('')
-  const [markerScope, setMarkerScope] = useState('page')
+  const [markerScope, setMarkerScope] = useState('all')
   const [panelOpen, setPanelOpen] = useState(false)
   const [menuOpen, setMenuOpen] = useState(false)
   const [favoriteIds, setFavoriteIds] = useState(() => new Set())
@@ -158,18 +158,57 @@ function CityWorkspacePage() {
 
   /* ---------------- 搜索链路 ---------------- */
 
+  /** 全量兜底：直接拉取库表最新采集的前 100 条在架房源（按采集时间倒序） */
+  const loadLatest = useCallback(async () => {
+    const current = stateRef.current
+    const seq = ++seqRef.current
+    setSearch({ status: 'loading', error: '', result: null, engine: 'latest' })
+    setSelectedId('')
+    setPage(1)
+    setActionError('')
+    setManualTarget(null)
+    infoWindowRef.current?.close?.()
+    try {
+      const data = await listingService.latest(current.city, MARKER_LIMIT)
+      if (seq !== seqRef.current) return
+      const rows = Array.isArray(data?.listings) ? data.listings : []
+      lastSearchRef.current = null
+      setSearch({
+        status: 'ready',
+        error: '',
+        engine: 'latest',
+        result: {
+          recommendations: rows,
+          total: toNumber(data?.total, rows.length),
+          summary: `已展示最新采集的 ${rows.length} 条在架房源（按采集时间倒序）。`,
+        },
+      })
+      const next = new URLSearchParams()
+      next.set('mode', current.mode)
+      setSearchParams(next, { replace: true })
+    } catch (err) {
+      if (seq !== seqRef.current) return
+      setSearch({ status: 'error', error: err?.message || '房源加载失败，请稍后重试', result: null, engine: 'latest' })
+    }
+  }, [setSearchParams])
+
   const runSearch = useCallback(
     async (params = {}) => {
-      const { engine = 'intent', queryText: qArg, source = 'text', center = null, label = '' } = params
+      const { queryText: qArg, source = 'text', center = null, label = '' } = params
       const current = stateRef.current
       const q = String(qArg !== undefined ? qArg : current.queryText || '').trim()
-      const searchText = q || `${current.city}整租`
+      // 无输入且非地图选点 → 全量展示最新采集房源，而不是注入默认搜索词
+      if (!q && !center) {
+        await loadLatest()
+        return
+      }
+      const searchText = q || `${label || '地图选点'}附近的租房房源`
       const hasRadiusOverride = Object.prototype.hasOwnProperty.call(params, 'radiusMeters')
       const effectiveRadius = hasRadiusOverride ? params.radiusMeters : current.radius
       const numericRadius = toNumber(effectiveRadius)
       const seq = ++seqRef.current
 
-      setSearch({ status: 'loading', error: '', result: null, engine })
+      setSearch({ status: 'loading', error: '', result: null, engine: 'agent' })
       setSelectedId('')
       setPage(1)
       setActionError('')
@@ -198,30 +237,30 @@ function CityWorkspacePage() {
       }
 
       try {
-        const data =
-          engine === 'agent' ? await agentService.rentalSearch(payload) : await searchService.mapIntent(payload)
+        const data = await agentService.rentalSearch(payload)
         if (seq !== seqRef.current) return
-        lastSearchRef.current = { engine, queryText: q, source, center, label }
-        setSearch({ status: 'ready', error: '', result: data || null, engine })
+        lastSearchRef.current = { queryText: q, source, center, label }
+        setSearch({ status: 'ready', error: '', result: data || null, engine: 'agent' })
         const next = new URLSearchParams()
         if (q) next.set('q', q)
         next.set('mode', current.mode)
         setSearchParams(next, { replace: true })
       } catch (err) {
         if (seq !== seqRef.current) return
-        setSearch({ status: 'error', error: err?.message || '搜索请求失败，请稍后重试', result: null, engine })
+        setSearch({ status: 'error', error: err?.message || '搜索请求失败，请稍后重试', result: null, engine: 'agent' })
       }
     },
-    [setSearchParams],
+    [setSearchParams, loadLatest],
   )
 
-  /** URL ?q= 初始搜索（等设置加载完成，半径/模型档位就绪后触发一次） */
+  /** 首屏：有 ?q= 则直接 Agent 深度搜索，否则默认展示最新采集的全量房源 */
   useEffect(() => {
     if (autoSearchedRef.current || !settingsLoaded || isImportMode) return
     autoSearchedRef.current = true
     const q = searchParams.get('q')
     if (q && q.trim()) runSearch({ queryText: q.trim() })
-  }, [settingsLoaded, isImportMode, searchParams, runSearch])
+    else loadLatest()
+  }, [settingsLoaded, isImportMode, searchParams, runSearch, loadLatest])
 
   /* ---------------- user_import 模式：导入房源 ---------------- */
 
@@ -509,7 +548,6 @@ function CityWorkspacePage() {
     const last = lastSearchRef.current
     if (last) {
       runSearch({
-        engine: last.engine,
         queryText: last.queryText,
         source: last.source,
         center: last.center,
@@ -522,9 +560,9 @@ function CityWorkspacePage() {
   const handleRetry = () => {
     const last = lastSearchRef.current
     if (last) {
-      runSearch({ engine: last.engine, queryText: last.queryText, source: last.source, center: last.center, label: last.label })
+      runSearch({ queryText: last.queryText, source: last.source, center: last.center, label: last.label })
     } else {
-      runSearch({ engine: search.engine })
+      loadLatest()
     }
   }
 
@@ -610,8 +648,8 @@ function CityWorkspacePage() {
       return (
         <EmptyState
           icon="🗺️"
-          title="从一句话或一次点击开始"
-          description={`输入${city}的租房需求，或直接点击地图任意位置，以该点为中心搜索周边房源。`}
+          title="正在准备房源数据"
+          description={`默认展示${city}最新采集的房源；输入需求可让 Agent 深度检索，或点击地图任意位置搜索周边。`}
         />
       )
     }
@@ -620,7 +658,7 @@ function CityWorkspacePage() {
         <div className="space-y-3">
           <p className="flex items-center gap-2 text-xs text-ink-500">
             <Spinner className="h-3.5 w-3.5" />
-            {search.engine === 'agent' ? 'Agent 正在解析需求并深度检索…' : `正在查询${city}房源…`}
+            {search.engine === 'agent' ? 'Agent 正在解析需求并深度检索…' : `正在加载${city}最新采集房源…`}
           </p>
           <ListingSkeleton />
         </div>
@@ -768,7 +806,7 @@ function CityWorkspacePage() {
               <div className="mb-2 flex items-center justify-between">
                 <h2 className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-ink-500">
                   <span className="inline-block h-1.5 w-1.5 rounded-full bg-cyan-300 animate-pulse-glow" aria-hidden="true" />
-                  {isImportMode ? '筛选导入房源' : '自然语言找房'}
+                  {isImportMode ? '筛选导入房源' : 'Agent 深度找房'}
                 </h2>
                 <button
                   type="button"
@@ -794,10 +832,8 @@ function CityWorkspacePage() {
               <SearchPanel
                 value={queryText}
                 onChange={setQueryText}
-                onSearch={() => runSearch({ engine: 'intent' })}
-                onAgentSearch={() => runSearch({ engine: 'agent' })}
+                onAgentSearch={() => runSearch()}
                 loading={searchLoading}
-                engine={search.engine}
                 isImportMode={isImportMode}
                 city={city}
               />
@@ -852,7 +888,7 @@ function CityWorkspacePage() {
 
               {!isImportMode && <ToolTraceBar trace={result?.toolTrace} />}
 
-              {!isImportMode && search.status === 'ready' && !needsClarification && (
+              {!isImportMode && search.status === 'ready' && search.engine === 'agent' && !needsClarification && (
                 <RequirementSummary
                   parsed={result?.parsed}
                   radius={radius}
@@ -974,7 +1010,7 @@ function CityWorkspacePage() {
       {(searchLoading || resolvingPoint) && (
         <div className="glass-strong absolute left-1/2 top-16 z-10 flex -translate-x-1/2 items-center gap-2 rounded-full px-4 py-2 text-xs font-medium text-ink-800 shadow-float sm:top-[4.75rem]">
           <Spinner className="h-3.5 w-3.5" />
-          {resolvingPoint ? '正在解析地图选点…' : search.engine === 'agent' ? 'Agent 深度搜索中…' : '正在搜索房源…'}
+          {resolvingPoint ? '正在解析地图选点…' : search.engine === 'agent' ? 'Agent 深度搜索中…' : '正在加载最新采集房源…'}
         </div>
       )}
 

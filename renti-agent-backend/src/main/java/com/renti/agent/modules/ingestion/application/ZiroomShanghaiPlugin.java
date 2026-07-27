@@ -63,6 +63,9 @@ public class ZiroomShanghaiPlugin implements CrawlerPlugin {
         return Map.of(
                 "pages", 3,
                 "limit", 100,
+                "detailImages", 24,
+                "requestDelayMs", 8_000,
+                "detailDelayMs", 3_500,
                 "cleanupMissing", false);
     }
 

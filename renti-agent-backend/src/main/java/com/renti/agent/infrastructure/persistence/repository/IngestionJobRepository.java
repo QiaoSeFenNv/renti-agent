@@ -13,6 +13,10 @@ public interface IngestionJobRepository extends JpaRepository<IngestionJobEntity
 
     List<IngestionJobEntity> findBySourceNameAndCity(String sourceName, String city);
 
+    long deleteByProvider(String provider);
+
+    long deleteBySourceName(String sourceName);
+
     /** 每个来源名取最近一条任务，用于 overview 的 sources 概览 */
     @Query(value = """
             SELECT DISTINCT ON (source_name) *

@@ -6,6 +6,8 @@ import java.util.Optional;
 import com.renti.agent.infrastructure.persistence.entity.ListingEntity;
 import com.renti.agent.infrastructure.persistence.repository.ListingRepository;
 import lombok.RequiredArgsConstructor;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -22,6 +24,14 @@ public class ListingQueryService {
     @Transactional(readOnly = true)
     public List<ListingEntity> findActiveByCity(String city) {
         return listingRepository.findByCityAndStatus(city, "active");
+    }
+
+    /** 指定城市最新采集入库的在架房源：按发布时间倒序取前 limit 条（地图首屏默认展示） */
+    @Transactional(readOnly = true)
+    public List<ListingEntity> findLatestActive(String city, int limit) {
+        var pageable = PageRequest.of(0, limit,
+                Sort.by(Sort.Direction.DESC, "publishedAt", "updatedAt"));
+        return listingRepository.findByCityAndStatus(city, "active", pageable).getContent();
     }
 
     /** 按业务 ID 查在架房源 */

@@ -43,6 +43,11 @@ abstract class AbstractShanghaiCrawlerPlugin implements CrawlerPlugin {
         String referer = "";
     }
 
+    /** 详情页补图钩子：子类可在导入前对图片过少的 item 逐个访问详情页补相册（默认不做） */
+    protected void enrichDetailImages(List<Map<String, Object>> items, Map<String, Object> options,
+                                      PageContext context) {
+    }
+
     protected Map<String, Object> crawlAndImport(Map<String, Object> options, boolean defaultCleanupMissing) {
         var baseUrl = ListingNormalizer.cleanText(
                 ListingNormalizer.first(options, "url", "baseUrl"), 500);
@@ -90,6 +95,8 @@ abstract class AbstractShanghaiCrawlerPlugin implements CrawlerPlugin {
             payload.put("jobId", failedJob.getId());
             return payload;
         }
+
+        enrichDetailImages(allItems, options, context);
 
         var importPayload = new LinkedHashMap<String, Object>();
         importPayload.put("sourceName", sourceName());

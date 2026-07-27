@@ -1,79 +1,151 @@
 package com.renti.agent.modules.listing.application;
 
 import java.io.IOException;
+import java.net.InetSocketAddress;
+import java.net.ProxySelector;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
+import java.util.List;
 
 import com.renti.agent.common.exception.BusinessException;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 /**
  * 房源图片代理：对齐旧 image_proxy.py。
  *
  * <p>仅允许公网 HTTP/HTTPS 地址（拒绝内网/环回/链路本地/组播 IP 与 localhost），
- * 响应体上限 4MB，非图片内容按魔数推断，链家 CDN 带 Referer 伪装。</p>
+ * 响应体上限 4MB，校验 HTTP 2xx，非图片内容按魔数推断，主流租房 CDN 带 Referer 伪装。
+ * 出站可经本地 HTTP 代理（默认 127.0.0.1:7897，与 Node 爬虫一致；设为 off/none/direct 关闭）。</p>
  */
 @Slf4j
 @Service
 public class ImageProxyService {
 
     static final int MAX_IMAGE_BYTES = 4 * 1024 * 1024;
+    private static final int MAX_REDIRECTS = 4;
 
     private static final String USER_AGENT =
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
                     + "AppleWebKit/537.36 (KHTML, like Gecko) "
                     + "Chrome/125.0 Safari/537.36";
 
-    private final HttpClient httpClient = HttpClient.newBuilder()
-            .followRedirects(HttpClient.Redirect.NORMAL)
-            .connectTimeout(Duration.ofSeconds(10))
-            .build();
+    private static final List<String> ALLOWED_IMAGE_HOST_SUFFIXES = List.of(
+            "ljcdn.com", "ke.com", "lianjia.com",
+            "ziroom.com", "ziroomstatic.com",
+            "58cdn.com.cn", "58.com",
+            "5i5j.com",
+            "fang.com", "fangimg.com", "soufun.com", "soufunimg.com",
+            "cdnsfb.com", "yzwthouse.com",
+            "mofang.com", "morefun.com", "boyu.com", "vanke.com",
+            "qk365.com", "qingke.com");
 
-    /** 拉取远程图片，返回字节与 Content-Type；地址非法/内容非图片抛 400，网络失败抛 502 */
+    private final HttpClient httpClient;
+    private final String proxyDescription;
+
+    public ImageProxyService(
+            @Value("${renti.image-proxy:http://127.0.0.1:7897}") String imageProxy) {
+        var proxyAddress = resolveProxyAddress(imageProxy);
+        var builder = HttpClient.newBuilder()
+                .followRedirects(HttpClient.Redirect.NEVER)
+                .connectTimeout(Duration.ofSeconds(10));
+        if (proxyAddress != null) {
+            builder.proxy(ProxySelector.of(proxyAddress));
+            this.proxyDescription = proxyAddress.getHostString() + ":" + proxyAddress.getPort();
+            log.info("房源图片回源走 HTTP 代理：{}", this.proxyDescription);
+        } else {
+            this.proxyDescription = "direct";
+            log.info("房源图片回源直连（未配置出站代理）");
+        }
+        this.httpClient = builder.build();
+    }
+
+    /** 拉取远程图片，返回字节与 Content-Type；地址非法/内容非图片抛 400，网络/上游失败抛 502 */
     public FetchedImage fetch(String url) {
         var cleanUrl = url == null ? "" : url.trim();
         if (!isRemoteHttpUrl(cleanUrl)) {
             throw BusinessException.badRequest("图片地址必须是公网 HTTP/HTTPS URL。");
         }
-        var request = HttpRequest.newBuilder(URI.create(cleanUrl))
-                .timeout(Duration.ofSeconds(10))
-                .header("User-Agent", USER_AGENT)
-                .header("Accept", "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8")
-                .header("Referer", refererFor(cleanUrl))
-                .GET()
-                .build();
 
         byte[] payload;
         String contentType;
+        int status;
+        var currentUri = URI.create(cleanUrl);
         try {
-            var response = httpClient.send(request, HttpResponse.BodyHandlers.ofInputStream());
-            try (var body = response.body()) {
-                payload = body.readNBytes(MAX_IMAGE_BYTES + 1);
+            int redirects = 0;
+            while (true) {
+                var request = HttpRequest.newBuilder(currentUri)
+                        .timeout(Duration.ofSeconds(15))
+                        .header("User-Agent", USER_AGENT)
+                        .header("Accept", "image/avif,image/webp,image/png,image/jpeg,image/gif,image/*;q=0.8")
+                        .header("Referer", refererFor(currentUri.toString()))
+                        .GET()
+                        .build();
+                var response = httpClient.send(request, HttpResponse.BodyHandlers.ofInputStream());
+                status = response.statusCode();
+                if (isRedirectStatus(status)) {
+                    response.body().close();
+                    var location = response.headers().firstValue("Location").orElse("");
+                    if (redirects >= MAX_REDIRECTS || !isAllowedRedirect(currentUri, location)) {
+                        log.warn("Listing image unsafe/invalid redirect {} via {}: {} -> {}",
+                                status, proxyDescription, currentUri, location);
+                        throw BusinessException.upstream("房源图片源站返回了不安全或过多的重定向。");
+                    }
+                    currentUri = currentUri.resolve(location);
+                    redirects++;
+                    continue;
+                }
+                try (var body = response.body()) {
+                    payload = body.readNBytes(MAX_IMAGE_BYTES + 1);
+                }
+                contentType = response.headers().firstValue("Content-Type").orElse("")
+                        .split(";")[0].trim().toLowerCase();
+                break;
             }
-            contentType = response.headers().firstValue("Content-Type").orElse("")
-                    .split(";")[0].trim().toLowerCase();
         } catch (IOException | InterruptedException exception) {
             if (exception instanceof InterruptedException) {
                 Thread.currentThread().interrupt();
             }
-            log.warn("Listing image fetch failed: {} ({})", cleanUrl, exception.getMessage());
+            log.warn("Listing image fetch failed via {}: {} ({})",
+                    proxyDescription, cleanUrl, exception.getMessage());
             throw BusinessException.upstream("房源图片暂时无法读取。");
         }
 
+        if (status < 200 || status >= 300) {
+            log.warn("Listing image non-2xx {} via {}: {}", status, proxyDescription, cleanUrl);
+            throw BusinessException.upstream("房源图片源站返回 HTTP " + status + "。");
+        }
         if (payload.length > MAX_IMAGE_BYTES) {
             throw BusinessException.badRequest("图片文件过大。");
         }
-        if (!contentType.startsWith("image/")) {
-            contentType = inferContentType(payload);
-        }
-        if (!contentType.startsWith("image/")) {
+        contentType = normalizeContentType(contentType);
+        var inferredContentType = inferContentType(payload);
+        if (!inferredContentType.startsWith("image/")) {
             throw BusinessException.badRequest("远程地址未返回图片内容。");
         }
+        if (!contentType.startsWith("image/") || !contentType.equals(inferredContentType)) {
+            contentType = inferredContentType;
+        }
         return new FetchedImage(payload, contentType);
+    }
+
+    static boolean isAllowedRedirect(URI currentUri, String location) {
+        if (currentUri == null || location == null || location.isBlank()) {
+            return false;
+        }
+        try {
+            return isRemoteHttpUrl(currentUri.resolve(location).toString());
+        } catch (IllegalArgumentException exception) {
+            return false;
+        }
+    }
+
+    private static boolean isRedirectStatus(int status) {
+        return status == 301 || status == 302 || status == 303 || status == 307 || status == 308;
     }
 
     public record FetchedImage(byte[] payload, String contentType) {
@@ -91,7 +163,12 @@ public class ImageProxyService {
             return false;
         }
         var host = uri.getHost() == null ? "" : uri.getHost().trim().toLowerCase();
-        return !host.isEmpty() && !isPrivateHost(host);
+        return !host.isEmpty() && !isPrivateHost(host) && isAllowedImageHost(host);
+    }
+
+    private static boolean isAllowedImageHost(String host) {
+        return ALLOWED_IMAGE_HOST_SUFFIXES.stream()
+                .anyMatch(suffix -> host.equals(suffix) || host.endsWith("." + suffix));
     }
 
     static boolean isPrivateHost(String host) {
@@ -140,16 +217,91 @@ public class ImageProxyService {
                 || value.startsWith("ff");
     }
 
-    private static String refererFor(String url) {
+    /**
+     * 解析出站代理：off/none/direct/空串 → 直连；
+     * 未显式配置时再读 HTTP(S)_PROXY 环境变量，最后默认 127.0.0.1:7897。
+     */
+    static InetSocketAddress resolveProxyAddress(String configured) {
+        var raw = configured == null ? "" : configured.trim();
+        if (raw.isEmpty()) {
+            var env = firstNonBlank(System.getenv("HTTPS_PROXY"), System.getenv("HTTP_PROXY"),
+                    System.getenv("https_proxy"), System.getenv("http_proxy"));
+            raw = env == null || env.isBlank() ? "http://127.0.0.1:7897" : env.trim();
+        }
+        var lower = raw.toLowerCase();
+        if (lower.equals("off") || lower.equals("none") || lower.equals("direct") || lower.equals("false")) {
+            return null;
+        }
+        try {
+            var uri = URI.create(raw.contains("://") ? raw : "http://" + raw);
+            var host = uri.getHost();
+            if (host == null || host.isBlank()) {
+                return null;
+            }
+            int port = uri.getPort() > 0 ? uri.getPort() : 80;
+            return new InetSocketAddress(host, port);
+        } catch (Exception exception) {
+            log.warn("无效的图片出站代理配置，改为直连：{} ({})", raw, exception.getMessage());
+            return null;
+        }
+    }
+
+    private static String firstNonBlank(String... values) {
+        if (values == null) {
+            return null;
+        }
+        for (var value : values) {
+            if (value != null && !value.isBlank()) {
+                return value;
+            }
+        }
+        return null;
+    }
+
+    static String refererFor(String url) {
         var uri = URI.create(url);
-        var host = uri.getHost() == null ? "" : uri.getHost();
-        if (host.endsWith("ljcdn.com")) {
+        var host = uri.getHost() == null ? "" : uri.getHost().toLowerCase();
+        if (host.endsWith("ljcdn.com") || host.endsWith("ke.com")) {
             return "https://sh.lianjia.com/";
+        }
+        if (host.endsWith("xhscdn.com")) {
+            return "https://www.xiaohongshu.com/";
+        }
+        if (host.contains("ziroom")) {
+            return "https://sh.ziroom.com/";
+        }
+        if (host.contains("58cdn") || host.contains("58.com") || host.contains("chinahr")) {
+            return "https://sh.58.com/";
+        }
+        if (host.contains("5i5j") || host.contains("wawj")) {
+            return "https://sh.5i5j.com/";
+        }
+        if (host.contains("fang.com") || host.contains("soufun") || host.contains("fangimg")) {
+            return "https://sh.zu.fang.com/";
+        }
+        if (host.contains("mofang") || host.contains("morefun")) {
+            return "https://www.mofang.com/";
+        }
+        if (host.contains("boyu") || host.contains("vanke")) {
+            return "https://sh.boyu.com/";
+        }
+        if (host.contains("qk365") || host.contains("qingke")) {
+            return "https://www.qk365.com/";
         }
         return uri.getScheme() + "://" + uri.getRawAuthority() + "/";
     }
 
-    private static String inferContentType(byte[] payload) {
+    private static String normalizeContentType(String contentType) {
+        if (contentType == null || contentType.isBlank()) {
+            return "";
+        }
+        if ("image/jpg".equals(contentType)) {
+            return "image/jpeg";
+        }
+        return contentType;
+    }
+
+    static String inferContentType(byte[] payload) {
         if (startsWith(payload, new byte[]{(byte) 0xff, (byte) 0xd8, (byte) 0xff})) {
             return "image/jpeg";
         }
@@ -159,10 +311,25 @@ public class ImageProxyService {
         if (startsWith(payload, "GIF87a".getBytes()) || startsWith(payload, "GIF89a".getBytes())) {
             return "image/gif";
         }
-        if (startsWith(payload, "RIFF".getBytes())) {
+        if (startsWith(payload, "RIFF".getBytes()) && matchesAt(payload, 8, "WEBP".getBytes())) {
             return "image/webp";
         }
+        if (matchesAt(payload, 4, "ftypavif".getBytes()) || matchesAt(payload, 4, "ftypavis".getBytes())) {
+            return "image/avif";
+        }
         return "application/octet-stream";
+    }
+
+    private static boolean matchesAt(byte[] payload, int offset, byte[] expected) {
+        if (offset < 0 || payload.length < offset + expected.length) {
+            return false;
+        }
+        for (int index = 0; index < expected.length; index++) {
+            if (payload[offset + index] != expected[index]) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private static boolean startsWith(byte[] payload, byte[] prefix) {

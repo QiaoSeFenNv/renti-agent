@@ -190,9 +190,6 @@ public class CrawlerScheduleService {
         if (schedule.getOptions() != null) {
             options.putAll(schedule.getOptions());
         }
-        if (plugin instanceof AnjukeShanghaiPlugin) {
-            options.put("url", AnjukeShanghaiPlugin.normalizeBaseUrl(String.valueOf(options.get("url"))));
-        }
         var payload = new LinkedHashMap<String, Object>();
         payload.put("pluginId", schedule.getPluginId());
         payload.put("enabled", schedule.isEnabled());

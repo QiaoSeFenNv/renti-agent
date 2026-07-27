@@ -66,3 +66,7 @@ renti:
     database: ${NEO4J_DATABASE:neo4j}
     proxy-url: ${NEO4J_PROXY_URL:}
     insecure-skip-verify: ${NEO4J_INSECURE_SKIP_VERIFY:false}
+  # 房源图片磁盘缓存目录（相对 CWD 或绝对路径）
+  image-cache-dir: ${RENTI_IMAGE_CACHE_DIR:data/listing-images}
+  # 图片回源出站代理；off/none/direct 关闭。默认本机 7897，与 Node 爬虫一致
+  image-proxy: ${RENTI_IMAGE_PROXY:http://127.0.0.1:7897}

@@ -17,6 +17,13 @@
 const path = require('path')
 const fs = require('fs')
 const { decodeSpriteOrder } = require('./lib/ziroom_price.cjs')
+const {
+  filterZiroomPropertyImageUrls,
+  mergeZiroomPropertyImageUrls,
+  ziroomPageUrl,
+  boundedDelayMs,
+  accessRestrictionReason,
+} = require('./lib/crawler_common.cjs')
 
 const BASE = 'https://sh.ziroom.com/z/'
 const UA =
@@ -56,7 +63,7 @@ function resolveChrome() {
 }
 
 function pageUrl(page) {
-  return page <= 1 ? BASE : BASE.replace(/\/+$/, '') + '/z/p' + page + '/'
+  return ziroomPageUrl(BASE, page)
 }
 
 /** 在浏览器上下文提取自如卡片（含价格雪碧图偏移原始数据，供外部解码）。 */
@@ -203,7 +210,56 @@ async function fetchSpriteBase64(page, url) {
   }, url)
 }
 
-async function crawl(maxPages, limit) {
+/** 详情页补图：对图片偏少的房源逐个访问详情页抓相册（上限 detailImages 条、每条 15 张，限速）。 */
+async function enrichDetailImages(page, items, detailImages, detailDelayMs) {
+  if (detailImages <= 0) return null
+  const targets = items.filter((it) => (it.images || []).length < 4 && it.url).slice(0, detailImages)
+  if (targets.length === 0) return null
+  log('[ziroom_ingest] 详情页补图：' + targets.length + ' 条')
+  for (const it of targets) {
+    try {
+      await page.goto(it.url, { waitUntil: 'domcontentloaded', timeout: 40000 })
+      await sleep(jitter(800, 1500))
+      const diag = await page.evaluate(() => ({
+        title: document.title,
+        bodyText: document.body ? document.body.innerText.slice(0, 4000) : '',
+      }))
+      const restriction = accessRestrictionReason(diag)
+      if (restriction) {
+        log('[ziroom_ingest] 详情页触发访问限制，停止补图：' + restriction)
+        return { url: it.url, reason: restriction }
+      }
+      const gallery = await page.evaluate(() => {
+        const urls = []
+        for (const img of document.querySelectorAll('img')) {
+          let src = img.getAttribute('data-original') || img.getAttribute('data-src') || img.getAttribute('src') || ''
+          if (src.startsWith('//')) src = 'https:' + src
+          if (
+            /^https?:/.test(src) &&
+            /(ziroomstatic|ziroom)\.com/.test(src) &&
+            !/qr|code|logo|icon|avatar|static\/images/.test(src) &&
+            !urls.includes(src)
+          ) {
+            urls.push(src)
+          }
+          if (urls.length >= 15) break
+        }
+        return urls
+      })
+      const merged = mergeZiroomPropertyImageUrls(it.images, gallery)
+      if (merged.length > 0) {
+        it.images = merged.slice(0, 15)
+        it.image = it.images[0]
+      }
+    } catch (err) {
+      log('[ziroom_ingest] 详情补图失败 ' + it.url + '：' + err.message)
+    }
+    await sleep(jitter(detailDelayMs, detailDelayMs + Math.max(1000, Math.round(detailDelayMs / 2))))
+  }
+  return null
+}
+
+async function crawl(maxPages, limit, detailImages, requestDelayMs, detailDelayMs) {
   const puppeteer = resolvePuppeteer()
   const chrome = resolveChrome()
   const proxy = process.env.CRAWLER_PROXY || 'http://127.0.0.1:7897'
@@ -232,6 +288,16 @@ async function crawl(maxPages, limit) {
         await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 45000 })
         await page.waitForSelector('.item', { timeout: 15000 }).catch(() => {})
         await sleep(1500) // 等价格雪碧图样式生效
+        const diag = await page.evaluate(() => ({
+          title: document.title,
+          bodyText: document.body ? document.body.innerText.slice(0, 4000) : '',
+        }))
+        const restriction = accessRestrictionReason(diag)
+        if (restriction) {
+          errors.push(url + ': access_restricted_' + restriction)
+          log('[ziroom_ingest] 访问限制 @ ' + url + '：' + restriction + '，停止本次采集')
+          return { items, errors }
+        }
         const rows = await page.evaluate(extractZiroomCards)
 
         // 解出本页雪碧图顺序（自如每次请求轮换雪碧图，故按 hash 缓存、按需下载解码）
@@ -261,6 +327,7 @@ async function crawl(maxPages, limit) {
           delete row.bg_height
           row.url = row.href
           delete row.href
+          row.images = filterZiroomPropertyImageUrls(row.images)
           row.image = row.images.length ? row.images[0] : ''
           row.provider = 'ziroom'
           row.source = 'ziroom_shanghai'
@@ -277,10 +344,14 @@ async function crawl(maxPages, limit) {
         log('[ziroom_ingest] 抓取失败 ' + url + '：' + err.message)
         break
       }
-      await sleep(jitter(1500, 3200))
+      await sleep(jitter(requestDelayMs, requestDelayMs + Math.max(1500, Math.round(requestDelayMs / 2))))
     }
     if (unknownSprite > 0) {
       log('[ziroom_ingest] ⚠ ' + unknownSprite + ' 条价格未能解码（rent_price=0，将滞留人工审核）')
+    }
+    const detailRestriction = await enrichDetailImages(page, items, detailImages, detailDelayMs)
+    if (detailRestriction) {
+      errors.push(detailRestriction.url + ': access_restricted_' + detailRestriction.reason)
     }
   } finally {
     await browser.close().catch(() => {})
@@ -289,12 +360,15 @@ async function crawl(maxPages, limit) {
 }
 
 function parseArgs(argv) {
-  const out = { pages: 3, limit: 100, output: 'items' }
+  const out = { pages: 3, limit: 100, output: 'items', detailImages: 24, requestDelayMs: 8000, detailDelayMs: 3500 }
   for (let i = 2; i < argv.length; i++) {
     const a = argv[i]
     if (a === '--pages') out.pages = parseInt(argv[++i], 10)
     else if (a === '--limit') out.limit = parseInt(argv[++i], 10)
     else if (a === '--output') out.output = argv[++i]
+    else if (a === '--detail-images') out.detailImages = parseInt(argv[++i], 10)
+    else if (a === '--request-delay-ms') out.requestDelayMs = parseInt(argv[++i], 10)
+    else if (a === '--detail-delay-ms') out.detailDelayMs = parseInt(argv[++i], 10)
     else if (a === '--provider') i++ // 忽略（NodeCrawlerRunner 会传，自如脚本单一 provider）
   }
   return out
@@ -304,8 +378,12 @@ async function main() {
   const opts = parseArgs(process.argv)
   const maxPages = Math.max(1, Math.min(10, opts.pages || 3))
   const limit = Math.max(1, Math.min(300, opts.limit || 100))
-  log('[ziroom_ingest] pages≤' + maxPages + ' limit=' + limit)
-  const { items, errors } = await crawl(maxPages, limit)
+  const detailImages = Math.max(0, Math.min(100, Number.isFinite(opts.detailImages) ? opts.detailImages : 24))
+  const requestDelayMs = boundedDelayMs(opts.requestDelayMs, 8000, 3000, 30000)
+  const detailDelayMs = boundedDelayMs(opts.detailDelayMs, 3500, 2500, 30000)
+  log('[ziroom_ingest] pages≤' + maxPages + ' limit=' + limit + ' detailImages=' + detailImages +
+    ' requestDelayMs=' + requestDelayMs + ' detailDelayMs=' + detailDelayMs)
+  const { items, errors } = await crawl(maxPages, limit, detailImages, requestDelayMs, detailDelayMs)
   if (opts.output === 'items') {
     process.stdout.write(JSON.stringify({ ok: items.length > 0, provider: 'ziroom', items: items, errors: errors }) + '\n')
   } else {

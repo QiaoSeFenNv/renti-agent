@@ -42,6 +42,10 @@ export const agentService = {
 
 /** 房源详情 API */
 export const listingService = {
+  /** 最新采集房源：地图首屏默认全量展示（按采集时间倒序） */
+  latest: (city, limit = 100) =>
+    apiClient.get('/api/listings/latest', { params: { city, limit } }),
+
   getDetail: (listingId) => apiClient.get(`/api/listings/${encodeURIComponent(listingId)}`),
   runDetailAnalysis: (listingId, payload = {}) =>
     apiClient.post(`/api/listings/${encodeURIComponent(listingId)}/detail-analysis`, payload),

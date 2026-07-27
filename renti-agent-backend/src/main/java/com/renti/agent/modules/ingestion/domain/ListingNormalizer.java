@@ -25,6 +25,9 @@ public final class ListingNormalizer {
     public static final String DEFAULT_SOURCE_NAME = "manual_import";
     public static final String DEFAULT_PROVIDER = "manual";
 
+    /** 图片 URL 最大长度（CDN 签名参数常超过 500，截断会导致裂图） */
+    public static final int IMAGE_URL_LIMIT = 2048;
+
     /** 发布必填字段（camelCase） */
     public static final List<String> REQUIRED_FIELDS = List.of(
             "city", "district", "businessArea", "community", "title",
@@ -67,12 +70,17 @@ public final class ListingNormalizer {
         var tags = listFrom(first(raw, "tags", "标签"));
         var riskTags = listFrom(first(raw, "risk_tags", "riskTags", "风险"));
         var updatedAt = dateText(first(raw, "updated_at", "updatedAt", "published_at", "发布时间"));
-        var image = cleanText(first(raw, "image", "cover", "cover_url", "图片"), 500);
-        var images = imageListFromSource(raw);
-        if (!image.isEmpty() && !images.contains(image)) {
-            images.add(0, image);
+        var image = upgradeImageUrl(cleanImageUrl(first(raw, "image", "cover", "cover_url", "图片")));
+        var imageCandidates = new ArrayList<String>();
+        if (ListingQualityPolicy.isListingImageUrl(provider, image)) {
+            imageCandidates.add(image);
         }
-        image = images.isEmpty() ? image : images.get(0);
+        imageCandidates.addAll(imageListFromSource(raw).stream()
+                .map(ListingNormalizer::upgradeImageUrl)
+                .filter(url -> ListingQualityPolicy.isListingImageUrl(provider, url))
+                .toList());
+        var images = dedupeListingImages(provider, imageCandidates);
+        image = images.isEmpty() ? "" : images.get(0);
 
         var listingId = listingId(provider, externalId, sourceUrl, community, title, rentPrice, layout, areaSqm);
         var listing = new LinkedHashMap<String, Object>();
@@ -112,30 +120,9 @@ public final class ListingNormalizer {
                 fingerprint);
     }
 
-    /** 质量报告：missingFields/warnings/score/publishable（对齐旧 _quality_report） */
+    /** 严格质量报告：所有发布入口均以 publishable 为唯一准入结果。 */
     public static Map<String, Object> qualityReport(Map<String, Object> listing) {
-        var missing = REQUIRED_FIELDS.stream().filter(field -> isEmpty(listing.get(field))).toList();
-        var warnings = new ArrayList<String>();
-        int rentPrice = intFrom(listing.get("rentPrice"));
-        int areaSqm = intFrom(listing.get("areaSqm"));
-        if (rentPrice > 0 && rentPrice < 1000) {
-            warnings.add("租金疑似过低");
-        }
-        if (rentPrice > 30000) {
-            warnings.add("租金疑似过高");
-        }
-        if (areaSqm > 0 && areaSqm < 8) {
-            warnings.add("面积疑似过小");
-        }
-        if (cleanText(listing.get("sourceUrl"), 500).isEmpty()) {
-            warnings.add("缺少来源链接");
-        }
-        var quality = new LinkedHashMap<String, Object>();
-        quality.put("publishable", missing.isEmpty());
-        quality.put("missingFields", missing);
-        quality.put("warnings", warnings);
-        quality.put("score", Math.max(0, 100 - missing.size() * 14 - warnings.size() * 5));
-        return quality;
+        return ListingQualityPolicy.evaluate(listing);
     }
 
     /** 房源业务 ID：sh-{provider-slug}-{sha1[:12]}（对齐旧 _listing_id） */
@@ -271,20 +258,40 @@ public final class ListingNormalizer {
         return result;
     }
 
+    /**
+     * CDN 缩略图 → 原图（实测有效，2026-07）：
+     * 链家/贝壳 ljcdn 去掉末尾 .NNNxNNN.jpg 尺寸后缀即原图（13KB 缩略图 → 原图）。
+     * 其余域名原样返回。
+     */
+    public static String upgradeImageUrl(String url) {
+        if (url == null || url.isEmpty()) {
+            return url;
+        }
+        if (url.contains("ljcdn.com/")) {
+            return url.replaceFirst("\\.\\d{2,4}x\\d{2,4}\\.(?:jpg|jpeg|png|webp)$", "");
+        }
+        return url;
+    }
+
+    /** 图片 URL 专用清洗：允许更长的签名参数，避免 500 截断导致裂图 */
+    public static String cleanImageUrl(Object value) {
+        return cleanText(value, IMAGE_URL_LIMIT);
+    }
+
     /** 图片列表提取（对齐旧 _image_list_from_source，含中英文别名键） */
     public static List<String> imageListFromSource(Map<String, Object> source) {
         var values = new ArrayList<String>();
         for (var key : List.of("images", "image_urls", "imageUrls", "photos", "gallery", "图片列表")) {
             if (source.containsKey(key)) {
-                values.addAll(imageValuesFrom(source.get(key)));
+                values.addAll(imageValuesFrom(source.get(key), true));
             }
         }
         for (var key : List.of("image", "cover", "cover_url", "coverUrl", "图片")) {
             if (source.containsKey(key)) {
-                values.addAll(imageValuesFrom(source.get(key)));
+                values.addAll(imageValuesFrom(source.get(key), false));
             }
         }
-        return dedupeTextValues(values, 24, 500);
+        return dedupeTextValues(values, 24, IMAGE_URL_LIMIT);
     }
 
     public static boolean hasImageListField(Map<String, Object> source) {
@@ -293,17 +300,20 @@ public final class ListingNormalizer {
     }
 
     @SuppressWarnings("unchecked")
-    private static List<String> imageValuesFrom(Object value) {
+    private static List<String> imageValuesFrom(Object value, boolean splitText) {
         var result = new ArrayList<String>();
         if (value instanceof List<?> list) {
             for (var item : list) {
-                result.addAll(imageValuesFrom(item));
+                result.addAll(imageValuesFrom(item, false));
             }
         } else if (value instanceof Map<?, ?> map) {
-            result.addAll(imageValuesFrom(first((Map<String, Object>) map, "url", "src", "href", "image", "cover")));
+            result.addAll(imageValuesFrom(
+                    first((Map<String, Object>) map, "url", "src", "href", "image", "cover"),
+                    false));
         } else if (value instanceof String text) {
-            for (var part : IMAGE_SPLIT_PATTERN.split(text)) {
-                var cleaned = cleanText(part, 500);
+            var parts = splitText ? IMAGE_SPLIT_PATTERN.split(text) : new String[]{text};
+            for (var part : parts) {
+                var cleaned = cleanImageUrl(part);
                 if (!cleaned.isEmpty()) {
                     result.add(cleaned);
                 }
@@ -321,6 +331,29 @@ public final class ListingNormalizer {
                 result.add(cleaned);
             }
             if (limit != null && result.size() >= limit) {
+                break;
+            }
+        }
+        return result;
+    }
+
+    private static ArrayList<String> dedupeListingImages(String provider, List<String> values) {
+        var result = new ArrayList<String>();
+        var positions = new LinkedHashMap<String, Integer>();
+        for (var value : values) {
+            var identity = ListingQualityPolicy.imageIdentity(provider, value);
+            if (identity.isEmpty()) {
+                continue;
+            }
+            var existingIndex = positions.get(identity);
+            if (existingIndex == null) {
+                positions.put(identity, result.size());
+                result.add(value);
+            } else if (ListingQualityPolicy.imageVariantPixels(value)
+                    > ListingQualityPolicy.imageVariantPixels(result.get(existingIndex))) {
+                result.set(existingIndex, value);
+            }
+            if (result.size() >= 24) {
                 break;
             }
         }

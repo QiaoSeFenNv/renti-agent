@@ -17,6 +17,7 @@ import com.renti.agent.infrastructure.persistence.repository.IngestionJobReposit
 import com.renti.agent.infrastructure.persistence.repository.ListingCandidateRepository;
 import com.renti.agent.infrastructure.persistence.repository.ListingRepository;
 import com.renti.agent.modules.ingestion.domain.ListingNormalizer;
+import com.renti.agent.modules.listing.application.ListingImageCacheService;
 import com.renti.agent.modules.listing.application.ListingPayloadMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -27,10 +28,11 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * 采集审核流水线：导入 → 候选去重 → 人工/批量审核 → 发布到正式房源库。
+ * 采集发布流水线：导入 → 候选去重 → 质量校验通过即自动发布到正式房源库，
+ * 信息不全的候选留在 pending 队列（人工审核仅作为补充手段保留）。
  *
  * <p>行为对齐旧 listing_ingestion.py（SqlListingIngestionStore）：dedupeKey 去重规则、
- * approved 状态保持、坐标回填、cleanupMissing 清理、审核发布与概览统计。</p>
+ * approved 状态保持、坐标回填、cleanupMissing 清理与概览统计。</p>
  */
 @Slf4j
 @Service
@@ -44,6 +46,7 @@ public class IngestionService {
     private final IngestionJobRepository jobRepository;
     private final ListingRepository listingRepository;
     private final ListingPayloadMapper payloadMapper;
+    private final ListingImageCacheService imageCacheService;
     private final ObjectMapper objectMapper;
 
     // ---------- 导入 ----------
@@ -114,8 +117,13 @@ public class IngestionService {
             if (!publishable) {
                 rejected++;
             }
-            if ("approved".equals(result.candidate().getStatus()) && publishable) {
+            // 仅严格质量校验通过的候选自动发布；未通过的候选保留在 pending。
+            var candidateStatus = result.candidate().getStatus();
+            if (publishable && ("approved".equals(candidateStatus) || "pending".equals(candidateStatus))) {
                 publish(result.candidate());
+                if ("pending".equals(candidateStatus)) {
+                    markReviewed(result.candidate(), "approved", "通过严格质量校验，自动发布");
+                }
                 autoSynced++;
             }
         }
@@ -223,7 +231,7 @@ public class IngestionService {
         }
         var quality = ListingNormalizer.qualityReport(candidate.getPayload());
         if (!Boolean.TRUE.equals(quality.get("publishable"))) {
-            return errorWithFields("not_publishable", "候选房源缺少必要字段，无法发布。",
+            return errorWithFields("not_publishable", "候选房源未通过严格质量校验，无法发布。",
                     Map.of("quality", quality));
         }
         publish(candidate);
@@ -304,7 +312,26 @@ public class IngestionService {
             entity.setPublishedAt(OffsetDateTime.now());
         }
         entity.setUpdatedAt(OffsetDateTime.now());
+        prewarmListingImages(listing);
         return listingRepository.save(entity);
+    }
+
+    /** 发布时异步预热图片缓存：趁源站 URL 新鲜把 cover+相册落盘，之后源站删图不影响展示 */
+    private void prewarmListingImages(Map<String, Object> listing) {
+        var urls = new ArrayList<String>();
+        var cover = ListingNormalizer.cleanImageUrl(listing.get("image"));
+        if (!cover.isEmpty()) {
+            urls.add(cover);
+        }
+        if (listing.get("images") instanceof List<?> images) {
+            for (var image : images) {
+                var cleaned = ListingNormalizer.cleanImageUrl(image);
+                if (!cleaned.isEmpty() && !urls.contains(cleaned)) {
+                    urls.add(cleaned);
+                }
+            }
+        }
+        imageCacheService.prewarmAsync(urls);
     }
 
     // ---------- 响应结构 ----------
@@ -358,6 +385,9 @@ public class IngestionService {
 
     private UpsertResult upsertCandidate(Long jobId, Map<String, Object> listing, String dedupeKey, String fingerprint) {
         var existing = candidateRepository.findByDedupeKey(dedupeKey).orElse(null);
+        if (existing != null) {
+            mergeRicherImages(listing, existing.getPayload());
+        }
         var candidate = existing == null ? new ListingCandidateEntity() : existing;
         candidate.setJobId(jobId);
         candidate.setDedupeKey(dedupeKey);
@@ -445,6 +475,31 @@ public class IngestionService {
             return true;
         }
         return payload.get("raw") instanceof Map<?, ?> map && Boolean.TRUE.equals(((Map<String, Object>) map).get(key));
+    }
+
+    /**
+     * 相册防降级：列表页重采只带 1-2 张缩略图，而已有候选可能已通过详情页补图/回填拿到完整相册——
+     * 新行图片数不多于已有时，保留已有相册（并入新增图），避免每次重采把图片冲回去。
+     */
+    private static void mergeRicherImages(Map<String, Object> listing, Map<String, Object> existingPayload) {
+        var newImages = listing.get("images") instanceof List<?> list ? list : List.of();
+        var oldImages = existingPayload.get("images") instanceof List<?> list ? list : List.of();
+        if (oldImages.size() <= newImages.size()) {
+            return;
+        }
+        var merged = new ArrayList<String>();
+        for (var source : List.of(oldImages, newImages)) {
+            for (var value : source) {
+                var cleaned = ListingNormalizer.cleanText(value, 500);
+                if (!cleaned.isEmpty() && !merged.contains(cleaned)) {
+                    merged.add(cleaned);
+                }
+            }
+        }
+        if (!merged.isEmpty()) {
+            listing.put("images", merged.stream().limit(24).toList());
+            listing.put("image", merged.get(0));
+        }
     }
 
     private void markReviewed(ListingCandidateEntity candidate, String status, String reason) {
@@ -629,7 +684,7 @@ public class IngestionService {
             parts.add("复用坐标 " + coordinateBackfilled + " 条");
         }
         if (synced > 0) {
-            parts.add("同步已发布 " + synced + " 条");
+            parts.add("自动发布 " + synced + " 条");
         }
         if (cleanup.getOrDefault("staleCandidatesRejected", 0) > 0) {
             parts.add("清理候选 " + cleanup.get("staleCandidatesRejected") + " 条");

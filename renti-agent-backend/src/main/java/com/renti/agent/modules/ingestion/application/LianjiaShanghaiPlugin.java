@@ -58,9 +58,11 @@ public class LianjiaShanghaiPlugin implements CrawlerPlugin {
     @Override
     public Map<String, Object> defaultOptions() {
         return Map.of(
-                "pages", 2,
+                "pages", 1,
                 "limit", 120,
                 "districts", "",
+                "requestDelayMs", 8_000,
+                "detailDelayMs", 3_500,
                 "cleanupMissing", false);
     }
 

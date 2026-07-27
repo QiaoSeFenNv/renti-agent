@@ -47,7 +47,7 @@ function PluginCard({ plugin, onFlash }) {
   const defaults = read(plugin, 'defaultOptions') ?? {}
   const scheduleOptions = read(schedule, 'options') ?? {}
   const merged = { ...defaults, ...scheduleOptions }
-  // 关键词型插件（如小红书渠道）：入参为 keyword/limit，而非 URL/分页
+  // 关键词型插件：入参为 keyword/limit，而非 URL/分页
   const keywordMode = Object.prototype.hasOwnProperty.call(defaults, 'keyword')
   const supportsStop = Boolean(read(plugin, 'supportsStop'))
 

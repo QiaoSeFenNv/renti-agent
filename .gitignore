@@ -42,5 +42,8 @@ temp/
 *.tmp
 *.cache
 
+# Runtime listing image disk cache (rebuildable)
+**/data/listing-images/
+
 # Tools
 .tools/m2/

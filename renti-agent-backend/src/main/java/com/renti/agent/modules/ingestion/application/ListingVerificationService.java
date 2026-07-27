@@ -25,7 +25,7 @@ import org.springframework.transaction.annotation.Transactional;
  *   <li>platform_certified —— 无核验编号，但来源平台自标「官方核验」旗标（贝壳/链家法规强制）；</li>
  *   <li>unverified —— 无任何核验信号。</li>
  * </ul>
- * 贝壳/链家详情页需登录，取不到核验编号，故落 platform_certified；安居客/品牌公寓等公开带编号的可升到
+ * 贝壳/链家详情页需登录，取不到核验编号，故落 platform_certified；品牌公寓等公开带编号的可升到
  * official_confirmed。核验明细写入 listing.raw.verification 以便溯源。</p>
  */
 @Slf4j

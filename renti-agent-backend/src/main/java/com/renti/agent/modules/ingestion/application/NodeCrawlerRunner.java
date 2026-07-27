@@ -57,6 +57,9 @@ public class NodeCrawlerRunner {
         command.add(String.valueOf(intOption(opts.get("pages"), 2, 1, 10)));
         command.add("--limit");
         command.add(String.valueOf(intOption(opts.get("limit"), 120, 1, 500)));
+        command.add("--detail-images");
+        command.add(String.valueOf(intOption(opts.get("detailImages"), 24, 0, 100)));
+        command.addAll(pacingArguments(opts));
         command.add("--output");
         command.add("items");
         var districts = String.valueOf(opts.getOrDefault("districts", "")).trim();
@@ -75,7 +78,8 @@ public class NodeCrawlerRunner {
         log.info("[{}] 执行抓取脚本：{}", provider, String.join(" ", command));
         var builder = new ProcessBuilder(command);
         builder.environment().putIfAbsent("PYTHONIOENCODING", "utf-8");
-        var errLog = Path.of("scripts", "beike-last-stderr.log").toAbsolutePath();
+        var scriptStem = scriptPath.getFileName().toString().replaceFirst("\\.[^.]+$", "");
+        var errLog = Path.of("scripts", scriptStem + "-last-stderr.log").toAbsolutePath();
         builder.redirectError(ProcessBuilder.Redirect.to(errLog.toFile()));
         var process = builder.start();
         if (sink != null) {
@@ -102,6 +106,10 @@ public class NodeCrawlerRunner {
         if (Boolean.FALSE.equals(parsed.get("ok")) && parsed.get("error") != null) {
             throw new IOException("脚本报错：" + parsed.get("error"));
         }
+        var restriction = restrictionMessage(parsed);
+        if (!restriction.isEmpty()) {
+            throw new IOException("原站访问受限，已停止本次采集：" + restriction);
+        }
         if (!(parsed.get("items") instanceof List<?> rows)) {
             throw new IOException("脚本输出缺少 items 字段");
         }
@@ -114,6 +122,26 @@ public class NodeCrawlerRunner {
             }
         }
         return items;
+    }
+
+    static List<String> pacingArguments(Map<String, Object> options) {
+        var opts = options == null ? Map.<String, Object>of() : options;
+        return List.of(
+                "--request-delay-ms", String.valueOf(intOption(opts.get("requestDelayMs"), 8_000, 3_000, 30_000)),
+                "--detail-delay-ms", String.valueOf(intOption(opts.get("detailDelayMs"), 3_500, 2_500, 30_000)));
+    }
+
+    static String restrictionMessage(Map<String, Object> payload) {
+        if (payload == null || !(payload.get("errors") instanceof Iterable<?> errors)) {
+            return "";
+        }
+        for (var error : errors) {
+            var message = String.valueOf(error);
+            if (message.contains("access_restricted_")) {
+                return message;
+            }
+        }
+        return "";
     }
 
     /** 接收子进程句柄的回调（供插件登记以支持停止）。 */

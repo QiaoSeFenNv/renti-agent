@@ -14,6 +14,8 @@ public interface CrawlerScheduleRepository extends JpaRepository<CrawlerSchedule
 
     List<CrawlerScheduleEntity> findAllByOrderByPluginIdAsc();
 
+    long deleteByPluginId(String pluginId);
+
     @Query("""
             SELECT s FROM CrawlerScheduleEntity s
             WHERE s.enabled = true AND (s.nextRunAt IS NULL OR s.nextRunAt <= :now)

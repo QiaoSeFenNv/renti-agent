@@ -6,4 +6,5 @@ agent-service/.venv/
 agent-service/__pycache__/
 agent-service/**/__pycache__/
 agent-service/.env.local
-scripts/beike-last-stderr.log
+scripts/*-last-stderr.log
+data/listing-images/

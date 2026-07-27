@@ -9,20 +9,18 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
 /**
- * 豆瓣「上海租房」小组 UGC 插件（id=douban_shanghai, provider=douban）：调用 scripts/douban_ingest.cjs
- * 无头渲染豆瓣上海租房小组讨论列表+帖子正文，DeepSeek 结构化抽取（复用小红书那套 LLM 抽取管道），
- * 取回 items 后进程内 {@link IngestionService#importRows} 落候选审核流。
+ * 房天下「上海租房」插件（id=fang_shanghai, provider=fang）：调用 scripts/fang_ingest.cjs
+ * 无头渲染 sh.zu.fang.com 列表页，取回 items 后进程内 {@link IngestionService#importRows}。
  *
- * <p>豆瓣租房小组以个人直租、无中介房源为主。UGC 质量参差，全部进入人工审核（不自动发布）；
- * 有小区名的房源经高德补坐标。抓取/抽取失败降级为 {ok:false} 并记录 failed 任务。</p>
+ * <p>字段质量通常可直接发布；默认不 cleanupMissing，避免分页不全误下架。</p>
  */
 @Slf4j
 @Component
 @RequiredArgsConstructor
-public class DoubanShanghaiPlugin implements CrawlerPlugin {
+public class FangShanghaiPlugin implements CrawlerPlugin {
 
-    static final String BASE_URL = "https://www.douban.com/group/";
-    static final String SCRIPT_PATH = "scripts/douban_ingest.cjs";
+    static final String BASE_URL = "https://sh.zu.fang.com/house/";
+    static final String SCRIPT_PATH = "scripts/fang_ingest.cjs";
 
     private final IngestionService ingestionService;
     private final NodeCrawlerRunner crawlerRunner;
@@ -33,17 +31,17 @@ public class DoubanShanghaiPlugin implements CrawlerPlugin {
 
     @Override
     public String id() {
-        return "douban_shanghai";
+        return "fang_shanghai";
     }
 
     @Override
     public String label() {
-        return "豆瓣上海租房小组";
+        return "房天下上海租房";
     }
 
     @Override
     public String provider() {
-        return "douban";
+        return "fang";
     }
 
     @Override
@@ -53,21 +51,25 @@ public class DoubanShanghaiPlugin implements CrawlerPlugin {
 
     @Override
     public String description() {
-        return "无头渲染豆瓣上海租房小组讨论列表与帖子正文，DeepSeek 结构化抽取租金/户型/区域（复用小红书 LLM 抽取管道）；"
-                + "以个人直租、无中介房源为主，全部进入人工审核。";
+        return "用本机 Chrome 无头渲染 sh.zu.fang.com 公开租房列表页，读取房源卡片与详情相册，"
+                + "进入候选审核流；字段完整时可自动发布。不登录、不绕过验证码。";
     }
 
     @Override
     public Map<String, Object> defaultOptions() {
         return Map.of(
-                "limit", 30,
-                "groups", "",
+                "url", BASE_URL,
+                "pages", 2,
+                "limit", 80,
+                "detailImages", 24,
+                "requestDelayMs", 8_000,
+                "detailDelayMs", 3_500,
                 "cleanupMissing", false);
     }
 
     @Override
     public List<String> capabilities() {
-        return List.of("one_click_run", "scheduled_run", "stoppable", "llm_extract", "no_agent", "review_flow");
+        return List.of("one_click_run", "scheduled_run", "stoppable", "review_flow", "pagination", "multi_image");
     }
 
     @Override
@@ -91,6 +93,7 @@ public class DoubanShanghaiPlugin implements CrawlerPlugin {
     @Override
     public Map<String, Object> run(Map<String, Object> options) {
         var opts = options == null ? Map.<String, Object>of() : options;
+        boolean cleanupMissing = Boolean.TRUE.equals(opts.get("cleanupMissing"));
         stopRequested = false;
 
         List<Map<String, Object>> items;
@@ -98,8 +101,8 @@ public class DoubanShanghaiPlugin implements CrawlerPlugin {
             items = crawlerRunner.fetchItems(SCRIPT_PATH, provider(), opts, process -> currentProcess = process);
         } catch (Exception exception) {
             var message = stopRequested
-                    ? "豆瓣采集已被手动停止。"
-                    : "豆瓣采集脚本执行失败：" + String.valueOf(exception.getMessage());
+                    ? "房天下采集已被手动停止。"
+                    : "房天下采集脚本执行失败：" + String.valueOf(exception.getMessage());
             log.warn("[{}] {}", id(), message);
             var job = ingestionService.recordFailedJob(
                     id(), provider(), "public_listing_page", BASE_URL, city(), message);
@@ -108,7 +111,7 @@ public class DoubanShanghaiPlugin implements CrawlerPlugin {
             currentProcess = null;
         }
         if (items.isEmpty()) {
-            var message = "豆瓣未取回可导入的房源（小组页可能需要登录或返回空列表，稍后重试）。";
+            var message = "房天下未取回可导入的房源（列表页可能返回空页、验证码或结构变化）。";
             var job = ingestionService.recordFailedJob(
                     id(), provider(), "public_listing_page", BASE_URL, city(), message);
             return failResult(job.getId(), message);
@@ -123,9 +126,9 @@ public class DoubanShanghaiPlugin implements CrawlerPlugin {
         importPayload.put("jobType", "crawler");
         importPayload.put("city", city());
         importPayload.put("baseUrl", BASE_URL);
-        importPayload.put("cleanupMissing", false);
+        importPayload.put("cleanupMissing", cleanupMissing);
         var result = ingestionService.importRows(importPayload);
-        result.put("summary", "豆瓣上海租房采集完成：抓取 " + items.size() + " 条，" + result.get("summary"));
+        result.put("summary", "房天下上海租房采集完成：抓取 " + items.size() + " 条，" + result.get("summary"));
         return result;
     }
 

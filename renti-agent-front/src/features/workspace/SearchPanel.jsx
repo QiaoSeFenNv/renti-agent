@@ -1,20 +1,18 @@
 import Button from '../../components/ui/Button.jsx'
 
-/** 搜索命令条：自然语言输入 + 普通搜索 / Agent 深度搜索；导入模式下退化为本地筛选输入 */
+/** 搜索命令条：自然语言输入 + Agent 深度搜索（唯一检索入口）；导入模式下退化为本地筛选输入 */
 function SearchPanel({
   value,
   onChange,
-  onSearch,
   onAgentSearch,
   loading = false,
-  engine = 'intent',
   isImportMode = false,
   city = '',
 }) {
   const handleKeyDown = (event) => {
     if (event.key === 'Enter' && !event.shiftKey) {
       event.preventDefault()
-      if (!isImportMode && !loading) onSearch()
+      if (!isImportMode && !loading) onAgentSearch()
     }
   }
 
@@ -41,28 +39,11 @@ function SearchPanel({
           自有房源模式下不查询平台房源库，输入即筛选本地导入列表。
         </p>
       ) : (
-        <div className="mt-2.5 flex gap-2">
+        <div className="mt-2.5">
           <Button
             size="sm"
-            variant="secondary"
-            className="flex-1"
-            loading={loading && engine === 'intent'}
-            disabled={loading}
-            onClick={onSearch}
-          >
-            <svg viewBox="0 0 20 20" fill="currentColor" className="h-3.5 w-3.5" aria-hidden="true">
-              <path
-                fillRule="evenodd"
-                d="M9 3.5a5.5 5.5 0 1 0 0 11 5.5 5.5 0 0 0 0-11ZM2 9a7 7 0 1 1 12.45 4.4l3.07 3.08a.75.75 0 1 1-1.06 1.06l-3.07-3.07A7 7 0 0 1 2 9Z"
-                clipRule="evenodd"
-              />
-            </svg>
-            搜索
-          </Button>
-          <Button
-            size="sm"
-            className="flex-1 !bg-[linear-gradient(135deg,#1678c2_0%,#0f9aa8_100%)] hover:!brightness-105"
-            loading={loading && engine === 'agent'}
+            className="w-full !bg-[linear-gradient(135deg,#1678c2_0%,#0f9aa8_100%)] hover:!brightness-105"
+            loading={loading}
             disabled={loading}
             onClick={onAgentSearch}
           >
@@ -75,6 +56,9 @@ function SearchPanel({
             </svg>
             Agent 深度搜索
           </Button>
+          <p className="mt-1.5 text-xs leading-5 text-ink-400">
+            留空搜索即展示最新采集的全量房源（按采集时间倒序）。
+          </p>
         </div>
       )}
     </div>

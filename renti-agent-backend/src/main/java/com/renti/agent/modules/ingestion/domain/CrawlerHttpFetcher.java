@@ -2,6 +2,8 @@ package com.renti.agent.modules.ingestion.domain;
 
 import java.io.IOException;
 import java.net.CookieManager;
+import java.net.InetSocketAddress;
+import java.net.ProxySelector;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -21,11 +23,38 @@ public class CrawlerHttpFetcher {
     private final HttpClient httpClient;
 
     public CrawlerHttpFetcher() {
-        this.httpClient = HttpClient.newBuilder()
+        this(System.getenv("CRAWLER_PROXY"));
+    }
+
+    CrawlerHttpFetcher(String crawlerProxy) {
+        var builder = HttpClient.newBuilder()
                 .followRedirects(HttpClient.Redirect.NORMAL)
                 .connectTimeout(Duration.ofSeconds(12))
-                .cookieHandler(new CookieManager())
-                .build();
+                .cookieHandler(new CookieManager());
+        var proxyAddress = resolveProxyAddress(crawlerProxy);
+        if (proxyAddress != null) {
+            builder.proxy(ProxySelector.of(proxyAddress));
+        }
+        this.httpClient = builder.build();
+    }
+
+    static InetSocketAddress resolveProxyAddress(String configured) {
+        var raw = configured == null || configured.isBlank()
+                ? "http://127.0.0.1:7897" : configured.trim();
+        var lower = raw.toLowerCase();
+        if (lower.equals("off") || lower.equals("none") || lower.equals("direct") || lower.equals("false")) {
+            return null;
+        }
+        try {
+            var uri = URI.create(raw.contains("://") ? raw : "http://" + raw);
+            var host = uri.getHost();
+            if (host == null || host.isBlank()) {
+                return null;
+            }
+            return new InetSocketAddress(host, uri.getPort() > 0 ? uri.getPort() : 80);
+        } catch (IllegalArgumentException exception) {
+            return null;
+        }
     }
 
     /** 抓取 HTML，失败抛 IOException（HTTP 4xx/5xx 也视为失败） */
