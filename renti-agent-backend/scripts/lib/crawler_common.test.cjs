@@ -5,63 +5,90 @@ const assert = require('node:assert/strict')
 
 const {
   dedupeListingImageUrls,
-  filterZiroomPropertyImageUrls,
-  mergeZiroomPropertyImageUrls,
+  isListingImageUrl,
+  upgradeImageUrl,
+  providerImageFilter,
   ziroomPageUrl,
   boundedDelayMs,
   accessRestrictionReason,
 } = require('./crawler_common.cjs')
 
-test('deduplicates Fang image sizes by source image and keeps the largest variant', () => {
-  const base =
-    'https://cdnsfb.soufunimg.com/viewimage/sfb/houseverfiy/2026_6/25/M16/2/' +
-    'f91c92ec-13b1-45a0-98a8-b5c9a18f6d06/'
-  const thumbnail = base + '120x78c.jpg?t=1'
-  const large = base + '1000x637c.jpg?t=1'
-  const other = base.replace('f91c92ec-13b1-45a0-98a8-b5c9a18f6d06', '348be5c0-0779-4027-ab8e-245745ebff39') +
-    '1000x637c.jpg?t=1'
-  const newsCmsImage = 'https://newsimgw.soufunimg.com/cms/20260722/2079770724595273728.jpg'
+test('deduplicates image size variants by source image and keeps the largest', () => {
+  const room = 'https://imgpro.ziroom.com/room.jpg_C_800_600_Q90.jpg_C_800_600_Q90.webp'
+  const roomThumb = 'https://imgpro.ziroom.com/room.jpg_C_380_285_Q80.jpg_C_380_285_Q80.webp'
+  const other = 'https://imgpro.ziroom.com/other.jpg_C_800_600_Q90.jpg_C_800_600_Q90.webp'
 
-  assert.deepEqual(
-    dedupeListingImageUrls([thumbnail, large, other, large + '&from=gallery', newsCmsImage]),
-    [large, other],
-  )
+  assert.deepEqual(dedupeListingImageUrls([roomThumb, room, other]), [room, other])
 })
 
-test('keeps Ziroom property photos and removes branding and interface assets', () => {
-  const logo = 'https://webimg.ziroom.com/8784bda4-3d5a-4f8b-9cee-bddd37f613c5.png'
+test('rejects brand logos, tag icons and avatars across every source', () => {
+  // 贝壳/链家：房源图都在 ke-image.ljcdn.com；同名路径的 image1.ljcdn.com 是 ~2KB 标签图标
+  assert.equal(isListingImageUrl('beike', 'https://image1.ljcdn.com/rent-front-image/tag.png'), false)
+  assert.equal(
+    isListingImageUrl('beike', 'https://ke-image.ljcdn.com/lease-image/house/abc.jpg'),
+    true,
+  )
+  // 链家自营房源的封面走 /rent-front-image/，同样是实拍
+  assert.equal(
+    isListingImageUrl('lianjia', 'https://ke-image.ljcdn.com/rent-front-image/23f6f5a7.png'),
+    true,
+  )
+  // 魔方：/brand/ 是品牌 logo，/store/ 才是门店与房型实拍
+  assert.equal(isListingImageUrl('mofang', 'https://renter-file.52mf.com/brand/1784623786756.png'), false)
+  assert.equal(isListingImageUrl('mofang', 'https://renter-file.52mf.com/store/1743060646074.png'), true)
+  assert.equal(isListingImageUrl('mofang', 'https://imgs.52mf.com.cn/dianti.png'), false)
+  // 冠寓：s1.longfor.com 是站点素材
+  assert.equal(isListingImageUrl('guanyu', 'https://s1.longfor.com/image/10bf492b.png'), false)
+  assert.equal(isListingImageUrl('guanyu', 'https://goyoo-assets.longfor.com/prod/CMS/kizm.jpg'), true)
+  // Wellcee：qnimg1 是头像，hsp 是文章图，房源相册在 hp
+  assert.equal(isListingImageUrl('wellcee', 'https://qnimg1.wellcee.com/o_1ept4e058ves.jpg'), false)
+  assert.equal(isListingImageUrl('wellcee', 'https://hp.wellcee.com/20260719/ddd6b06f.jpg'), true)
+  // 未登记渠道一律不认
+  assert.equal(isListingImageUrl('unknown', 'https://example.com/room.jpg'), false)
+})
+
+test('keeps Ziroom property photos and VR frames, removes interface assets', () => {
   const room = 'https://imgpro.ziroom.com/room.jpg_C_800_600_Q90.jpg_C_800_600_Q90.webp'
   const vrRoom = 'https://vr.ziroom.com/vr/123/realsee_edit/media_files/room.jpg?imageMogr2/thumbnail/1024x'
 
+  assert.equal(isListingImageUrl('ziroom', room), true)
+  assert.equal(isListingImageUrl('ziroom', vrRoom), true)
+  // 无尺寸标记的裸图不是相册衍生图
+  assert.equal(isListingImageUrl('ziroom', 'https://imgpro.ziroom.com/logo.png'), false)
+  assert.equal(isListingImageUrl('ziroom', 'https://webimg.ziroom.com/8784bda4.png'), false)
+})
+
+test('upgrades CDN renditions to the original image', () => {
+  assert.equal(
+    upgradeImageUrl('https://ke-image.ljcdn.com/lease-image/house/abc.jpg.280x210.jpg'),
+    'https://ke-image.ljcdn.com/lease-image/house/abc.jpg.780x439.jpg',
+  )
+  assert.equal(
+    upgradeImageUrl('https://renter-file.52mf.com/store/1743060646074.png_q50'),
+    'https://renter-file.52mf.com/store/1743060646074.png',
+  )
+  // 冠寓原图 4-6MB，补上 OSS 缩放档；已带处理参数的原样保留
+  assert.equal(
+    upgradeImageUrl('https://goyoo-assets.longfor.com/prod/common/RiZ.jpg'),
+    'https://goyoo-assets.longfor.com/prod/common/RiZ.jpg?x-oss-process=image/resize,s_1080/interlace,1/format,jpg',
+  )
+  assert.equal(
+    upgradeImageUrl('https://goyoo-assets.longfor.com/prod/common/RiZ.jpg?x-oss-process=image/resize,s_570'),
+    'https://goyoo-assets.longfor.com/prod/common/RiZ.jpg?x-oss-process=image/resize,s_570',
+  )
+})
+
+test('providerImageFilter upgrades, dedupes, filters and caps to the relay quota', () => {
+  const cover = 'https://renter-file.52mf.com/store/cover.png'
   assert.deepEqual(
-    filterZiroomPropertyImageUrls?.([
-      logo,
-      room,
-      'https://static8.ziroom.com/phoenix/pc/images/2019/vr.gif',
-      vrRoom,
+    providerImageFilter('mofang', [
+      cover + '_q50',
+      cover,
+      'https://renter-file.52mf.com/brand/logo.png',
+      'https://renter-file.52mf.com/store/second.png',
+      'https://renter-file.52mf.com/store/third.png',
     ]),
-    [room, vrRoom],
-  )
-})
-
-test('keeps the Ziroom list cover first and replaces its thumbnail with the large gallery variant', () => {
-  const coverThumbnail = 'https://imgpro.ziroom.com/cover.jpeg_C_380_285_Q80.jpeg_C_380_285_Q80.webp'
-  const coverLarge = 'https://imgpro.ziroom.com/cover.jpeg_C_800_600_Q90.jpeg_C_800_600_Q90.webp'
-  const floorPlan = 'https://imgpro.ziroom.com/floor.png_C_800_600_Q90.png_C_800_600_Q90.webp'
-
-  assert.deepEqual(
-    filterZiroomPropertyImageUrls?.([coverThumbnail, floorPlan, coverLarge]),
-    [coverLarge, floorPlan],
-  )
-})
-
-test('uses the second Ziroom gallery image as cover when the list page has no image', () => {
-  const floorPlan = 'https://imgpro.ziroom.com/floor.png_C_800_600_Q90.png_C_800_600_Q90.webp'
-  const room = 'https://imgpro.ziroom.com/room.jpeg_C_800_600_Q90.jpeg_C_800_600_Q90.webp'
-
-  assert.deepEqual(
-    mergeZiroomPropertyImageUrls?.([], [floorPlan, room]),
-    [room, floorPlan],
+    [cover, 'https://renter-file.52mf.com/store/second.png'],
   )
 })
 

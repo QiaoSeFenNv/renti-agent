@@ -5,6 +5,7 @@ import { BrandMark } from '../components/site/SiteHeader.jsx'
 import Badge from '../components/ui/Badge.jsx'
 import Button from '../components/ui/Button.jsx'
 import { EmptyState, LoadingBlock, Spinner } from '../components/ui/Feedback.jsx'
+import Pagination from '../features/admin/components/Pagination.jsx'
 import RecommendationCard from '../features/workspace/RecommendationCard.jsx'
 import RequirementSummary from '../features/workspace/RequirementSummary.jsx'
 import SearchPanel from '../features/workspace/SearchPanel.jsx'
@@ -96,9 +97,15 @@ function CityWorkspacePage() {
   const menuRef = useRef(null)
   const listingIndexRef = useRef(new Map())
 
+  /** 每页条数同时决定列表分页与服务端请求的 page size */
+  const pageSize = useMemo(() => {
+    const size = toNumber(readField(settings || {}, 'listingPageSize', 'listing_page_size'))
+    return Number.isFinite(size) && size > 0 ? size : DEFAULT_PAGE_SIZE
+  }, [settings])
+
   /** 地图回调等异步场景读取最新状态 */
   const stateRef = useRef({})
-  stateRef.current = { city, mode, queryText, radius, sort, settings, navigate }
+  stateRef.current = { city, mode, queryText, radius, sort, settings, navigate, pageSize }
 
   useEffect(() => {
     if (authStatus === 'idle') fetchSession()
@@ -151,27 +158,26 @@ function CityWorkspacePage() {
     }
   }, [])
 
-  const pageSize = useMemo(() => {
-    const size = toNumber(readField(settings || {}, 'listingPageSize', 'listing_page_size'))
-    return Number.isFinite(size) && size > 0 ? size : DEFAULT_PAGE_SIZE
-  }, [settings])
-
   /* ---------------- 搜索链路 ---------------- */
 
-  /** 全量兜底：直接拉取库表最新采集的前 100 条在架房源（按采集时间倒序） */
-  const loadLatest = useCallback(async () => {
+  /**
+   * 全量兜底：拉取库表在架房源的第 pageNumber 页（按采集时间倒序）。
+   * 上海在架房源是三万条量级，分页在服务端做——早先固定只取前 100 条，后面的数据根本翻不到。
+   */
+  const loadLatest = useCallback(async (pageNumber = 1) => {
     const current = stateRef.current
     const seq = ++seqRef.current
     setSearch({ status: 'loading', error: '', result: null, engine: 'latest' })
     setSelectedId('')
-    setPage(1)
+    setPage(Math.max(1, pageNumber))
     setActionError('')
     setManualTarget(null)
     infoWindowRef.current?.close?.()
     try {
-      const data = await listingService.latest(current.city, MARKER_LIMIT)
+      const data = await listingService.latest(current.city, current.pageSize, Math.max(1, pageNumber))
       if (seq !== seqRef.current) return
       const rows = Array.isArray(data?.listings) ? data.listings : []
+      const total = toNumber(data?.total, rows.length)
       lastSearchRef.current = null
       setSearch({
         status: 'ready',
@@ -179,8 +185,9 @@ function CityWorkspacePage() {
         engine: 'latest',
         result: {
           recommendations: rows,
-          total: toNumber(data?.total, rows.length),
-          summary: `已展示最新采集的 ${rows.length} 条在架房源（按采集时间倒序）。`,
+          total,
+          serverTotalPages: Math.max(1, toNumber(data?.totalPages, 1)),
+          summary: `共 ${total} 条在架房源（按采集时间倒序），当前第 ${toNumber(data?.page, 1)} 页。`,
         },
       })
       const next = new URLSearchParams()
@@ -319,11 +326,17 @@ function CityWorkspacePage() {
     listingIndexRef.current = new Map(listings.map((item) => [item.id, item]))
   }, [listings])
 
-  const totalPages = Math.max(1, Math.ceil(listings.length / pageSize))
+  // 「全量展示」是服务端分页（后端返回本页数据 + 真实 totalPages）；
+  // 搜索/智能体引擎返回的是一次性的推荐集，仍在客户端切片。
+  const serverPaged = !isImportMode && search.engine === 'latest'
+  const totalCount = serverPaged ? toNumber(result?.total, listings.length) : listings.length
+  const totalPages = serverPaged
+    ? Math.max(1, toNumber(result?.serverTotalPages, 1))
+    : Math.max(1, Math.ceil(listings.length / pageSize))
   const safePage = Math.min(page, totalPages)
   const pagedListings = useMemo(
-    () => listings.slice((safePage - 1) * pageSize, safePage * pageSize),
-    [listings, safePage, pageSize],
+    () => (serverPaged ? listings : listings.slice((safePage - 1) * pageSize, safePage * pageSize)),
+    [serverPaged, listings, safePage, pageSize],
   )
 
   const markers = useMemo(() => {
@@ -601,7 +614,13 @@ function CityWorkspacePage() {
   }
 
   const changePage = (next) => {
-    setPage(Math.min(Math.max(1, next), totalPages))
+    const target = Math.min(Math.max(1, next), totalPages)
+    if (target === safePage) return
+    if (serverPaged) {
+      loadLatest(target)
+      return
+    }
+    setPage(target)
     setSelectedId('')
   }
 
@@ -905,8 +924,7 @@ function CityWorkspacePage() {
                 <>
                   <div className="flex items-center justify-between gap-2">
                     <p className="font-mono text-xs font-medium text-ink-500">
-                      共 {isImportMode ? listings.length : toNumber(result?.total, listings.length) || listings.length} 条
-                      · {safePage}/{totalPages} 页
+                      共 {totalCount} 条 · {safePage}/{totalPages} 页
                     </p>
                     <div
                       className="inline-flex rounded-full bg-black/30 p-0.5 ring-1 ring-inset ring-white/[0.06]"
@@ -915,7 +933,7 @@ function CityWorkspacePage() {
                     >
                       {[
                         { value: 'page', label: '当前页' },
-                        { value: 'all', label: '前100条' },
+                        { value: 'all', label: '本次结果' },
                       ].map((option) => (
                         <button
                           key={option.value}
@@ -950,29 +968,13 @@ function CityWorkspacePage() {
                   </div>
 
                   {totalPages > 1 && (
-                    <div className="flex items-center justify-center gap-3 pb-2">
-                      <Button
-                        variant="secondary"
-                        size="sm"
-                        disabled={safePage <= 1}
-                        onClick={() => changePage(safePage - 1)}
-                        aria-label="上一页"
-                      >
-                        上一页
-                      </Button>
-                      <span className="font-mono text-xs text-ink-500">
-                        {safePage} / {totalPages}
-                      </span>
-                      <Button
-                        variant="secondary"
-                        size="sm"
-                        disabled={safePage >= totalPages}
-                        onClick={() => changePage(safePage + 1)}
-                        aria-label="下一页"
-                      >
-                        下一页
-                      </Button>
-                    </div>
+                    <Pagination
+                      page={safePage}
+                      totalPages={totalPages}
+                      total={totalCount}
+                      onChange={changePage}
+                      className="pb-2"
+                    />
                   )}
                 </>
               )}

@@ -45,5 +45,8 @@ temp/
 # Runtime listing image disk cache (rebuildable)
 **/data/listing-images/
 
+# 采集器续跑游标（记录已扫过的房源，可重建）
+renti-agent-backend/scripts/.wellcee-cursor.json
+
 # Tools
 .tools/m2/

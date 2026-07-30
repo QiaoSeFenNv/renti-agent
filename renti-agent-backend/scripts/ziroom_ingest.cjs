@@ -18,8 +18,7 @@ const path = require('path')
 const fs = require('fs')
 const { decodeSpriteOrder } = require('./lib/ziroom_price.cjs')
 const {
-  filterZiroomPropertyImageUrls,
-  mergeZiroomPropertyImageUrls,
+  providerImageFilter,
   ziroomPageUrl,
   boundedDelayMs,
   accessRestrictionReason,
@@ -210,56 +209,7 @@ async function fetchSpriteBase64(page, url) {
   }, url)
 }
 
-/** 详情页补图：对图片偏少的房源逐个访问详情页抓相册（上限 detailImages 条、每条 15 张，限速）。 */
-async function enrichDetailImages(page, items, detailImages, detailDelayMs) {
-  if (detailImages <= 0) return null
-  const targets = items.filter((it) => (it.images || []).length < 4 && it.url).slice(0, detailImages)
-  if (targets.length === 0) return null
-  log('[ziroom_ingest] 详情页补图：' + targets.length + ' 条')
-  for (const it of targets) {
-    try {
-      await page.goto(it.url, { waitUntil: 'domcontentloaded', timeout: 40000 })
-      await sleep(jitter(800, 1500))
-      const diag = await page.evaluate(() => ({
-        title: document.title,
-        bodyText: document.body ? document.body.innerText.slice(0, 4000) : '',
-      }))
-      const restriction = accessRestrictionReason(diag)
-      if (restriction) {
-        log('[ziroom_ingest] 详情页触发访问限制，停止补图：' + restriction)
-        return { url: it.url, reason: restriction }
-      }
-      const gallery = await page.evaluate(() => {
-        const urls = []
-        for (const img of document.querySelectorAll('img')) {
-          let src = img.getAttribute('data-original') || img.getAttribute('data-src') || img.getAttribute('src') || ''
-          if (src.startsWith('//')) src = 'https:' + src
-          if (
-            /^https?:/.test(src) &&
-            /(ziroomstatic|ziroom)\.com/.test(src) &&
-            !/qr|code|logo|icon|avatar|static\/images/.test(src) &&
-            !urls.includes(src)
-          ) {
-            urls.push(src)
-          }
-          if (urls.length >= 15) break
-        }
-        return urls
-      })
-      const merged = mergeZiroomPropertyImageUrls(it.images, gallery)
-      if (merged.length > 0) {
-        it.images = merged.slice(0, 15)
-        it.image = it.images[0]
-      }
-    } catch (err) {
-      log('[ziroom_ingest] 详情补图失败 ' + it.url + '：' + err.message)
-    }
-    await sleep(jitter(detailDelayMs, detailDelayMs + Math.max(1000, Math.round(detailDelayMs / 2))))
-  }
-  return null
-}
-
-async function crawl(maxPages, limit, detailImages, requestDelayMs, detailDelayMs) {
+async function crawl(maxPages, limit, requestDelayMs) {
   const puppeteer = resolvePuppeteer()
   const chrome = resolveChrome()
   const proxy = process.env.CRAWLER_PROXY || 'http://127.0.0.1:7897'
@@ -327,7 +277,7 @@ async function crawl(maxPages, limit, detailImages, requestDelayMs, detailDelayM
           delete row.bg_height
           row.url = row.href
           delete row.href
-          row.images = filterZiroomPropertyImageUrls(row.images)
+          row.images = providerImageFilter('ziroom', row.images)
           row.image = row.images.length ? row.images[0] : ''
           row.provider = 'ziroom'
           row.source = 'ziroom_shanghai'
@@ -349,10 +299,6 @@ async function crawl(maxPages, limit, detailImages, requestDelayMs, detailDelayM
     if (unknownSprite > 0) {
       log('[ziroom_ingest] ⚠ ' + unknownSprite + ' 条价格未能解码（rent_price=0，将滞留人工审核）')
     }
-    const detailRestriction = await enrichDetailImages(page, items, detailImages, detailDelayMs)
-    if (detailRestriction) {
-      errors.push(detailRestriction.url + ': access_restricted_' + detailRestriction.reason)
-    }
   } finally {
     await browser.close().catch(() => {})
   }
@@ -360,30 +306,26 @@ async function crawl(maxPages, limit, detailImages, requestDelayMs, detailDelayM
 }
 
 function parseArgs(argv) {
-  const out = { pages: 3, limit: 100, output: 'items', detailImages: 24, requestDelayMs: 8000, detailDelayMs: 3500 }
+  const out = { pages: 60, limit: 10000, output: 'items', requestDelayMs: 8000 }
   for (let i = 2; i < argv.length; i++) {
     const a = argv[i]
     if (a === '--pages') out.pages = parseInt(argv[++i], 10)
     else if (a === '--limit') out.limit = parseInt(argv[++i], 10)
     else if (a === '--output') out.output = argv[++i]
-    else if (a === '--detail-images') out.detailImages = parseInt(argv[++i], 10)
     else if (a === '--request-delay-ms') out.requestDelayMs = parseInt(argv[++i], 10)
-    else if (a === '--detail-delay-ms') out.detailDelayMs = parseInt(argv[++i], 10)
-    else if (a === '--provider') i++ // 忽略（NodeCrawlerRunner 会传，自如脚本单一 provider）
+    // 其余参数（--provider/--detail-images/--detail-delay-ms/--brand…）由 NodeCrawlerRunner 统一下发，此处忽略
+    else if (a.startsWith('--') && !String(argv[i + 1] || '').startsWith('--')) i++
   }
   return out
 }
 
 async function main() {
   const opts = parseArgs(process.argv)
-  const maxPages = Math.max(1, Math.min(10, opts.pages || 3))
-  const limit = Math.max(1, Math.min(300, opts.limit || 100))
-  const detailImages = Math.max(0, Math.min(100, Number.isFinite(opts.detailImages) ? opts.detailImages : 24))
+  const maxPages = Math.max(1, Math.min(100, opts.pages || 60))
+  const limit = Math.max(1, Math.min(10000, opts.limit || 100))
   const requestDelayMs = boundedDelayMs(opts.requestDelayMs, 8000, 3000, 30000)
-  const detailDelayMs = boundedDelayMs(opts.detailDelayMs, 3500, 2500, 30000)
-  log('[ziroom_ingest] pages≤' + maxPages + ' limit=' + limit + ' detailImages=' + detailImages +
-    ' requestDelayMs=' + requestDelayMs + ' detailDelayMs=' + detailDelayMs)
-  const { items, errors } = await crawl(maxPages, limit, detailImages, requestDelayMs, detailDelayMs)
+  log('[ziroom_ingest] pages≤' + maxPages + ' limit=' + limit + ' requestDelayMs=' + requestDelayMs)
+  const { items, errors } = await crawl(maxPages, limit, requestDelayMs)
   if (opts.output === 'items') {
     process.stdout.write(JSON.stringify({ ok: items.length > 0, provider: 'ziroom', items: items, errors: errors }) + '\n')
   } else {

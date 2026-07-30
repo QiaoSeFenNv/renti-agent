@@ -20,18 +20,27 @@ class NodeCrawlerRunnerTest {
     @Test
     void shouldClampCrawlerDelaysThatAreConfiguredTooFast() {
         assertThat(pacingArguments(Map.of(
-                "requestDelayMs", 100,
-                "detailDelayMs", 100)))
+                "requestDelayMs", 10,
+                "detailDelayMs", 10)))
                 .containsExactly(
-                        "--request-delay-ms", "3000",
-                        "--detail-delay-ms", "2500");
+                        "--request-delay-ms", "300",
+                        "--detail-delay-ms", "300");
     }
 
     @Test
-    void shouldKeepLianjiaOnTheKnownSafeFirstPageByDefault() {
-        var plugin = new LianjiaShanghaiPlugin(null, null, null);
+    void shouldAllowOpenApiSourcesToRunFasterThanHeadlessCrawlers() {
+        // 贝壳/魔方直调开放接口，节奏比无头渲染快一个数量级；真正的下限由各脚本自己把关
+        assertThat(pacingArguments(Map.of("requestDelayMs", 800)))
+                .contains("--request-delay-ms", "800");
+    }
 
-        assertThat(plugin.defaultOptions().get("pages")).isEqualTo(1);
+    @Test
+    void shouldKeepBeikeAndLianjiaOnTheSameOpenApiScript() {
+        var beike = new BeikeShanghaiPlugin(null, null, null);
+        var lianjia = new LianjiaShanghaiPlugin(null, null, null);
+
+        assertThat(beike.defaultOptions().get("brand")).isEqualTo("beike");
+        assertThat(lianjia.defaultOptions().get("brand")).isEqualTo("lianjia");
     }
 
     @Test

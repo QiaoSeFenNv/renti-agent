@@ -34,15 +34,22 @@ public class ImageProxyService {
                     + "AppleWebKit/537.36 (KHTML, like Gecko) "
                     + "Chrome/125.0 Safari/537.36";
 
+    /**
+     * 允许回源的图片主机后缀 —— 六个在线源的图片 CDN。新增采集源时**必须**同步这里，
+     * 否则卡片会拿到 400，表现为「图片全部裂开/像是过期了」（2026-07-30 就是这么坏的：
+     * 魔方/冠寓/Wellcee 三个新源没登记，图片地址本身完全正常）。
+     */
     private static final List<String> ALLOWED_IMAGE_HOST_SUFFIXES = List.of(
+            // 贝壳 / 链家
             "ljcdn.com", "ke.com", "lianjia.com",
+            // 自如
             "ziroom.com", "ziroomstatic.com",
-            "58cdn.com.cn", "58.com",
-            "5i5j.com",
-            "fang.com", "fangimg.com", "soufun.com", "soufunimg.com",
-            "cdnsfb.com", "yzwthouse.com",
-            "mofang.com", "morefun.com", "boyu.com", "vanke.com",
-            "qk365.com", "qingke.com");
+            // 魔方公寓（renter-file.52mf.com / imgs.52mf.com.cn）
+            "52mf.com", "52mf.com.cn",
+            // 龙湖冠寓（goyoo-assets.longfor.com）
+            "longfor.com",
+            // Wellcee（hp.wellcee.com / imageN.wellcee.com）
+            "wellcee.com");
 
     private final HttpClient httpClient;
     private final String proxyDescription;
@@ -258,35 +265,24 @@ public class ImageProxyService {
         return null;
     }
 
+    /** 部分 CDN 校验 Referer，按图片主机伪装成对应站点的页面来源。 */
     static String refererFor(String url) {
         var uri = URI.create(url);
         var host = uri.getHost() == null ? "" : uri.getHost().toLowerCase();
         if (host.endsWith("ljcdn.com") || host.endsWith("ke.com")) {
             return "https://sh.lianjia.com/";
         }
-        if (host.endsWith("xhscdn.com")) {
-            return "https://www.xiaohongshu.com/";
-        }
         if (host.contains("ziroom")) {
             return "https://sh.ziroom.com/";
         }
-        if (host.contains("58cdn") || host.contains("58.com") || host.contains("chinahr")) {
-            return "https://sh.58.com/";
+        if (host.endsWith("52mf.com") || host.endsWith("52mf.com.cn")) {
+            return "https://www.52mf.com/";
         }
-        if (host.contains("5i5j") || host.contains("wawj")) {
-            return "https://sh.5i5j.com/";
+        if (host.endsWith("longfor.com")) {
+            return "https://www.iguanyu.com/";
         }
-        if (host.contains("fang.com") || host.contains("soufun") || host.contains("fangimg")) {
-            return "https://sh.zu.fang.com/";
-        }
-        if (host.contains("mofang") || host.contains("morefun")) {
-            return "https://www.mofang.com/";
-        }
-        if (host.contains("boyu") || host.contains("vanke")) {
-            return "https://sh.boyu.com/";
-        }
-        if (host.contains("qk365") || host.contains("qingke")) {
-            return "https://www.qk365.com/";
+        if (host.endsWith("wellcee.com")) {
+            return "https://www.wellcee.com/";
         }
         return uri.getScheme() + "://" + uri.getRawAuthority() + "/";
     }

@@ -31,12 +31,13 @@ public class ShanghaiGeocodeEnricher {
         }
     }
 
-    /** 单条补全：已有坐标或高德不可用则跳过。 */
+    /** 单条补全：已有坐标时只兜底行政区，高德不可用则跳过。 */
     public void enrich(Map<String, Object> item, String city) {
-        if (!ListingNormalizer.isEmpty(item.get("longitude")) && !ListingNormalizer.isEmpty(item.get("latitude"))) {
+        if (!amapGeocoder.available()) {
             return;
         }
-        if (!amapGeocoder.available()) {
+        if (!ListingNormalizer.isEmpty(item.get("longitude")) && !ListingNormalizer.isEmpty(item.get("latitude"))) {
+            backfillDistrict(item);
             return;
         }
         var addresses = geocodeAddresses(item, city);
@@ -65,6 +66,23 @@ public class ShanghaiGeocodeEnricher {
         }
         var joined = String.join("；", errors.stream().filter(error -> !error.isEmpty()).toList());
         item.put("geocode_error", joined.length() > 240 ? joined.substring(0, 240) : joined);
+    }
+
+    /**
+     * 行政区兜底：品牌公寓源自带坐标但地址常只写路名（如「草高支路358号」），
+     * 行政区解析不出来会卡住发布门槛，用逆地理编码补回。
+     */
+    private void backfillDistrict(Map<String, Object> item) {
+        if (!ListingNormalizer.cleanText(item.get("district"), 40).isEmpty()) {
+            return;
+        }
+        var longitude = ListingNormalizer.floatFrom(item.get("longitude"));
+        var latitude = ListingNormalizer.floatFrom(item.get("latitude"));
+        if (longitude == null || latitude == null) {
+            return;
+        }
+        amapGeocoder.reverseDistrict(longitude, latitude)
+                .ifPresent(district -> item.put("district", district));
     }
 
     private List<String> geocodeAddresses(Map<String, Object> item, String city) {

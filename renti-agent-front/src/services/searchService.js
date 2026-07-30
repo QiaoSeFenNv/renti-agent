@@ -42,9 +42,9 @@ export const agentService = {
 
 /** 房源详情 API */
 export const listingService = {
-  /** 最新采集房源：地图首屏默认全量展示（按采集时间倒序） */
-  latest: (city, limit = 100) =>
-    apiClient.get('/api/listings/latest', { params: { city, limit } }),
+  /** 在架房源分页列表：地图工作台「全量展示」的数据源（服务端分页，按采集时间倒序） */
+  latest: (city, limit = 100, page = 1) =>
+    apiClient.get('/api/listings/latest', { params: { city, limit, page } }),
 
   getDetail: (listingId) => apiClient.get(`/api/listings/${encodeURIComponent(listingId)}`),
   runDetailAnalysis: (listingId, payload = {}) =>

@@ -11,6 +11,21 @@ import org.junit.jupiter.api.Test;
 
 class ListingNormalizerTest {
 
+    /** 六个源各自的「一条合格中转房源」样本：来源链接 + 一张真实房源图。 */
+    private static final Map<String, List<String>> PROVIDER_SAMPLES = Map.of(
+            "beike", List.of("https://sh.zu.ke.com/zufang/SH123.html",
+                    "https://ke-image.ljcdn.com/lease-image/house/abc.jpg"),
+            "lianjia", List.of("https://sh.lianjia.com/zufang/107116205973.html",
+                    "https://ke-image.ljcdn.com/lease-image/house/def.jpg"),
+            "ziroom", List.of("https://sh.ziroom.com/x/123.html",
+                    "https://imgpro.ziroom.com/1.jpg_C_800_600_Q90.jpg_C_800_600_Q90.webp"),
+            "mofang", List.of("https://www.52mf.com/storeDetail/00402",
+                    "https://renter-file.52mf.com/store/1743060646074.png"),
+            "guanyu", List.of("https://www.iguanyu.com/sh/guanyudetail/73/561",
+                    "https://goyoo-assets.longfor.com/prod/CMS/kizmfhsV.jpg"),
+            "wellcee", List.of("https://www.wellcee.com/rent-apartment/1784452591676431",
+                    "https://hp.wellcee.com/20260719/ddd6b06f.jpg"));
+
     @Test
     void shouldPreserveCommaDelimitedCdnParametersInsideImageListItems() {
         var imageUrl = "https://ke-image.ljcdn.com/photo.jpg!m_fill,w_250,h_182,l_fbk,o_auto";
@@ -64,19 +79,47 @@ class ListingNormalizerTest {
     }
 
     @Test
-    void shouldRejectListingWithFewerThanFourDistinctHttpImages() {
+    void shouldUpgradeBrandApartmentThumbnailsToTheOriginalImage() {
+        var cover = "https://renter-file.52mf.com/store/1743060646074.png";
+        var raw = new LinkedHashMap<String, Object>();
+        raw.put("provider", "mofang");
+        raw.put("image", cover + "_q50");
+        raw.put("images", List.of(cover + "_q50", cover, "https://renter-file.52mf.com/brand/logo.png"));
+
+        var listing = ListingNormalizer.normalize(raw, Map.of()).listing();
+
+        assertThat(listing.get("image")).isEqualTo(cover);
+        assertThat(listing.get("images")).isEqualTo(List.of(cover));
+    }
+
+    @Test
+    void shouldRejectListingWithoutAnyRealPropertyPhoto() {
         var listing = validListing();
+        // 标签图标 / 品牌 logo / base64 占位，都不算房源图
         listing.put("images", List.of(
-                "https://img.example.com/1.jpg",
-                "https://img.example.com/2.jpg",
-                "https://img.example.com/3.jpg",
-                "https://img.example.com/3.jpg",
+                "https://image1.ljcdn.com/rent-front-image/tag.png",
                 "data:image/jpeg;base64,AAAA"));
 
         var quality = ListingNormalizer.qualityReport(listing);
 
         assertThat(quality).containsEntry("publishable", false);
-        assertThat(reasons(quality)).contains("有效图片少于 4 张");
+        assertThat(reasons(quality)).contains("有效图片少于 1 张");
+    }
+
+    @Test
+    void shouldPublishRelayListingWithoutLayoutAreaOrCommunity() {
+        var listing = validListing();
+        // 品牌公寓源常常拿不到这些字段，中转定位下不应拦截
+        listing.remove("businessArea");
+        listing.remove("community");
+        listing.remove("layout");
+        listing.remove("areaSqm");
+        listing.remove("rentType");
+
+        var quality = ListingNormalizer.qualityReport(listing);
+
+        assertThat(quality).containsEntry("publishable", true);
+        assertThat(reasons(quality)).isEmpty();
     }
 
     @Test
@@ -93,12 +136,23 @@ class ListingNormalizerTest {
     @Test
     void shouldRejectSourceUrlThatDoesNotMatchProvider() {
         var listing = validListing();
-        listing.put("sourceUrl", "https://sh.lianjia.com/zufang/123.html");
+        listing.put("sourceUrl", "https://sh.ziroom.com/x/123.html");
 
         var quality = ListingNormalizer.qualityReport(listing);
 
         assertThat(quality).containsEntry("publishable", false);
         assertThat(reasons(quality)).contains("来源链接与渠道不匹配");
+    }
+
+    @Test
+    void shouldAcceptKeSourceUrlForLianjiaBecauseBothComeFromTheSameApi() {
+        var listing = validListing();
+        listing.put("provider", "lianjia");
+        listing.put("sourceUrl", "https://sh.zu.ke.com/zufang/SH123.html");
+
+        var quality = ListingNormalizer.qualityReport(listing);
+
+        assertThat(quality).containsEntry("publishable", true);
     }
 
     @Test
@@ -146,30 +200,21 @@ class ListingNormalizerTest {
     }
 
     @Test
-    void shouldAcceptStrictListingFromEveryRetainedProvider() {
-        var providerUrls = Map.of(
-                "beike", "https://sh.zu.ke.com/zufang/123.html",
-                "fang", "https://sh.zu.fang.com/chuzu/3_123_1.htm",
-                "lianjia", "https://sh.lianjia.com/zufang/SH123.html",
-                "ziroom", "https://sh.ziroom.com/x/123.html");
-
-        providerUrls.forEach((provider, sourceUrl) -> {
+    void shouldAcceptRelayListingFromEveryRetainedProvider() {
+        PROVIDER_SAMPLES.forEach((provider, sample) -> {
             var listing = validListing();
             listing.put("provider", provider);
-            listing.put("sourceUrl", sourceUrl);
-            if ("ziroom".equals(provider)) {
-                listing.put("images", ziroomPropertyImages());
-            }
+            listing.put("sourceUrl", sample.get(0));
+            listing.put("images", List.of(sample.get(1)));
 
             var quality = ListingNormalizer.qualityReport(listing);
 
-            assertThat(quality)
-                    .as(provider)
-                    .containsEntry("publishable", true);
+            assertThat(quality).as(provider).containsEntry("publishable", true);
             assertThat(reasons(quality)).as(provider).isEmpty();
         });
     }
 
+    /** 中转定位下的最小合格房源：只有必填 6 项 + 来源链接 + 一张房源图。 */
     private static Map<String, Object> validListing() {
         var listing = new LinkedHashMap<String, Object>();
         listing.put("city", "上海");
@@ -184,21 +229,9 @@ class ListingNormalizerTest {
         listing.put("areaSqm", 60);
         listing.put("rentType", "整租");
         listing.put("provider", "beike");
-        listing.put("sourceUrl", "https://sh.zu.ke.com/zufang/123.html");
-        listing.put("images", List.of(
-                "https://img.example.com/1.jpg",
-                "https://img.example.com/2.jpg",
-                "https://img.example.com/3.jpg",
-                "https://img.example.com/4.jpg"));
+        listing.put("sourceUrl", PROVIDER_SAMPLES.get("beike").get(0));
+        listing.put("images", List.of(PROVIDER_SAMPLES.get("beike").get(1)));
         return listing;
-    }
-
-    private static List<String> ziroomPropertyImages() {
-        return List.of(
-                "https://imgpro.ziroom.com/1.jpg_C_800_600_Q90.jpg_C_800_600_Q90.webp",
-                "https://imgpro.ziroom.com/2.jpeg_C_800_600_Q90.jpeg_C_800_600_Q90.webp",
-                "https://resbimg.ziroom.com/3.jpg_C_800_600_Q100.jpg",
-                "https://vr.ziroom.com/vr/123/realsee_edit/media_files/4.jpg");
     }
 
     @SuppressWarnings("unchecked")

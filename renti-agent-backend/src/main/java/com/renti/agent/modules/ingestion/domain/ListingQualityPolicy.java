@@ -10,29 +10,78 @@ import java.util.Map;
 import java.util.Set;
 import java.util.regex.Pattern;
 
-/** 采集房源的统一发布门槛。未通过任一硬性校验的候选都不得发布。 */
+/**
+ * 采集房源的统一发布门槛。未通过任一硬性校验的候选都不得发布。
+ *
+ * <p>平台是「中转聚合」：只展示简介、详情跳原站，因此门槛只卡卡片能渲染、地图能落点、
+ * 图片确实是房源实拍这三件事。字段完整度由 {@link ListingNormalizer#REQUIRED_FIELDS} 决定。</p>
+ */
 public final class ListingQualityPolicy {
 
-    public static final int MIN_IMAGE_COUNT = 4;
+    /** 中转卡片只需要一张真实房源图；宁缺毋滥由 {@link #IMAGE_RULES} 的域名白名单保证。 */
+    public static final int MIN_IMAGE_COUNT = 1;
     public static final int MIN_RENT_PRICE = 500;
     public static final int MAX_RENT_PRICE = 200_000;
     public static final int MIN_AREA_SQM = 5;
     public static final int MAX_AREA_SQM = 1_000;
 
+    /** 来源链接必须落在渠道自己的域名下（链家房源的规范链接由贝壳接口给出，故两者互认）。 */
     private static final Map<String, Set<String>> PROVIDER_HOSTS = Map.of(
-            "beike", Set.of("ke.com"),
-            "fang", Set.of("fang.com"),
-            "lianjia", Set.of("lianjia.com"),
-            "ziroom", Set.of("ziroom.com"));
+            "beike", Set.of("ke.com", "lianjia.com"),
+            "lianjia", Set.of("lianjia.com", "ke.com"),
+            "ziroom", Set.of("ziroom.com"),
+            "mofang", Set.of("52mf.com"),
+            "guanyu", Set.of("iguanyu.com"),
+            "wellcee", Set.of("wellcee.com"));
 
     private static final Map<String, CoordinateBounds> CITY_BOUNDS = Map.of(
             "上海", new CoordinateBounds(120.80, 122.20, 30.60, 31.90),
             "上海市", new CoordinateBounds(120.80, 122.20, 30.60, 31.90));
 
-    private static final Set<String> ZIROOM_PROPERTY_IMAGE_HOSTS = Set.of(
-            "imgpro.ziroom.com", "resbimg.ziroom.com");
     private static final Pattern ZIROOM_PROPERTY_RENDITION = Pattern.compile(
             "_C_(\\d{3,4})_(\\d{3,4})_Q\\d+", Pattern.CASE_INSENSITIVE);
+    /** 魔方图片按 CDN 后缀出多档（原图 / _q50 压缩图），去重时归一到同一张。 */
+    private static final Pattern MOFANG_RENDITION = Pattern.compile("_q\\d+$", Pattern.CASE_INSENSITIVE);
+
+    /**
+     * 按渠道的房源图判定规则：每个源的图片 CDN 上既有房源实拍，也混着品牌 logo、标签图标、
+     * 头像和占位图。只认白名单主机 + 房源相册路径，其余一律不计入有效图。
+     *
+     * @param hosts    该渠道存放房源实拍的图片主机
+     * @param pathMust 路径必须包含的片段（空表示不限）
+     * @param pathDeny 命中即判定为非房源图的路径片段
+     */
+    private record ImageRule(Set<String> hosts, List<String> pathMust, List<String> pathDeny) {
+        private boolean accepts(URI uri) {
+            var host = uri.getHost().toLowerCase(Locale.ROOT);
+            if (!hosts.contains(host)) {
+                return false;
+            }
+            var path = uri.getPath() == null ? "" : uri.getPath().toLowerCase(Locale.ROOT);
+            if (pathDeny.stream().anyMatch(path::contains)) {
+                return false;
+            }
+            return pathMust.isEmpty() || pathMust.stream().anyMatch(path::contains);
+        }
+    }
+
+    private static final Map<String, ImageRule> IMAGE_RULES = Map.of(
+            // 房源图统一在 ke-image.ljcdn.com（/lease-image/ 贝壳优选、/rent-front-image/ 链家、/wanjia/ 公寓）；
+            // 同名路径下的 image1.ljcdn.com 是列表页标签图标（~2KB），不在白名单内
+            "beike", new ImageRule(Set.of("ke-image.ljcdn.com"), List.of(), List.of()),
+            "lianjia", new ImageRule(Set.of("ke-image.ljcdn.com"), List.of(), List.of()),
+            // 自如另有 VR 场景帧，房源相册衍生图带 _C_宽_高_Q 尺寸标记
+            "ziroom", new ImageRule(Set.of("imgpro.ziroom.com", "resbimg.ziroom.com", "vr.ziroom.com"),
+                    List.of(), List.of()),
+            // renter-file.52mf.com/brand/ 是品牌 logo；imgs.52mf.com.cn 全是设施图标
+            "mofang", new ImageRule(Set.of("renter-file.52mf.com"), List.of("/store/"), List.of("/brand/")),
+            // s.longfor.com / s1.longfor.com 是站点素材，房源图走 OSS 资源桶
+            "guanyu", new ImageRule(Set.of("goyoo-assets.longfor.com"), List.of(), List.of()),
+            // hsp/static 是文章与站点素材，qnimg1 是用户头像；房源相册在 hp（新）与 imageN（旧房源）
+            "wellcee", new ImageRule(
+                    Set.of("hp.wellcee.com", "image1.wellcee.com", "image2.wellcee.com",
+                            "image3.wellcee.com", "image4.wellcee.com", "image5.wellcee.com"),
+                    List.of(), List.of()));
 
     private ListingQualityPolicy() {
     }
@@ -108,36 +157,46 @@ public final class ListingQualityPolicy {
         return distinct.size();
     }
 
-    /** 自如详情页会混入品牌图、头像和控件图；只认官网真实相册衍生图及 VR 场景帧。 */
+    /**
+     * 是否为该渠道的真实房源图。各站图片 CDN 上混着品牌图、标签图标、头像和占位图，
+     * 只认 {@link #IMAGE_RULES} 白名单；未登记的渠道一律不认，避免脏图进卡片。
+     */
     public static boolean isListingImageUrl(String provider, String value) {
         var uri = httpUri(value);
         if (uri == null) {
             return false;
         }
-        if (!"ziroom".equalsIgnoreCase(ListingNormalizer.cleanText(provider, 80))) {
-            return true;
+        var key = ListingNormalizer.cleanText(provider, 80).toLowerCase(Locale.ROOT);
+        var rule = IMAGE_RULES.get(key);
+        if (rule == null || !rule.accepts(uri)) {
+            return false;
         }
-        var host = uri.getHost().toLowerCase(Locale.ROOT);
-        var path = uri.getPath() == null ? "" : uri.getPath();
-        if ("vr.ziroom.com".equals(host)) {
-            return path.contains("/realsee_edit/media_files/");
+        if ("ziroom".equals(key)) {
+            var path = uri.getPath() == null ? "" : uri.getPath();
+            return "vr.ziroom.com".equals(uri.getHost().toLowerCase(Locale.ROOT))
+                    ? path.contains("/realsee_edit/media_files/")
+                    : ZIROOM_PROPERTY_RENDITION.matcher(path).find();
         }
-        return ZIROOM_PROPERTY_IMAGE_HOSTS.contains(host)
-                && ZIROOM_PROPERTY_RENDITION.matcher(path).find();
+        return true;
     }
 
+    /** 同一张图的不同尺寸档归一为同一身份，避免「一张图当多张」凑数。 */
     static String imageIdentity(String provider, String value) {
         var uri = httpUri(value);
         if (uri == null) {
             return "";
         }
-        if (!"ziroom".equalsIgnoreCase(ListingNormalizer.cleanText(provider, 80))) {
-            return uri.normalize().toString();
-        }
+        var key = ListingNormalizer.cleanText(provider, 80).toLowerCase(Locale.ROOT);
         var path = uri.getPath() == null ? "" : uri.getPath();
-        var matcher = ZIROOM_PROPERTY_RENDITION.matcher(path);
-        if (matcher.find()) {
-            path = path.substring(0, matcher.start());
+        if ("ziroom".equals(key)) {
+            var matcher = ZIROOM_PROPERTY_RENDITION.matcher(path);
+            if (matcher.find()) {
+                path = path.substring(0, matcher.start());
+            }
+        } else if ("mofang".equals(key)) {
+            path = MOFANG_RENDITION.matcher(path).replaceFirst("");
+        } else {
+            return uri.normalize().toString();
         }
         return uri.getHost().toLowerCase(Locale.ROOT) + path;
     }

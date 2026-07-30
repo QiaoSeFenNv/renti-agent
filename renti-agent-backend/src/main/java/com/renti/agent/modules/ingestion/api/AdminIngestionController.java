@@ -5,7 +5,6 @@ import java.util.Map;
 import com.renti.agent.common.exception.BusinessException;
 import com.renti.agent.modules.ingestion.application.CrawlerScheduleService;
 import com.renti.agent.modules.ingestion.application.IngestionService;
-import com.renti.agent.modules.ingestion.application.ListingImageEnrichmentService;
 import com.renti.agent.modules.ingestion.application.ListingVerificationService;
 import com.renti.agent.modules.ingestion.application.ProviderPurgeService;
 import lombok.RequiredArgsConstructor;
@@ -31,7 +30,6 @@ public class AdminIngestionController {
     private final IngestionService ingestionService;
     private final CrawlerScheduleService crawlerScheduleService;
     private final ListingVerificationService listingVerificationService;
-    private final ListingImageEnrichmentService listingImageEnrichmentService;
     private final ProviderPurgeService providerPurgeService;
 
     @GetMapping("/overview")
@@ -71,20 +69,6 @@ public class AdminIngestionController {
     @PostMapping("/import")
     public Map<String, Object> importListings(@RequestBody(required = false) Map<String, Object> payload) {
         return ingestionService.importRows(payload == null ? Map.of() : payload);
-    }
-
-    /** 存量房源相册回填：对图片过少的在架房源访问详情页补图（单批默认 40 条，可反复调用） */
-    @PostMapping("/enrich-images")
-    public Map<String, Object> enrichImages(@RequestBody(required = false) Map<String, Object> payload) {
-        int limit = 40;
-        if (payload != null && payload.get("limit") != null) {
-            try {
-                limit = Integer.parseInt(String.valueOf(payload.get("limit")).trim());
-            } catch (NumberFormatException ignored) {
-                limit = 40;
-            }
-        }
-        return listingImageEnrichmentService.enrichBatch(limit);
     }
 
     /** 手动触发一批房源官方核验（异步核验器同款逻辑）。 */

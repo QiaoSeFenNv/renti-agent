@@ -92,6 +92,6 @@ public class CrawlerPluginRegistry {
                 // 保持默认页数
             }
         }
-        return Math.max(1, Math.min(10, parsed));
+        return Math.max(1, Math.min(100, parsed));
     }
 }

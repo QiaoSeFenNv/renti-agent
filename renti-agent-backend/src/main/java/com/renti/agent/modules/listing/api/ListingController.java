@@ -33,20 +33,32 @@ public class ListingController {
     private final ListingQueryService listingQueryService;
     private final ListingPayloadMapper listingPayloadMapper;
 
-    /** 最新采集房源：按发布时间倒序，地图工作台首屏默认全量展示（默认 100 条，上限 200） */
+    /**
+     * 在架房源分页列表：按发布时间倒序，地图工作台「全量展示」的数据源。
+     *
+     * <p>上海在架房源已是 3 万条量级，必须服务端分页——原来固定只返回前 100 条，
+     * 前端再客户端切片，导致后面的数据根本翻不到。{@code total} 是全量条数（不是本页条数），
+     * 前端据此算总页数。</p>
+     */
     @GetMapping("/latest")
     public Map<String, Object> latest(@RequestParam(defaultValue = "上海") String city,
                                       @RequestParam(defaultValue = "100") int limit,
+                                      @RequestParam(defaultValue = "1") int page,
                                       @CurrentUser UserPrincipal user) {
         int size = Math.max(1, Math.min(200, limit));
-        var listings = listingQueryService.findLatestActive(city, size).stream()
+        int pageNumber = Math.max(1, page);
+        var result = listingQueryService.findLatestActivePage(city, pageNumber, size);
+        var listings = result.getContent().stream()
                 .map(listingPayloadMapper::listingPayload)
                 .toList();
         var payload = new LinkedHashMap<String, Object>();
         payload.put("ok", true);
         payload.put("city", city);
         payload.put("listings", listings);
-        payload.put("total", listings.size());
+        payload.put("total", result.getTotalElements());
+        payload.put("page", pageNumber);
+        payload.put("pageSize", size);
+        payload.put("totalPages", Math.max(1, result.getTotalPages()));
         return payload;
     }
 

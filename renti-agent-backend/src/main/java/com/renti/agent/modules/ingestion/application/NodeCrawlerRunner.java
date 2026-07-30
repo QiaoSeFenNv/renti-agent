@@ -17,34 +17,34 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
 /**
- * Node 抓取脚本运行器：定位本机 node，执行 scripts/beike_ingest.cjs（--output items），
- * 解析 stdout 的 {"ok":..,"items":[...]} 并返回行数组。供贝壳/链家插件复用（同一脚本 --provider 区分）。
+ * Node 抓取脚本运行器：定位本机 node，执行 scripts/*_ingest.cjs（--output items），
+ * 解析 stdout 的 {"ok":..,"items":[...]} 并返回行数组。供全部采集插件复用。
  *
- * <p>脚本用 puppeteer-core 驱动本机 Chrome 无头渲染贝壳/链家列表页，出站走代理。抓取失败/超时抛异常，
- * 由调用方降级为 failed 任务。支持通过 stopCurrentRun 杀子进程树。</p>
+ * <p>脚本形态分两类：直调站点开放接口（贝壳/链家/魔方/冠寓/Wellcee）和 puppeteer-core 驱动本机
+ * Chrome 无头渲染（自如）。出站走代理。抓取失败/超时抛异常，由调用方降级为 failed 任务。
+ * 支持通过 stopCurrentRun 杀子进程树。</p>
  */
 @Slf4j
 @Component
 @RequiredArgsConstructor
 public class NodeCrawlerRunner {
 
-    private static final long TIMEOUT_MINUTES = 12;
-    static final String SCRIPT_PATH = "scripts/beike_ingest.cjs";
+    /** 每次运行最长 4 小时（全站分页递归采集需要多小时窗口）。 */
+    private static final long TIMEOUT_MINUTES = 240;
 
     private final ObjectMapper objectMapper;
-
-    /** 运行默认抓取脚本（贝壳/链家共用 beike_ingest.cjs）。 */
-    public List<Map<String, Object>> fetchItems(String provider, Map<String, Object> options,
-                                                ProcessSink sink) throws Exception {
-        return fetchItems(SCRIPT_PATH, provider, options, sink);
-    }
 
     /** 运行指定抓取脚本，返回 snake_case 行数组（失败抛异常）。 */
     public List<Map<String, Object>> fetchItems(String scriptRelPath, String provider, Map<String, Object> options,
                                                 ProcessSink sink) throws Exception {
         var scriptPath = Path.of(scriptRelPath).toAbsolutePath();
         if (!Files.isRegularFile(scriptPath)) {
-            throw new IOException("抓取脚本不存在：" + scriptPath);
+            var underBackend = Path.of("renti-agent-backend").resolve(scriptRelPath).toAbsolutePath();
+            if (Files.isRegularFile(underBackend)) {
+                scriptPath = underBackend;
+            } else {
+                throw new IOException("抓取脚本不存在：" + scriptPath);
+            }
         }
         var opts = options == null ? Map.<String, Object>of() : options;
 
@@ -54,9 +54,10 @@ public class NodeCrawlerRunner {
         command.add("--provider");
         command.add(provider);
         command.add("--pages");
-        command.add(String.valueOf(intOption(opts.get("pages"), 2, 1, 10)));
+        command.add(String.valueOf(intOption(opts.get("pages"), 10, 1, 100)));
         command.add("--limit");
-        command.add(String.valueOf(intOption(opts.get("limit"), 120, 1, 500)));
+        // 上限跟脚本侧 parseCommonArgs 对齐：贝壳一次全城扫描就有 4 万条
+        command.add(String.valueOf(intOption(opts.get("limit"), 500, 1, 50_000)));
         command.add("--detail-images");
         command.add(String.valueOf(intOption(opts.get("detailImages"), 24, 0, 100)));
         command.addAll(pacingArguments(opts));
@@ -66,6 +67,17 @@ public class NodeCrawlerRunner {
         if (!districts.isEmpty() && !"null".equalsIgnoreCase(districts)) {
             command.add("--districts");
             command.add(districts);
+        }
+        var rentType = String.valueOf(opts.getOrDefault("rentType", "")).trim();
+        if (!rentType.isEmpty() && !"null".equalsIgnoreCase(rentType)) {
+            command.add("--rent-type");
+            command.add(rentType);
+        }
+        // 贝壳接口一次返回全部品牌，--brand 决定本次只留哪个品牌的房源（beike / lianjia）
+        var brand = String.valueOf(opts.getOrDefault("brand", "")).trim();
+        if (!brand.isEmpty() && !"null".equalsIgnoreCase(brand)) {
+            command.add("--brand");
+            command.add(brand);
         }
         // 仅当显式传入合法 http 入口时才覆盖默认列表页；CrawlerPluginRegistry.pluginOptions 会给
         // 无 url 默认值的插件注入字符串 "null"，此处需过滤，否则脚本会导航到 "null/"。
@@ -124,11 +136,15 @@ public class NodeCrawlerRunner {
         return items;
     }
 
+    /**
+     * 限速参数。下界放到 300ms 是因为直调开放接口的源（贝壳/魔方）与无头渲染的源（自如）合理节奏
+     * 差一个数量级；真正的下限由各脚本自己的 boundedDelayMs 把关（自如仍钉在 3s 起）。
+     */
     static List<String> pacingArguments(Map<String, Object> options) {
         var opts = options == null ? Map.<String, Object>of() : options;
         return List.of(
-                "--request-delay-ms", String.valueOf(intOption(opts.get("requestDelayMs"), 8_000, 3_000, 30_000)),
-                "--detail-delay-ms", String.valueOf(intOption(opts.get("detailDelayMs"), 3_500, 2_500, 30_000)));
+                "--request-delay-ms", String.valueOf(intOption(opts.get("requestDelayMs"), 8_000, 300, 30_000)),
+                "--detail-delay-ms", String.valueOf(intOption(opts.get("detailDelayMs"), 3_500, 300, 30_000)));
     }
 
     static String restrictionMessage(Map<String, Object> payload) {

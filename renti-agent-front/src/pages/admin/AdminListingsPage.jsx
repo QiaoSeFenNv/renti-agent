@@ -14,6 +14,7 @@ import Pagination from '../../features/admin/components/Pagination.jsx'
 import { useAsyncData, useFlash } from '../../features/admin/hooks.js'
 import { extractItems, formatTime, pick, read } from '../../features/admin/utils.js'
 import { adminService } from '../../services/adminService.js'
+import { listingService } from '../../services/searchService.js'
 
 const PAGE_SIZE = 20
 const SPLIT_RE = /[,，/、;；|]+/
@@ -27,6 +28,48 @@ function statusBadge(status) {
   if (status === 'active') return <Badge tone="success">在架</Badge>
   if (status === 'unavailable') return <Badge tone="warning">已下架</Badge>
   return <Badge tone="neutral">{status ?? '—'}</Badge>
+}
+
+/** 列表缩略图：外链图片统一走后端代理，加载失败时退化为占位块而不是裂图 */
+function Thumb({ src, alt }) {
+  const [failed, setFailed] = useState(false)
+  const url = String(src || '').trim()
+  if (!url || failed) {
+    return (
+      <span className="flex h-14 w-20 items-center justify-center rounded-lg bg-white/[0.04] text-[10px] text-ink-400 ring-1 ring-white/[0.06]">
+        无图
+      </span>
+    )
+  }
+  return (
+    <img
+      src={listingService.proxyImageUrl(url)}
+      alt={alt || '房源图片'}
+      loading="lazy"
+      onError={() => setFailed(true)}
+      className="h-14 w-20 rounded-lg object-cover ring-1 ring-white/[0.08]"
+    />
+  )
+}
+
+/** 详情抽屉里的相册：最多展示 6 张 */
+function Gallery({ images = [] }) {
+  const rows = images.filter((url) => String(url || '').trim()).slice(0, 6)
+  if (rows.length === 0) return <p className="text-sm text-ink-400">该房源没有图片。</p>
+  return (
+    <div className="grid grid-cols-3 gap-2">
+      {rows.map((url) => (
+        <a key={url} href={url} target="_blank" rel="noreferrer" className="group block">
+          <img
+            src={listingService.proxyImageUrl(url)}
+            alt="房源图片"
+            loading="lazy"
+            className="h-24 w-full rounded-lg object-cover ring-1 ring-white/[0.08] transition group-hover:ring-white/25"
+          />
+        </a>
+      ))}
+    </div>
+  )
 }
 
 function InfoRow({ label, children }) {
@@ -69,6 +112,18 @@ function ListingDrawer({ listingId, onClose, onEdit }) {
             {read(record, 'provider') && <Badge tone="neutral">{read(record, 'provider')}</Badge>}
             {read(record, 'sourceName') && <Badge tone="info">{read(record, 'sourceName')}</Badge>}
           </div>
+
+          <section className="space-y-2">
+            <h4 className="text-xs font-semibold uppercase tracking-wide text-ink-400">房源图片</h4>
+            <Gallery
+              images={(() => {
+                const list = read(item, 'images')
+                if (Array.isArray(list) && list.length > 0) return list
+                const cover = read(item, 'image')
+                return cover ? [cover] : []
+              })()}
+            />
+          </section>
 
           <section className="space-y-1">
             <h4 className="text-xs font-semibold uppercase tracking-wide text-ink-400">核心字段</h4>
@@ -273,6 +328,12 @@ function AdminListingsPage() {
   }
 
   const columns = [
+    {
+      key: 'image',
+      label: '图片',
+      className: 'w-[92px]',
+      render: (row) => <Thumb src={read(innerListing(row), 'image')} alt={read(innerListing(row), 'title')} />,
+    },
     {
       key: 'listingId',
       label: 'Listing ID',

@@ -28,10 +28,13 @@ public final class ListingNormalizer {
     /** 图片 URL 最大长度（CDN 签名参数常超过 500，截断会导致裂图） */
     public static final int IMAGE_URL_LIMIT = 2048;
 
-    /** 发布必填字段（camelCase） */
+    /**
+     * 发布必填字段（camelCase）。平台定位为「中转聚合」——只展示简介、详情跳原站，
+     * 因此只强制卡片渲染与地图落点必需的字段；businessArea/community/layout/areaSqm/
+     * rentType/地铁字段有就存、没有不拦（品牌公寓源常常拿不到）。
+     */
     public static final List<String> REQUIRED_FIELDS = List.of(
-            "city", "district", "businessArea", "community", "title",
-            "longitude", "latitude", "rentPrice", "layout", "areaSqm", "rentType");
+            "city", "district", "title", "longitude", "latitude", "rentPrice");
 
     private static final Pattern NUMBER_PATTERN = Pattern.compile("\\d+(?:\\.\\d+)?");
     private static final Pattern LIST_SPLIT_PATTERN = Pattern.compile("[,，/、;；|]");
@@ -258,9 +261,17 @@ public final class ListingNormalizer {
         return result;
     }
 
+    /** 贝壳/链家 CDN 的卡片缩略档，换成同一套渲染里可用的大图档。 */
+    private static final String LJCDN_LARGE_RENDITION = ".780x439.jpg";
+    /** 冠寓 OSS 的卡片档：原图 4-6MB，压到 s_1080 约 340KB。 */
+    private static final String GUANYU_CARD_RENDITION = "?x-oss-process=image/resize,s_1080/interlace,1/format,jpg";
+
     /**
-     * CDN 缩略图 → 原图（实测有效，2026-07）：
-     * 链家/贝壳 ljcdn 去掉末尾 .NNNxNNN.jpg 尺寸后缀即原图（13KB 缩略图 → 原图）。
+     * CDN 缩略图 → 大图（实测有效，2026-07）：
+     * 链家/贝壳 ljcdn 把末尾 .NNNxNNN.jpg 尺寸档换成 .780x439.jpg（列表页给的 .280x210.jpg 只有 13KB；
+     * 直接去掉尺寸档在 /lease-image/ 可用，但 /110000-inspection/ 会 403，故统一换档而非剥离）；
+     * 魔方 renter-file 去掉末尾 _qNN 压缩档即原图（与 pictureList.originPic 一致）；
+     * 冠寓 OSS 原图 4-6MB、卡片用不上，补上 s_1080 缩放档（已带处理参数的原样保留）。
      * 其余域名原样返回。
      */
     public static String upgradeImageUrl(String url) {
@@ -268,7 +279,13 @@ public final class ListingNormalizer {
             return url;
         }
         if (url.contains("ljcdn.com/")) {
-            return url.replaceFirst("\\.\\d{2,4}x\\d{2,4}\\.(?:jpg|jpeg|png|webp)$", "");
+            return url.replaceFirst("\\.\\d{2,4}x\\d{2,4}\\.(?:jpg|jpeg|png|webp)$", LJCDN_LARGE_RENDITION);
+        }
+        if (url.contains("renter-file.52mf.com/")) {
+            return url.replaceFirst("_q\\d+$", "");
+        }
+        if (url.contains("goyoo-assets.longfor.com/") && !url.contains("x-oss-process=")) {
+            return url + GUANYU_CARD_RENDITION;
         }
         return url;
     }

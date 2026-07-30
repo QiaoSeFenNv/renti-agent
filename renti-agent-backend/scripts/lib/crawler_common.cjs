@@ -88,11 +88,13 @@ function parseCommonArgs(argv, defaults = {}) {
     else if (a === '--detail-delay-ms') out.detailDelayMs = parseInt(argv[++i], 10)
     else if (a === '--brand') out.brand = argv[++i]
   }
-  out.pages = Math.max(1, Math.min(10, Number.isFinite(out.pages) ? out.pages : 2))
-  out.limit = Math.max(1, Math.min(500, Number.isFinite(out.limit) ? out.limit : 80))
+  out.pages = Math.max(1, Math.min(200, Number.isFinite(out.pages) ? out.pages : 200))
+  out.limit = Math.max(1, Math.min(50000, Number.isFinite(out.limit) ? out.limit : 10000))
   out.detailImages = Math.max(0, Math.min(100, Number.isFinite(out.detailImages) ? out.detailImages : 24))
-  out.requestDelayMs = boundedDelayMs(out.requestDelayMs, 8000, 3000, 30000)
-  out.detailDelayMs = boundedDelayMs(out.detailDelayMs, 3500, 2500, 30000)
+  // 直调开放接口的源节奏比无头渲染快一个数量级，各脚本用 defaults.minDelayMs 声明自己的下限
+  const minDelay = defaults.minDelayMs ?? 3000
+  out.requestDelayMs = boundedDelayMs(out.requestDelayMs, defaults.requestDelayMs ?? 8000, minDelay, 30000)
+  out.detailDelayMs = boundedDelayMs(out.detailDelayMs, defaults.detailDelayMs ?? 3500, minDelay, 30000)
   return out
 }
 
@@ -182,11 +184,11 @@ function listingImageKey(rawUrl) {
   try {
     const parsed = new URL(value)
     let pathname = parsed.pathname
-    if (/\.soufunimg\.com$/i.test(parsed.hostname) && /\/viewimage\//i.test(pathname)) {
-      pathname = pathname.replace(/\/\d+x\d+c?\.(?:jpe?g|png|webp)$/i, '/')
-    }
     if (/^(?:imgpro|resbimg)\.ziroom\.com$/i.test(parsed.hostname)) {
       pathname = pathname.replace(/_C_\d{3,4}_\d{3,4}_Q\d+.*$/i, '')
+    }
+    if (/^renter-file\.52mf\.com$/i.test(parsed.hostname)) {
+      pathname = pathname.replace(/_q\d+$/i, '')
     }
     return parsed.hostname.toLowerCase() + pathname
   } catch (err) {
@@ -207,7 +209,6 @@ function dedupeListingImageUrls(urls) {
   for (const rawUrl of urls || []) {
     const url = String(rawUrl || '').trim()
     if (!/^https?:\/\//i.test(url)) continue
-    if (/^https?:\/\/newsimgw\.soufunimg\.com\/cms\//i.test(url)) continue
     const key = listingImageKey(url)
     const existingIndex = positions.get(key)
     if (existingIndex === undefined) {
@@ -222,37 +223,73 @@ function dedupeListingImageUrls(urls) {
   return result
 }
 
-function isZiroomPropertyImageUrl(rawUrl) {
+/**
+ * 各站图片 CDN 上房源实拍与品牌 logo、标签图标、头像、占位图混在一起。
+ * 规则与 Java 侧 ListingQualityPolicy.IMAGE_RULES 一一对应，改一处必须同步另一处。
+ * hosts=白名单主机，pathMust=路径必含片段之一，pathDeny=命中即判非房源图。
+ */
+const PROVIDER_IMAGE_RULES = {
+  // 房源图统一在 ke-image.ljcdn.com（/lease-image/ 贝壳优选、/rent-front-image/ 链家、/wanjia/ 公寓）；
+  // 同名路径下的 image1.ljcdn.com 是列表页标签图标（~2KB），不在白名单内
+  beike: { hosts: ['ke-image.ljcdn.com'], pathMust: [], pathDeny: [] },
+  lianjia: { hosts: ['ke-image.ljcdn.com'], pathMust: [], pathDeny: [] },
+  ziroom: { hosts: ['imgpro.ziroom.com', 'resbimg.ziroom.com', 'vr.ziroom.com'], pathMust: [], pathDeny: [] },
+  // renter-file.52mf.com/brand/ 是品牌 logo；imgs.52mf.com.cn 全是设施图标
+  mofang: { hosts: ['renter-file.52mf.com'], pathMust: ['/store/'], pathDeny: ['/brand/'] },
+  // s.longfor.com / s1.longfor.com 是站点素材，房源图走 OSS 资源桶
+  guanyu: { hosts: ['goyoo-assets.longfor.com'], pathMust: [], pathDeny: [] },
+  // hsp/static 是文章与站点素材，qnimg1 是用户头像；房源相册在 hp（新）与 imageN（旧房源）
+  wellcee: {
+    hosts: ['hp.wellcee.com', 'image1.wellcee.com', 'image2.wellcee.com',
+      'image3.wellcee.com', 'image4.wellcee.com', 'image5.wellcee.com'],
+    pathMust: [],
+    pathDeny: [],
+  },
+}
+
+function isListingImageUrl(provider, rawUrl) {
+  const rule = PROVIDER_IMAGE_RULES[String(provider || '').toLowerCase()]
+  if (!rule) return false
+  let parsed
   try {
-    const parsed = new URL(String(rawUrl || '').trim())
-    if (!/^https?:$/.test(parsed.protocol)) return false
-    const host = parsed.hostname.toLowerCase()
-    if (host === 'vr.ziroom.com') {
-      return parsed.pathname.includes('/realsee_edit/media_files/')
-    }
-    return (
-      (host === 'imgpro.ziroom.com' || host === 'resbimg.ziroom.com') &&
-      /_C_\d{3,4}_\d{3,4}_Q\d+/i.test(parsed.pathname)
-    )
+    parsed = new URL(String(rawUrl || '').trim())
   } catch (err) {
     return false
   }
+  if (!/^https?:$/.test(parsed.protocol)) return false
+  const host = parsed.hostname.toLowerCase()
+  if (!rule.hosts.includes(host)) return false
+  const path = parsed.pathname.toLowerCase()
+  if (rule.pathDeny.some((deny) => path.includes(deny))) return false
+  if (rule.pathMust.length > 0 && !rule.pathMust.some((must) => path.includes(must))) return false
+  if (provider === 'ziroom') {
+    return host === 'vr.ziroom.com'
+      ? path.includes('/realsee_edit/media_files/')
+      : /_C_\d{3,4}_\d{3,4}_Q\d+/i.test(parsed.pathname)
+  }
+  return true
 }
 
-function filterZiroomPropertyImageUrls(urls) {
-  return dedupeListingImageUrls(urls).filter(isZiroomPropertyImageUrl)
+/**
+ * CDN 档位归一，与 Java 侧 ListingNormalizer.upgradeImageUrl 对齐。
+ * ljcdn 统一换成 .780x439.jpg 档而不是剥掉尺寸：/lease-image/ 剥掉可用，但 /110000-inspection/ 剥掉会 403。
+ * 冠寓 OSS 原图有 4-6MB，卡片用不上，统一压到 s_1080（约 340KB）；已带处理参数的原样保留。
+ */
+function upgradeImageUrl(rawUrl) {
+  const url = String(rawUrl || '')
+  if (url.includes('ljcdn.com/')) return url.replace(/\.\d{2,4}x\d{2,4}\.(?:jpe?g|png|webp)$/i, '.780x439.jpg')
+  if (url.includes('renter-file.52mf.com/')) return url.replace(/_q\d+$/i, '')
+  if (url.includes('goyoo-assets.longfor.com/') && !url.includes('x-oss-process=')) {
+    return url + '?x-oss-process=image/resize,s_1080/interlace,1/format,jpg'
+  }
+  return url
 }
 
-function mergeZiroomPropertyImageUrls(listUrls, galleryUrls) {
-  const listImages = filterZiroomPropertyImageUrls(listUrls)
-  const galleryImages = filterZiroomPropertyImageUrls(galleryUrls)
-  if (listImages.length > 0) {
-    return filterZiroomPropertyImageUrls([...listImages, ...galleryImages])
-  }
-  if (galleryImages.length > 1) {
-    return [galleryImages[1], galleryImages[0], ...galleryImages.slice(2)]
-  }
-  return galleryImages
+/** 取该源的有效房源图（升原图 → 去重 → 白名单过滤 → 截前 limit 张）。 */
+function providerImageFilter(provider, urls, limit = 2) {
+  return dedupeListingImageUrls((urls || []).map(upgradeImageUrl))
+    .filter((url) => isListingImageUrl(provider, url))
+    .slice(0, limit)
 }
 
 function writeItems(provider, items, errors = []) {
@@ -288,8 +325,9 @@ module.exports = {
   boundedDelayMs,
   accessRestrictionReason,
   dedupeListingImageUrls,
-  filterZiroomPropertyImageUrls,
-  mergeZiroomPropertyImageUrls,
+  isListingImageUrl,
+  upgradeImageUrl,
+  providerImageFilter,
   writeItems,
   fail,
 }
