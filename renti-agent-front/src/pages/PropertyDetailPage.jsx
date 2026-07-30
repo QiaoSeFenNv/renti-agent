@@ -7,13 +7,12 @@ import Button from '../components/ui/Button.jsx'
 import { EmptyState, LoadingBlock } from '../components/ui/Feedback.jsx'
 import ChatDrawer from '../features/property/ChatDrawer.jsx'
 import CommuteMapCard from '../features/property/CommuteMapCard.jsx'
-import DataSourceCard from '../features/property/DataSourceCard.jsx'
 import EvaluationCards from '../features/property/EvaluationCards.jsx'
 import Gallery from '../features/property/Gallery.jsx'
 import ScoreRing from '../features/property/ScoreRing.jsx'
 import { formatDate, mergeDetailPatch, normalizeDetail } from '../features/property/detailUtils.js'
 import { readField, verificationBadge } from '../features/workspace/utils.js'
-import { listingService } from '../services/searchService.js'
+import { agentService, listingService } from '../services/searchService.js'
 import { userService } from '../services/userService.js'
 
 /** commute 条目 icon 字段（描述性文本）→ 简单 SVG 映射 */
@@ -63,6 +62,7 @@ function PropertyDetailPage() {
   const { listingId } = useParams()
   const [detailState, setDetailState] = useState({ status: 'loading', error: '', listing: null, detail: null })
   const [analysis, setAnalysis] = useState({ status: 'idle', error: '', payload: null })
+  const [insight, setInsight] = useState({ status: 'idle', error: '', payload: null })
   const [settings, setSettings] = useState(null)
   const [favorite, setFavorite] = useState(false)
   const [favoriteBusy, setFavoriteBusy] = useState(false)
@@ -127,28 +127,62 @@ function PropertyDetailPage() {
     [detailState.detail, detailState.listing, listingId],
   )
   const detail = useMemo(
-    () => mergeDetailPatch(baseDetail, analysis.payload?.detailPatch),
-    [baseDetail, analysis.payload],
+    () =>
+      mergeDetailPatch(
+        mergeDetailPatch(baseDetail, analysis.payload?.detailPatch),
+        insight.payload?.detailPatch,
+      ),
+    [baseDetail, analysis.payload, insight.payload],
   )
-  const analysisMeta = analysis.payload?.detailPatch?.analysisMeta || analysis.payload?.analysis || null
+  const analysisMeta =
+    insight.payload?.detailPatch?.analysisMeta ||
+    analysis.payload?.detailPatch?.analysisMeta ||
+    analysis.payload?.analysis ||
+    null
   const analysisWarnings = Array.isArray(analysisMeta?.warnings) ? analysisMeta.warnings.filter(Boolean) : []
+  const evaluating = analysis.status === 'loading' || insight.status === 'loading'
 
-  /* ---------------- AI 深度分析 ---------------- */
+  /* ---------------- AI 分析：进页自动运行（两条链路并行，后端均有缓存） ---------------- */
 
-  const runAnalysis = async () => {
+  const runAnalysis = useCallback(async () => {
     const seq = seqRef.current
     setAnalysis({ status: 'loading', error: '', payload: null })
     try {
-      const focus = readField(settings || {}, 'analysisFocus', 'analysis_focus') || 'balanced'
-      const payload = await listingService.runDetailAnalysis(listingId, { focus })
+      const payload = await listingService.runDetailAnalysis(listingId, {})
       if (seq !== seqRef.current) return
-      if (payload?.ok === false) throw new Error(payload?.summary || 'AI 分析返回失败')
+      if (payload?.ok === false) throw new Error(payload?.summary || '通勤周边分析失败')
       setAnalysis({ status: 'ready', error: '', payload })
     } catch (err) {
       if (seq !== seqRef.current) return
-      setAnalysis({ status: 'error', error: err?.message || 'AI 分析请求失败', payload: null })
+      setAnalysis({ status: 'error', error: err?.message || '通勤周边分析失败', payload: null })
     }
-  }
+  }, [listingId])
+
+  const runInsight = useCallback(
+    async (refresh = false) => {
+      const seq = seqRef.current
+      setInsight({ status: 'loading', error: '', payload: null })
+      try {
+        const focus = readField(settings || {}, 'analysisFocus', 'analysis_focus') || 'balanced'
+        const payload = await agentService.propertyInsight({ listingId, focus, refresh })
+        if (seq !== seqRef.current) return
+        if (payload?.ok === false) throw new Error(payload?.summary || 'AI 评估返回失败')
+        setInsight({ status: 'ready', error: '', payload })
+      } catch (err) {
+        if (seq !== seqRef.current) return
+        setInsight({ status: 'error', error: err?.message || 'AI 评估请求失败', payload: null })
+      }
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [listingId],
+  )
+
+  useEffect(() => {
+    if (detailState.status === 'ready') {
+      runAnalysis()
+      runInsight()
+    }
+  }, [detailState.status, runAnalysis, runInsight])
 
   /* ---------------- 收藏 ---------------- */
 
@@ -217,10 +251,9 @@ function PropertyDetailPage() {
 
   const specs = [
     { label: '户型', value: detail.layout },
-    { label: '卫浴', value: detail.baths },
     { label: '面积', value: detail.size },
     { label: '楼层', value: detail.floor },
-  ]
+  ].filter((spec) => spec.value)
 
   return (
     <div className="min-h-screen bg-ink-50 pb-24">
@@ -299,45 +332,48 @@ function PropertyDetailPage() {
               </dl>
 
               {detail.sourceLabel && (
-                <div className="mt-4 flex items-center gap-2">
-                  <Badge tone="info">来源：{detail.sourceLabel}</Badge>
-                </div>
+                <p className="mt-4 flex flex-wrap items-center gap-x-1.5 gap-y-1 border-t border-ink-100 pt-3 text-xs text-ink-400">
+                  <span>来源：{detail.sourceLabel}</span>
+                  {detail.collectedAt && <span>· {formatDate(detail.collectedAt)} 采集</span>}
+                  {detail.sourceUrl && (
+                    <>
+                      <span>·</span>
+                      <a
+                        href={detail.sourceUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="text-brand-300 transition hover:text-brand-200"
+                      >
+                        查看原始链接 ↗
+                      </a>
+                    </>
+                  )}
+                </p>
               )}
             </section>
           </aside>
         </div>
 
-        {/* 评估卡区 */}
-        {(detail.valueIndex || detail.environmentEvaluation || detail.commuteEvaluation) && (
-          <div className="mt-6">
-            <EvaluationCards
-              valueIndex={detail.valueIndex}
-              environmentEvaluation={detail.environmentEvaluation}
-              commuteEvaluation={detail.commuteEvaluation}
-            />
-          </div>
-        )}
-
-        {/* AI 深度分析 + 洞察 */}
-        <section className="mt-6 rounded-2xl bg-surface p-5 shadow-card ring-1 ring-white/[0.06]" aria-label="AI 深度分析">
+        {/* AI 评估：三卡 + 洞察 + 优劣（进页自动生成，后端缓存） */}
+        <section className="mt-6 rounded-2xl bg-surface p-5 shadow-card ring-1 ring-white/[0.06]" aria-label="AI 评估">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h2 className="text-sm font-semibold text-ink-900">AI 深度分析</h2>
-              <p className="mt-0.5 text-xs text-ink-400">
-                结合通勤、周边配套与价格数据补全评估；已有缓存时不会重复计算。
-              </p>
+              <h2 className="text-sm font-semibold text-ink-900">AI 评估</h2>
+              <p className="mt-0.5 text-xs text-ink-400">进入页面自动生成，结果缓存 24 小时；数据缺失的维度会降低评分并标注。</p>
             </div>
             <div className="flex items-center gap-2">
-              {analysis.payload?.cacheHit && <Badge tone="neutral">缓存结果</Badge>}
-              <Button size="sm" onClick={runAnalysis} loading={analysis.status === 'loading'}>
-                {analysis.status === 'ready' ? '重新分析' : '运行 AI 分析'}
-              </Button>
+              {(insight.payload?.cacheHit || analysis.payload?.cacheHit) && <Badge tone="neutral">缓存结果</Badge>}
+              {insight.status === 'ready' && (
+                <Button variant="secondary" size="sm" onClick={() => runInsight(true)} loading={evaluating}>
+                  重新分析
+                </Button>
+              )}
             </div>
           </div>
 
-          {analysis.status === 'loading' && (
+          {evaluating && (
             <div className="mt-4 space-y-2" aria-live="polite">
-              <p className="text-xs text-ink-500">正在调用分析 Agent，补全通勤与周边数据…</p>
+              <p className="text-xs text-ink-500">正在生成评估（首次约 10 秒，之后走缓存）…</p>
               <div className="animate-pulse space-y-2">
                 <div className="h-3 w-full rounded bg-ink-100" />
                 <div className="h-3 w-4/5 rounded bg-ink-100" />
@@ -346,27 +382,22 @@ function PropertyDetailPage() {
             </div>
           )}
 
-          {analysis.status === 'error' && (
+          {insight.status === 'error' && (
             <div className="mt-4 rounded-xl bg-rose-50 p-3 text-xs leading-5 text-rose-700 ring-1 ring-rose-100">
-              <p>{analysis.error}</p>
-              <Button variant="secondary" size="sm" className="mt-2" onClick={runAnalysis}>
+              <p>{insight.error}</p>
+              <Button variant="secondary" size="sm" className="mt-2" onClick={() => runInsight()}>
                 重试
               </Button>
             </div>
           )}
 
-          {analysis.status === 'ready' && analysisMeta && (
-            <div className="mt-4 flex flex-wrap items-center gap-1.5" aria-label="分析元信息">
-              {analysisMeta.model && <Badge tone="brand">{analysisMeta.model}</Badge>}
-              {(analysisMeta.agentMode || analysisMeta.mode) && (
-                <Badge tone="info">{analysisMeta.agentMode || analysisMeta.mode}</Badge>
-              )}
-              {analysisMeta.status && (
-                <Badge tone={analysisMeta.status === 'ready' ? 'success' : 'warning'}>{analysisMeta.status}</Badge>
-              )}
-              {analysisMeta.computedAt && (
-                <span className="text-xs text-ink-400">计算于 {formatDate(analysisMeta.computedAt)}</span>
-              )}
+          {(detail.valueIndex || detail.environmentEvaluation || detail.commuteEvaluation) && (
+            <div className="mt-4">
+              <EvaluationCards
+                valueIndex={detail.valueIndex}
+                environmentEvaluation={detail.environmentEvaluation}
+                commuteEvaluation={detail.commuteEvaluation}
+              />
             </div>
           )}
 
@@ -406,58 +437,118 @@ function PropertyDetailPage() {
               </div>
             </div>
           )}
-        </section>
 
-        {/* 通勤地图 + 通勤条目 */}
-        {(detail.commuteMap || detail.commute.length > 0) && (
-          <section className="mt-6 rounded-2xl bg-surface p-5 shadow-card ring-1 ring-white/[0.06]" aria-label="通勤信息">
-            <h2 className="text-sm font-semibold text-ink-900">通勤与周边</h2>
-            <div className="mt-3 grid gap-4 lg:grid-cols-[minmax(0,1fr)_320px]">
-              <div className="min-w-0">
-                {detail.commuteMap ? (
-                  <CommuteMapCard commuteMap={detail.commuteMap} />
-                ) : (
-                  <EmptyState
-                    icon="🗺️"
-                    title="暂无通勤地图数据"
-                    description="运行 AI 深度分析后可补全目标点与周边配套。"
-                    className="py-8"
-                  />
+          {analysisMeta && (insight.status === 'ready' || analysis.status === 'ready') && (
+            <details className="mt-4 border-t border-ink-100 pt-3">
+              <summary className="cursor-pointer text-xs text-ink-400">分析元信息</summary>
+              <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                {analysisMeta.model && <Badge tone="brand">{analysisMeta.model}</Badge>}
+                {(analysisMeta.agentMode || analysisMeta.mode) && (
+                  <Badge tone="info">{analysisMeta.agentMode || analysisMeta.mode}</Badge>
+                )}
+                {analysisMeta.status && (
+                  <Badge tone={analysisMeta.status === 'ready' ? 'success' : 'warning'}>{analysisMeta.status}</Badge>
+                )}
+                {analysisMeta.computedAt && (
+                  <span className="text-xs text-ink-400">计算于 {formatDate(analysisMeta.computedAt)}</span>
                 )}
               </div>
-              {detail.commute.length > 0 && (
-                <ul className="space-y-2">
-                  {detail.commute.map((item, index) => (
-                    <li
-                      key={`${item.label}-${index}`}
-                      className="flex items-center justify-between gap-2 rounded-xl bg-ink-50 px-3 py-2.5"
-                    >
-                      <span className="flex min-w-0 items-center gap-2 text-sm text-ink-700">
-                        <CommuteIcon name={item.icon} />
-                        <span className="truncate">{item.label}</span>
-                      </span>
-                      <span
-                        className={[
-                          'shrink-0 text-sm font-medium',
-                          item.tone === 'primary' ? 'text-brand-300' : 'text-ink-500',
-                        ].join(' ')}
-                      >
-                        {item.value}
-                      </span>
-                    </li>
-                  ))}
-                </ul>
+            </details>
+          )}
+        </section>
+
+        {/* 通勤地图 + 锚点通勤 + 周边 POI */}
+        <section className="mt-6 rounded-2xl bg-surface p-5 shadow-card ring-1 ring-white/[0.06]" aria-label="通勤与周边">
+          <h2 className="text-sm font-semibold text-ink-900">通勤与周边</h2>
+          <div className="mt-3 grid gap-4 lg:grid-cols-[minmax(0,1fr)_320px]">
+            <div className="min-w-0">
+              {detail.commuteMap ? (
+                <CommuteMapCard commuteMap={detail.commuteMap} />
+              ) : (
+                <EmptyState
+                  icon="🗺️"
+                  title="暂无通勤地图数据"
+                  description={evaluating ? '正在补全通勤与周边数据…' : '该房源缺少坐标，暂时无法绘制地图。'}
+                  className="py-8"
+                />
               )}
             </div>
-          </section>
-        )}
-
-        {/* 数据来源 */}
-        {detail.dataSource && (
-          <div className="mt-6">
-            <DataSourceCard dataSource={detail.dataSource} />
+            <div className="space-y-2">
+              {detail.anchorCommutes.map((item, index) => {
+                const transit = item.transit || {}
+                const driving = item.driving || {}
+                const minutes = Number.isFinite(Number(transit.durationSeconds))
+                  ? Math.round(Number(transit.durationSeconds) / 60)
+                  : Number.isFinite(Number(driving.durationSeconds))
+                    ? Math.round(Number(driving.durationSeconds) / 60)
+                    : null
+                const mode = Number.isFinite(Number(transit.durationSeconds)) ? '公交' : '驾车'
+                const lines = Array.isArray(transit.lines) ? transit.lines.filter(Boolean) : []
+                return (
+                  <div key={`${item.anchor}-${index}`} className="rounded-xl bg-brand-600/10 px-3 py-2.5 ring-1 ring-brand-400/20">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="flex min-w-0 items-center gap-1.5 text-sm text-ink-800">
+                        <span aria-hidden="true">{/家/.test(String(item.anchor)) ? '🏠' : '🏢'}</span>
+                        <span className="truncate">到{item.anchor}</span>
+                      </span>
+                      <span className="shrink-0 text-sm font-medium text-brand-300">
+                        {minutes != null ? `${mode}约 ${minutes} 分钟` : '待核验'}
+                      </span>
+                    </div>
+                    {lines.length > 0 && (
+                      <p className="mt-1 truncate text-xs text-ink-400">{lines.slice(0, 3).join(' → ')}</p>
+                    )}
+                  </div>
+                )
+              })}
+              {detail.anchorCommutes.length === 0 && !evaluating && (
+                <Link
+                  to="/workspace?tab=settings"
+                  className="block rounded-xl bg-ink-50 px-3 py-2.5 text-xs leading-5 text-ink-500 ring-1 ring-white/10 transition hover:text-ink-800 hover:ring-brand-400/40"
+                >
+                  保存家、公司等常用地点后，这里会显示到各锚点的实测通勤 →
+                </Link>
+              )}
+              {detail.commute.map((item, index) => (
+                <div
+                  key={`${item.label}-${index}`}
+                  className="flex items-center justify-between gap-2 rounded-xl bg-ink-50 px-3 py-2.5"
+                >
+                  <span className="flex min-w-0 items-center gap-2 text-sm text-ink-700">
+                    <CommuteIcon name={item.icon} />
+                    <span className="truncate">{item.label}</span>
+                  </span>
+                  <span
+                    className={[
+                      'shrink-0 text-sm font-medium',
+                      item.tone === 'primary' ? 'text-brand-300' : 'text-ink-500',
+                    ].join(' ')}
+                  >
+                    {item.value}
+                  </span>
+                </div>
+              ))}
+            </div>
           </div>
-        )}
+          {detail.nearbyPois.length > 0 && (
+            <div className="mt-4 border-t border-ink-100 pt-3">
+              <h3 className="text-xs font-medium text-ink-400">周边配套（高德实测）</h3>
+              <div className="mt-2 flex flex-wrap gap-1.5">
+                {detail.nearbyPois.slice(0, 10).map((poi, index) => (
+                  <span
+                    key={`${poi.name}-${index}`}
+                    className="inline-flex items-center gap-1 rounded-full bg-ink-50 px-2.5 py-1 text-xs text-ink-600 ring-1 ring-white/10"
+                  >
+                    {poi.name}
+                    {Number.isFinite(Number(poi.distanceM)) && (
+                      <span className="text-ink-400">{Number(poi.distanceM) >= 1000 ? `${(Number(poi.distanceM) / 1000).toFixed(1)}km` : `${poi.distanceM}m`}</span>
+                    )}
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
+        </section>
       </main>
 
       {/* 房源问答浮动按钮 + 抽屉 */}

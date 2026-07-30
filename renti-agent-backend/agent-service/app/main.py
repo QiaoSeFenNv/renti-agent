@@ -12,7 +12,8 @@ from typing import Any
 
 from fastapi import FastAPI, Request
 
-from app.graphs.property_insight import run_property_chat, run_property_insight
+from app.graphs.property_chat import run_property_chat
+from app.graphs.property_insight import run_property_insight
 from app.graphs.rental_search import run_rental_search
 
 logger = logging.getLogger("renti.agent")

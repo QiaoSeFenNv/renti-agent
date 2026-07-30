@@ -101,6 +101,12 @@ public class PropertyChatService {
         request.put("history", history);
         request.put("message", question);
         request.put("modelProfile", AgentPayloads.text(payload.get("modelProfile"), session.getModelProfile()));
+        request.put("threadId", "chat-session-" + session.getId());
+        var favoriteListingIds = com.renti.agent.modules.search.application.SearchSupport.stringList(
+                payload.get("favoriteListingIds"));
+        if (!favoriteListingIds.isEmpty()) {
+            request.put("favoriteListingIds", favoriteListingIds.subList(0, Math.min(5, favoriteListingIds.size())));
+        }
 
         var answerResult = generateAnswer(request, listing, question);
         var assistantMessage = saveMessage(

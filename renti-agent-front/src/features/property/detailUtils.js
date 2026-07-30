@@ -58,11 +58,11 @@ export function normalizeDetail(rawDetail, listing, listingId) {
     price:
       detail.price ||
       (Number.isFinite(rentPrice) ? `¥${Math.round(rentPrice).toLocaleString('zh-CN')}/月` : '价格待确认'),
-    availability: detail.availability || '',
-    layout: detail.layout || source.layout || '户型待补充',
-    baths: detail.baths || '卫浴待补充',
-    size: detail.size || (Number.isFinite(areaSqm) ? `${Math.round(areaSqm)}㎡` : '面积待补充'),
-    floor: detail.floor || '楼层待补充',
+    availability: '',
+    layout: detail.layout || source.layout || '',
+    baths: '',
+    size: detail.size || (Number.isFinite(areaSqm) ? `${Math.round(areaSqm)}㎡` : ''),
+    floor: /待补/.test(String(detail.floor || '')) ? '' : detail.floor || '',
     score: boundScore(readField(detail, 'score') ?? readField(source, 'score')),
     valueIndex: readField(detail, 'valueIndex', 'value_index') || null,
     environmentEvaluation: readField(detail, 'environmentEvaluation', 'environment_evaluation') || null,
@@ -71,11 +71,18 @@ export function normalizeDetail(rawDetail, listing, listingId) {
     pros: Array.isArray(detail.pros) ? detail.pros : [],
     cons: Array.isArray(detail.cons) ? detail.cons : [],
     commute: Array.isArray(detail.commute) ? detail.commute : [],
+    nearbyPois: [],
+    anchorCommutes: [],
     commuteMap: readField(detail, 'commuteMap', 'commute_map') || null,
     dataSource,
     verified: readField(detail, 'verified') || readField(source, 'verified') || '',
     sourceLabel:
       dataSource?.provider || readField(source, 'provider') || readField(source, 'source') || '',
+    sourceUrl:
+      (Array.isArray(dataSource?.links) ? dataSource.links.find((link) => link?.url)?.url : '') ||
+      readField(source, 'sourceUrl', 'source_url') ||
+      '',
+    collectedAt: readField(dataSource || {}, 'collectedAt', 'collected_at') || '',
   }
 }
 
@@ -91,6 +98,27 @@ export function mergeDetailPatch(detail, patch) {
   if (Array.isArray(patch.pros) && patch.pros.length > 0) merged.pros = patch.pros
   if (Array.isArray(patch.cons) && patch.cons.length > 0) merged.cons = patch.cons
   if (Array.isArray(patch.commute) && patch.commute.length > 0) merged.commute = patch.commute
+
+  // 高德实测周边 POI / 到常用地点通勤（Python insight 透传）
+  const nearbyPois = readField(patch, 'nearbyPois', 'nearby_pois')
+  if (Array.isArray(nearbyPois) && nearbyPois.length > 0) {
+    merged.nearbyPois = nearbyPois
+    const amenities = nearbyPois
+      .map((poi) => ({
+        label: poi.name || poi.label || '',
+        type: poi.type || 'poi',
+        distanceMeters: toNumber(poi.distanceM ?? poi.distanceMeters),
+        longitude: poi.longitude,
+        latitude: poi.latitude,
+      }))
+      .filter((poi) => poi.label && isCoordPoint(poi))
+      .slice(0, 8)
+    if (amenities.length > 0) {
+      merged.commuteMap = { ...(merged.commuteMap || {}), amenities }
+    }
+  }
+  const anchorCommutes = readField(patch, 'anchorCommutes', 'anchor_commutes')
+  if (Array.isArray(anchorCommutes) && anchorCommutes.length > 0) merged.anchorCommutes = anchorCommutes
 
   const valueIndex = readField(patch, 'valueIndex', 'value_index')
   if (valueIndex) merged.valueIndex = { ...(detail.valueIndex || {}), ...valueIndex }

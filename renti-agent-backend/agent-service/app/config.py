@@ -29,6 +29,8 @@ class Settings:
         self.spring_base_url: str = _clean(os.environ.get("SPRING_BASE_URL")) or "http://127.0.0.1:8080"
         self.internal_token: str = _clean(os.environ.get("RENTI_INTERNAL_TOKEN")) or "renti-internal-dev-token"
         self.tool_timeout_seconds: float = float(_clean(os.environ.get("TOOL_TIMEOUT_SECONDS")) or "20")
+        # LangGraph checkpointer（房源问答记忆）；置空则退化为进程内存
+        self.postgres_dsn: str = _clean(os.environ.get("AGENT_PG_DSN")) or "postgresql://postgres@127.0.0.1:5432/postgres"
 
 
 settings = Settings()

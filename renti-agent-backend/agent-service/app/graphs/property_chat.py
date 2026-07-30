@@ -1,0 +1,526 @@
+"""房源问答 LangGraph 编排（带持久记忆 + 高德/收藏工具）。
+
+图结构：load_context → agent ⇄ tools（≤4 轮）→ finalize。
+- 记忆：PostgresSaver checkpointer，thread_id 由 Java 传入（chat-session-{id}）；
+  Postgres 不可用时降级 MemorySaver（进程内，重启失忆）。
+- 历史：checkpoint 为空且 Java 送来 history 时用其 seed（兼容存量会话）；
+  消息超过 MAX_KEEP_MESSAGES 时把旧消息摘要进 state.summary 并删除。
+- 工具：相似房源 / 图谱关联 / 周边 POI / 通勤（支持“家/公司”等常用地点锚点，
+  公交优先驾车兜底）/ 收藏列表 / 常用地点。
+- 收藏对比：payload.favoriteListingIds（≤5）批量取详情注入上下文，存入 state
+  供后续轮次复用。
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import threading
+from typing import Annotated, Any
+
+from langchain_core.messages import (
+    AIMessage,
+    BaseMessage,
+    HumanMessage,
+    RemoveMessage,
+    SystemMessage,
+    ToolMessage,
+)
+from langgraph.checkpoint.memory import MemorySaver
+from langgraph.graph import END, START, StateGraph
+from langgraph.graph.message import add_messages
+from typing_extensions import TypedDict
+
+from app import tools
+from app.config import settings
+from app.llm import extract_json_object, get_chat_model, llm_configured, message_text
+
+AGENT_NAME = "PropertyChatAgent"
+AGENT_VERSION = "property-chat-v3-langgraph"
+MAX_TOOL_ROUNDS = 4
+MAX_KEEP_MESSAGES = 16
+SUMMARIZE_THRESHOLD = 24
+
+
+# ---------------------------------------------------------------------------
+# 状态与 checkpointer
+# ---------------------------------------------------------------------------
+
+
+class ChatState(TypedDict, total=False):
+    messages: Annotated[list[BaseMessage], add_messages]
+    summary: str
+    listing: dict[str, Any]
+    listing_id: str
+    city: str
+    user_id: int
+    favorites_context: list[dict[str, Any]]
+    tool_rounds: int
+    trace: list[dict[str, str]]
+
+
+_checkpointer_lock = threading.Lock()
+_checkpointer: Any = None
+_checkpointer_kind = ""
+
+
+def _get_checkpointer() -> tuple[Any, str]:
+    global _checkpointer, _checkpointer_kind
+    if _checkpointer is not None:
+        return _checkpointer, _checkpointer_kind
+    with _checkpointer_lock:
+        if _checkpointer is not None:
+            return _checkpointer, _checkpointer_kind
+        try:
+            from psycopg import Connection
+            from langgraph.checkpoint.postgres import PostgresSaver
+
+            conn = Connection.connect(settings.postgres_dsn, autocommit=True, prepare_threshold=0)
+            saver = PostgresSaver(conn)
+            saver.setup()
+            _checkpointer, _checkpointer_kind = saver, "postgres"
+        except Exception:
+            _checkpointer, _checkpointer_kind = MemorySaver(), "memory"
+    return _checkpointer, _checkpointer_kind
+
+
+# ---------------------------------------------------------------------------
+# 工具定义（OpenAI function 规格；执行在自定义 tools 节点，闭包状态上下文）
+# ---------------------------------------------------------------------------
+
+
+def _tool_specs() -> list[dict[str, Any]]:
+    def spec(name: str, description: str, properties: dict[str, Any], required: list[str]) -> dict[str, Any]:
+        return {
+            "type": "function",
+            "function": {
+                "name": name,
+                "description": description,
+                "parameters": {"type": "object", "properties": properties, "required": required},
+            },
+        }
+
+    return [
+        spec(
+            "search_similar_listings",
+            "按自然语言描述在同城语义检索相似的已发布房源，回答“有没有更便宜/类似的选择”。",
+            {"text": {"type": "string", "description": "检索描述，如小区名+户型+偏好"}},
+            ["text"],
+        ),
+        spec(
+            "related_listings",
+            "查询当前房源在图谱中的关联房源（同小区、同商圈），用于周边/同小区对比。",
+            {},
+            [],
+        ),
+        spec(
+            "around_poi",
+            "查询当前房源周边的商业/生活配套 POI，如商场、超市、餐饮、医院、健身房、公园。",
+            {
+                "keywords": {"type": "string", "description": "POI 关键词，如“商场|超市”“三甲医院”"},
+                "radius_m": {"type": "integer", "description": "查询半径（米），默认 1500，最大 5000"},
+            },
+            ["keywords"],
+        ),
+        spec(
+            "commute",
+            "查询从当前房源到某个目的地的通勤（公交/地铁优先，驾车兜底）。"
+            "目的地可以是用户常用地点标签（如“家”“公司”，会自动取坐标），也可以是具体地址文本。"
+            "用户问多个目的地时可多次调用。",
+            {
+                "destination": {"type": "string", "description": "目的地：常用地点标签或地址文本"},
+                "mode": {"type": "string", "enum": ["transit", "driving", "both"], "description": "默认 transit"},
+            },
+            ["destination"],
+        ),
+        spec(
+            "list_favorites",
+            "读取用户收藏的房源列表（含快照），用于“和我收藏的房子对比”这类请求。",
+            {},
+            [],
+        ),
+        spec(
+            "get_saved_places",
+            "读取用户已保存的常用地点（家/公司等锚点）及坐标。",
+            {},
+            [],
+        ),
+    ]
+
+
+def _execute_tool(name: str, args: dict[str, Any], state: ChatState) -> str:
+    trace = state.get("trace") or []
+    city = state.get("city") or "上海"
+    listing = state.get("listing") or {}
+    listing_id = state.get("listing_id") or ""
+    user_id = int(state.get("user_id") or 0)
+
+    def dump(value: Any) -> str:
+        return json.dumps(value, ensure_ascii=False, default=str)[:6000]
+
+    if name == "search_similar_listings":
+        hits = tools.search_listings_vector(str(args.get("text") or ""), city, 5, trace)
+        return dump({"hits": hits[:5]})
+    if name == "related_listings":
+        related = tools.search_listings_graph([listing_id] if listing_id else [], city, trace)
+        return dump({"related": related[:5]})
+    if name == "around_poi":
+        lon, lat = _listing_coords(listing)
+        if lon is None:
+            return dump({"error": "房源缺少坐标，无法做周边查询。"})
+        radius = int(args.get("radius_m") or 1500)
+        data = tools.around_poi(
+            trace, longitude=lon, latitude=lat, city=city,
+            keywords=str(args.get("keywords") or ""), radius_m=radius, limit=12,
+        )
+        return dump(data or {"error": "周边查询失败或无结果。"})
+    if name == "commute":
+        lon, lat = _listing_coords(listing)
+        if lon is None:
+            return dump({"error": "房源缺少坐标，无法计算通勤。"})
+        destination = str(args.get("destination") or "").strip()
+        mode = str(args.get("mode") or "transit")
+        place = _match_saved_place(destination, user_id, trace)
+        if place is not None:
+            data = tools.commute(
+                trace, origin_longitude=lon, origin_latitude=lat,
+                destination_text=str(place.get("label") or destination),
+                destination_longitude=_float_or_none(place.get("longitude")),
+                destination_latitude=_float_or_none(place.get("latitude")),
+                city=city, mode=mode,
+            )
+            if data is not None:
+                data["anchor"] = {"label": place.get("label"), "address": place.get("address")}
+            return dump(data or {"error": "通勤查询失败。"})
+        if not destination:
+            return dump({"error": "缺少目的地。"})
+        data = tools.commute(
+            trace, origin_longitude=lon, origin_latitude=lat,
+            destination_text=destination, city=city, mode=mode,
+        )
+        if data is None and place is None and destination in ("家", "公司", "学校"):
+            return dump({"needUserInput": f"用户还没有保存“{destination}”的地址，请在回答里询问具体地址（保存后下次可直接使用）。"})
+        return dump(data or {"error": "通勤查询失败。"})
+    if name == "list_favorites":
+        rows = tools.favorites(user_id, trace)
+        return dump({"favorites": [_favorite_row(row) for row in rows[:10]]})
+    if name == "get_saved_places":
+        places = tools.saved_places(user_id, trace)
+        if not places:
+            return dump({"places": [], "hint": "用户还没有保存常用地点，可提示其在地图上点选或直接说出地址。"})
+        return dump({"places": places})
+    return dump({"error": f"unknown tool {name}"})
+
+
+def _match_saved_place(destination: str, user_id: int, trace: list[dict[str, str]]) -> dict[str, Any] | None:
+    if not destination or user_id <= 0:
+        return None
+    for place in tools.saved_places(user_id, trace):
+        label = str(place.get("label") or "")
+        if label and (label == destination or label in destination or destination in label):
+            return place
+    return None
+
+
+# ---------------------------------------------------------------------------
+# 图节点
+# ---------------------------------------------------------------------------
+
+
+def _agent_node(state: ChatState) -> dict[str, Any]:
+    updates: dict[str, Any] = {}
+    messages = list(state.get("messages") or [])
+
+    # 历史压缩：超阈值时把旧消息摘要进 summary 并删除
+    if len(messages) > SUMMARIZE_THRESHOLD:
+        old = messages[:-MAX_KEEP_MESSAGES]
+        summary = _summarize(state.get("summary") or "", old)
+        updates["summary"] = summary
+        updates["messages"] = [RemoveMessage(id=m.id) for m in old if m.id]
+        messages = messages[-MAX_KEEP_MESSAGES:]
+
+    system = SystemMessage(content=_system_prompt(state))
+    model = get_chat_model(temperature=0.3).bind_tools(_tool_specs())
+    response = model.invoke([system, *messages])
+    rounds = int(state.get("tool_rounds") or 0)
+    if getattr(response, "tool_calls", None):
+        rounds += 1
+        if rounds > MAX_TOOL_ROUNDS:
+            # 超出轮次：丢弃工具调用，强制生成最终回答
+            response = model.invoke(
+                [system, *messages, AIMessage(content=""),
+                 HumanMessage(content="不要再调用工具，请基于已有信息直接输出最终 JSON 回答。")]
+            )
+            response.tool_calls = []
+    updates["tool_rounds"] = rounds
+    existing = updates.get("messages") or []
+    updates["messages"] = [*existing, response]
+    return updates
+
+
+def _tools_node(state: ChatState) -> dict[str, Any]:
+    last = (state.get("messages") or [])[-1]
+    results: list[BaseMessage] = []
+    for call in list(getattr(last, "tool_calls", None) or []):
+        name = str(call.get("name") or "")
+        args = call.get("args") if isinstance(call.get("args"), dict) else {}
+        try:
+            content = _execute_tool(name, args, state)
+        except Exception as exc:
+            content = json.dumps({"error": f"{exc.__class__.__name__}: {str(exc)[:160]}"}, ensure_ascii=False)
+        results.append(ToolMessage(content=content, tool_call_id=str(call.get("id") or name)))
+    return {"messages": results}
+
+
+def _route_after_agent(state: ChatState) -> str:
+    last = (state.get("messages") or [])[-1]
+    return "tools" if getattr(last, "tool_calls", None) else END
+
+
+def _summarize(previous: str, old_messages: list[BaseMessage]) -> str:
+    lines = []
+    for message in old_messages:
+        if isinstance(message, HumanMessage):
+            lines.append(f"用户：{message_text(message)[:200]}")
+        elif isinstance(message, AIMessage) and message_text(message).strip():
+            lines.append(f"助手：{message_text(message)[:200]}")
+    if not lines:
+        return previous
+    try:
+        response = get_chat_model(temperature=0.1).invoke(
+            [
+                SystemMessage(content="把这段房源问答对话压缩成不超过 200 字的中文备忘，保留用户偏好、已确认事实和待办。"),
+                HumanMessage(content=(previous + "\n" if previous else "") + "\n".join(lines)),
+            ]
+        )
+        return message_text(response).strip()[:800] or previous
+    except Exception:
+        merged = (previous + " " + " / ".join(lines))[:800]
+        return merged
+
+
+def _system_prompt(state: ChatState) -> str:
+    listing = state.get("listing") or {}
+    context = json.dumps(
+        {"listingId": state.get("listing_id") or "", "listing": _public_listing(listing)},
+        ensure_ascii=False,
+    )
+    parts = [
+        "你是 RentAI 的房源详情问答助手，定位是租房客户顾问：帮助用户判断是否值得看房、要问房东什么、风险在哪里。",
+        "你只能根据房源上下文、对话历史、对话摘要和工具返回结果回答；"
+        "禁止编造联系方式、可租状态、价格承诺或数据库外事实；字段缺失要说明待核验。",
+        "用户问周边配套（商场/超市/医院等）用 around_poi；问通勤用 commute（目的地可以是“家”“公司”等常用地点标签，"
+        "多个目的地就分别调用；若常用地点不存在，回答中询问具体地址并提示可在地图上保存锚点）；"
+        "要对比收藏房源用 list_favorites 或已注入的收藏对比上下文。",
+        "answer 必须是纯文本短段落（可用「·」列点），不要 Markdown 排版符号。",
+        "最终回答只输出 JSON 对象：{\"answer\": \"回答文本\", \"citations\": [{\"label\": \"依据名\", \"value\": \"依据内容\"}]}。",
+        f"房源上下文:{context}",
+    ]
+    summary = state.get("summary") or ""
+    if summary:
+        parts.append(f"此前对话摘要:{summary}")
+    favorites_context = state.get("favorites_context") or []
+    if favorites_context:
+        parts.append(
+            "用户勾选的收藏房源（对比上下文）："
+            + json.dumps(favorites_context, ensure_ascii=False, default=str)[:5000]
+        )
+    return "\n".join(parts)
+
+
+def _public_listing(listing: dict[str, Any]) -> dict[str, Any]:
+    keys = [
+        "city", "district", "businessArea", "community", "title", "rentPrice", "layout",
+        "areaSqm", "rentType", "nearestMetro", "metroDistanceM", "commuteMinutes",
+        "longitude", "latitude", "tags", "riskTags", "source", "sourceUrl",
+    ]
+    return {key: listing.get(key) for key in keys if listing.get(key) not in (None, "", [])}
+
+
+def _favorite_row(row: dict[str, Any]) -> dict[str, Any]:
+    snapshot = row.get("listing") if isinstance(row.get("listing"), dict) else {}
+    return {"listingId": row.get("listingId"), **{k: snapshot.get(k) for k in ("title", "price", "rentPrice", "location", "district") if snapshot.get(k)}}
+
+
+# ---------------------------------------------------------------------------
+# 图构建与入口
+# ---------------------------------------------------------------------------
+
+
+_graph_lock = threading.Lock()
+_compiled_graph: Any = None
+
+
+def _get_graph() -> Any:
+    global _compiled_graph
+    if _compiled_graph is None:
+        with _graph_lock:
+            if _compiled_graph is None:
+                builder = StateGraph(ChatState)
+                builder.add_node("agent", _agent_node)
+                builder.add_node("tools", _tools_node)
+                builder.add_edge(START, "agent")
+                builder.add_conditional_edges("agent", _route_after_agent, {"tools": "tools", END: END})
+                builder.add_edge("tools", "agent")
+                checkpointer, _ = _get_checkpointer()
+                _compiled_graph = builder.compile(checkpointer=checkpointer)
+    return _compiled_graph
+
+
+def run_property_chat(payload: dict[str, Any]) -> dict[str, Any]:
+    listing = payload.get("listing") if isinstance(payload.get("listing"), dict) else {}
+    listing_id = str(payload.get("listingId") or listing.get("listingId") or listing.get("id") or "")
+    question = str(payload.get("message") or "").strip()
+    user_id = int(payload.get("userId") or 0)
+    thread_id = str(payload.get("threadId") or "") or f"user-{user_id}-listing-{listing_id}"
+    history = payload.get("history") if isinstance(payload.get("history"), list) else []
+    favorite_ids = [str(x) for x in payload.get("favoriteListingIds") or [] if str(x)][:5]
+    trace: list[dict[str, str]] = []
+
+    if not question:
+        return {"ok": False, "code": "message_required", "summary": "请输入要询问的问题。"}
+    if not listing and listing_id:
+        listing = tools.listing_detail(listing_id, trace) or {}
+    if not llm_configured():
+        trace.append({"tool": "property_chat_agent", "status": "not_configured", "summary": "DeepSeek 未配置，使用本地回答。"})
+        return _fallback_chat_answer(question, listing, trace)
+
+    graph = _get_graph()
+    _, checkpointer_kind = _get_checkpointer()
+    config = {"configurable": {"thread_id": thread_id}}
+
+    input_messages: list[BaseMessage] = []
+    try:
+        snapshot = graph.get_state(config)
+        has_memory = bool((snapshot.values or {}).get("messages"))
+    except Exception:
+        has_memory = False
+    if not has_memory:
+        for item in history[-10:]:
+            role = str((item or {}).get("role") or "")
+            content = str((item or {}).get("content") or "").strip()
+            if content:
+                input_messages.append(HumanMessage(content=content) if role == "user" else AIMessage(content=content))
+    input_messages.append(HumanMessage(content=question))
+
+    state_input: dict[str, Any] = {
+        "messages": input_messages,
+        "listing": listing,
+        "listing_id": listing_id,
+        "city": str(listing.get("city") or "上海"),
+        "user_id": user_id,
+        "tool_rounds": 0,
+        "trace": trace,
+    }
+    if favorite_ids:
+        favorites_context = [
+            _public_listing(row) | {"listingId": row.get("listingId") or row.get("id")}
+            for row in tools.listing_details(favorite_ids, trace)
+        ]
+        state_input["favorites_context"] = favorites_context
+
+    try:
+        result = graph.invoke(state_input, config=config)
+    except Exception as exc:
+        trace.append({"tool": "property_chat_agent", "status": "fallback",
+                      "summary": f"LangGraph 问答失败，使用本地回答：{exc.__class__.__name__}: {str(exc)[:120]}"})
+        return _fallback_chat_answer(question, listing, trace)
+
+    final = result.get("messages") or []
+    content = message_text(final[-1]).strip() if final else ""
+    answer, citations = content, []
+    try:
+        parsed = extract_json_object(content)
+        answer = str(parsed.get("answer") or parsed.get("content") or content).strip()
+        citations = _citation_rows(parsed.get("citations"))
+    except Exception:
+        pass
+    answer = _strip_markdown(answer)
+    if not answer:
+        trace.append({"tool": "property_chat_agent", "status": "fallback", "summary": "LLM 回答为空，使用本地回答。"})
+        return _fallback_chat_answer(question, listing, trace)
+    if not citations:
+        citations = _default_citations(listing)
+    trace.insert(0, {
+        "tool": "property_chat_agent",
+        "status": "success",
+        "summary": f"LangGraph 已生成回答（记忆：{checkpointer_kind}，thread={thread_id}）。",
+    })
+    return {"ok": True, "content": answer, "citations": citations, "toolTrace": trace,
+            "agent": {"name": AGENT_NAME, "version": AGENT_VERSION, "threadId": thread_id, "memory": checkpointer_kind}}
+
+
+# ---------------------------------------------------------------------------
+# 降级与输出规整
+# ---------------------------------------------------------------------------
+
+
+def _strip_markdown(text: str) -> str:
+    value = str(text or "")
+    value = re.sub(r"^#{1,6}\s*", "", value, flags=re.MULTILINE)
+    value = re.sub(r"\*\*([^*]+)\*\*", lambda m: m.group(1), value)
+    value = re.sub(r"(?<!\*)\*([^*\n]+)\*(?!\*)", lambda m: m.group(1), value)
+    return value.replace("`", "").strip()
+
+
+def _fallback_chat_answer(question: str, listing: dict[str, Any], trace: list[dict[str, str]]) -> dict[str, Any]:
+    normalized = question.lower()
+    title = str(listing.get("title") or listing.get("community") or "当前房源")
+    price = listing.get("rentPrice") or "价格待补充"
+    metro = str(listing.get("nearestMetro") or "待补全")
+    metro_distance = listing.get("metroDistanceM")
+
+    if re.search(r"通勤|距离|地铁|交通|commute|metro", normalized):
+        answer = (
+            f"{title} 最近轨交为 {metro}" + (f"，约 {metro_distance} 米。" if metro_distance else "，距离数据待补全。")
+            + "路线距离和时长以后端高德距离服务为准。"
+        )
+    elif re.search(r"价格|租金|预算|贵|便宜|price|rent", normalized):
+        answer = f"当前记录中的租金为 {price} 元/月，来源 {listing.get('source') or '采集数据'}，建议核验最新价格、押金和付款周期。"
+    elif re.search(r"风险|缺点|注意|坑|合同|押金|吵|噪|risk", normalized):
+        risks = [str(x) for x in (listing.get("riskTags") or []) if str(x)]
+        answer = f"需要重点关注：{'；'.join(risks[:5]) if risks else '来源真实性、可租状态、押金付款周期、图片是否实拍'}。请以来源平台和线下看房为准。"
+    else:
+        answer = (
+            f"基于当前房源信息，建议先核验：租金 {price} 是否仍有效、户型 {listing.get('layout') or '待补'} 是否符合需求、"
+            "来源链接和可租状态是否真实。你也可以继续问我通勤、价格或风险。"
+        )
+    trace.insert(0, {"tool": "property_chat_agent", "status": "local_fallback", "summary": "使用本地规则基于房源上下文回答。"})
+    return {"ok": True, "content": answer, "citations": _default_citations(listing), "toolTrace": trace}
+
+
+def _default_citations(listing: dict[str, Any]) -> list[dict[str, str]]:
+    return [
+        {"label": "租金", "value": str(listing.get("rentPrice") or "待补充")},
+        {"label": "户型", "value": str(listing.get("layout") or "待补充")},
+        {"label": "最近地铁", "value": str(listing.get("nearestMetro") or "待补充")},
+        {"label": "数据来源", "value": str(listing.get("source") or listing.get("provider") or "待补充")},
+    ]
+
+
+def _citation_rows(value: Any) -> list[dict[str, str]]:
+    rows = []
+    if isinstance(value, list):
+        for item in value:
+            if not isinstance(item, dict):
+                continue
+            label = str(item.get("label") or "").strip()[:80]
+            citation_value = str(item.get("value") or "").strip()[:260]
+            if label and citation_value:
+                rows.append({"label": label, "value": citation_value})
+    return rows[:6]
+
+
+def _listing_coords(listing: dict[str, Any]) -> tuple[float | None, float | None]:
+    lon = _float_or_none(listing.get("longitude"))
+    lat = _float_or_none(listing.get("latitude"))
+    if lon in (None, 0.0) or lat in (None, 0.0):
+        return None, None
+    return lon, lat
+
+
+def _float_or_none(value: Any) -> float | None:
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None

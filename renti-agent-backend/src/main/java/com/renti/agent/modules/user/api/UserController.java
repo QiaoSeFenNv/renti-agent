@@ -6,6 +6,7 @@ import com.renti.agent.common.annotation.CurrentUser;
 import com.renti.agent.modules.auth.application.UserPrincipal;
 import com.renti.agent.modules.notification.application.NotificationService;
 import com.renti.agent.modules.user.application.SearchHistoryService;
+import com.renti.agent.modules.user.application.UserSavedPlaceService;
 import com.renti.agent.modules.user.application.UserSettingsService;
 import com.renti.agent.modules.user.application.UserWorkspaceService;
 import lombok.RequiredArgsConstructor;
@@ -33,6 +34,7 @@ public class UserController {
     private final UserWorkspaceService userWorkspaceService;
     private final SearchHistoryService searchHistoryService;
     private final NotificationService notificationService;
+    private final UserSavedPlaceService userSavedPlaceService;
 
     // ---------------------------------------------------------------- settings
 
@@ -70,6 +72,28 @@ public class UserController {
         var result = userWorkspaceService.deleteFavoritePayload(user.id(), listingId);
         log.info("user favorite delete userId={} listingId={} removed={}", user.id(), listingId,
                 result.get("removed"));
+        return result;
+    }
+
+    // ------------------------------------------------------------ saved places
+
+    @GetMapping("/saved-places")
+    public Map<String, Object> listSavedPlaces(@CurrentUser UserPrincipal user) {
+        return userSavedPlaceService.listPayload(user.id());
+    }
+
+    @PostMapping("/saved-places")
+    public Map<String, Object> saveSavedPlace(@CurrentUser UserPrincipal user,
+                                              @RequestBody(required = false) Map<String, Object> payload) {
+        var result = userSavedPlaceService.savePayload(user.id(), payload);
+        log.info("user saved-place save userId={} ok={}", user.id(), result.get("ok"));
+        return result;
+    }
+
+    @DeleteMapping("/saved-places/{id}")
+    public Map<String, Object> deleteSavedPlace(@CurrentUser UserPrincipal user, @PathVariable Long id) {
+        var result = userSavedPlaceService.deletePayload(user.id(), id);
+        log.info("user saved-place delete userId={} id={} removed={}", user.id(), id, result.get("removed"));
         return result;
     }
 

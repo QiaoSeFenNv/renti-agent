@@ -4,6 +4,7 @@ import Button from '../../components/ui/Button.jsx'
 import { EmptyState, LoadingBlock } from '../../components/ui/Feedback.jsx'
 import Modal from '../../components/ui/Modal.jsx'
 import { agentService } from '../../services/searchService.js'
+import { userService } from '../../services/userService.js'
 import { readField } from '../workspace/utils.js'
 
 const QUICK_QUESTIONS = ['通勤距离和交通情况如何？', '这个价格是否合理？', '数据来源可信吗？']
@@ -83,6 +84,10 @@ function ChatDrawer({ listingId, open, onClose, contextTitle, contextMeta }) {
   const [pendingUserMessage, setPendingUserMessage] = useState('')
   const [confirmClear, setConfirmClear] = useState(false)
   const [clearing, setClearing] = useState(false)
+  const [favoritePickerOpen, setFavoritePickerOpen] = useState(false)
+  const [favorites, setFavorites] = useState([])
+  const [favoritesLoading, setFavoritesLoading] = useState(false)
+  const [selectedFavoriteIds, setSelectedFavoriteIds] = useState([])
   const loadedRef = useRef(false)
   const messagesRef = useRef(null)
   const inputRef = useRef(null)
@@ -164,7 +169,10 @@ function ChatDrawer({ listingId, open, onClose, contextTitle, contextMeta }) {
         upsertSession(created.session)
         sessionId = created.session.id
       }
-      const data = await agentService.sendChatMessage(sessionId, { message })
+      const data = await agentService.sendChatMessage(sessionId, {
+        message,
+        ...(selectedFavoriteIds.length > 0 ? { favoriteListingIds: selectedFavoriteIds } : {}),
+      })
       if (data?.ok === false) throw new Error(data?.summary || '发送失败')
       if (data?.session) {
         upsertSession(data.session)
@@ -221,6 +229,31 @@ function ChatDrawer({ listingId, open, onClose, contextTitle, contextMeta }) {
     } finally {
       setClearing(false)
     }
+  }
+
+  const openFavoritePicker = async () => {
+    setFavoritePickerOpen(true)
+    if (favorites.length > 0 || favoritesLoading) return
+    setFavoritesLoading(true)
+    try {
+      const data = await userService.getFavorites()
+      setFavorites(
+        (Array.isArray(data?.favorites) ? data.favorites : [])
+          .filter((item) => item?.listingId && item.listingId !== listingId),
+      )
+    } catch {
+      setFavorites([])
+    } finally {
+      setFavoritesLoading(false)
+    }
+  }
+
+  const toggleFavoriteSelection = (id) => {
+    setSelectedFavoriteIds((prev) => {
+      if (prev.includes(id)) return prev.filter((item) => item !== id)
+      if (prev.length >= 5) return prev
+      return [...prev, id]
+    })
   }
 
   const handleKeyDown = (event) => {
@@ -342,6 +375,33 @@ function ChatDrawer({ listingId, open, onClose, contextTitle, contextMeta }) {
         {/* 输入区 */}
         <div className="border-t border-white/[0.06] bg-surface-raised px-4 py-3">
           {sendError && <p className="mb-2 text-xs text-rose-600">{sendError}</p>}
+          <div className="mb-2 flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={openFavoritePicker}
+              className="rounded-full bg-white/[0.05] px-2.5 py-1 text-xs text-ink-500 ring-1 ring-white/10 transition hover:text-ink-900 hover:ring-brand-400/40"
+            >
+              ⭐ 载入收藏{selectedFavoriteIds.length > 0 ? `（${selectedFavoriteIds.length}）` : ''}
+            </button>
+            {selectedFavoriteIds.map((id) => {
+              const row = favorites.find((item) => item.listingId === id)
+              const title = readField(row?.listing || {}, 'title', 'community') || id
+              return (
+                <span
+                  key={id}
+                  className="inline-flex max-w-[10rem] items-center gap-1 truncate rounded-full bg-brand-600/15 px-2 py-1 text-[11px] text-brand-200 ring-1 ring-brand-400/30"
+                >
+                  <span className="truncate">{title}</span>
+                  <button type="button" aria-label="移除" onClick={() => toggleFavoriteSelection(id)}>
+                    ×
+                  </button>
+                </span>
+              )
+            })}
+            {selectedFavoriteIds.length > 0 && (
+              <span className="text-[10px] text-ink-300">发送时 AI 将对比这些收藏房源</span>
+            )}
+          </div>
           <div className="flex items-end gap-2">
             <label htmlFor="property-chat-input" className="sr-only">
               输入问题
@@ -362,6 +422,54 @@ function ChatDrawer({ listingId, open, onClose, contextTitle, contextMeta }) {
           </div>
         </div>
       </section>
+
+      {/* 收藏选择 */}
+      <Modal
+        open={favoritePickerOpen}
+        onClose={() => setFavoritePickerOpen(false)}
+        title="载入收藏房源（最多 5 套）"
+        size="sm"
+        footer={
+          <Button size="sm" onClick={() => setFavoritePickerOpen(false)}>
+            完成
+          </Button>
+        }
+      >
+        {favoritesLoading && <LoadingBlock text="正在加载收藏…" className="py-6" />}
+        {!favoritesLoading && favorites.length === 0 && (
+          <p className="py-4 text-sm text-ink-500">还没有可对比的收藏房源。先在房源列表或详情页点收藏吧。</p>
+        )}
+        {!favoritesLoading && favorites.length > 0 && (
+          <ul className="max-h-72 space-y-1.5 overflow-y-auto scrollbar-thin">
+            {favorites.map((item) => {
+              const checked = selectedFavoriteIds.includes(item.listingId)
+              const snapshot = item.listing || {}
+              return (
+                <li key={item.listingId}>
+                  <label className="flex cursor-pointer items-center gap-2 rounded-xl bg-white/[0.04] px-3 py-2 ring-1 ring-white/10 transition hover:ring-brand-400/40">
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      disabled={!checked && selectedFavoriteIds.length >= 5}
+                      onChange={() => toggleFavoriteSelection(item.listingId)}
+                    />
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-sm text-ink-800">
+                        {readField(snapshot, 'title', 'community') || item.listingId}
+                      </span>
+                      <span className="block truncate text-xs text-ink-400">
+                        {[readField(snapshot, 'price', 'rentPrice'), readField(snapshot, 'location', 'district')]
+                          .filter(Boolean)
+                          .join(' · ')}
+                      </span>
+                    </span>
+                  </label>
+                </li>
+              )
+            })}
+          </ul>
+        )}
+      </Modal>
 
       {/* 清空确认 */}
       <Modal

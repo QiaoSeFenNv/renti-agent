@@ -1,14 +1,18 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
+import Button from '../../components/ui/Button.jsx'
 import { EmptyState } from '../../components/ui/Feedback.jsx'
 import useAmap from '../../hooks/useAmap.js'
+import { userService } from '../../services/userService.js'
 import { escapeHtml, formatDistance, toNumber } from '../workspace/utils.js'
 import { haversineMeters, isCoordPoint } from './detailUtils.js'
 
 const DEFAULT_CENTER = [121.4737, 31.2304]
+const ANCHOR_PRESETS = ['家', '公司', '其他']
 
 /**
  * 通勤小地图：目标点 + 房源两个 marker、直线 Polyline、周边配套小 marker。
+ * 点击地图任意位置可把该点保存为常用地点（家/公司/自定义），供问答通勤查询使用。
  */
 function CommuteMapCard({ commuteMap }) {
   const target = commuteMap?.target
@@ -25,6 +29,77 @@ function CommuteMapCard({ commuteMap }) {
       : DEFAULT_CENTER
   const { containerRef, mapRef, amap, ready, error } = useAmap({ center: initialCenter, zoom: 14 })
   const overlaysRef = useRef([])
+  const anchorMarkerRef = useRef(null)
+  const [pendingAnchor, setPendingAnchor] = useState(null)
+  const [anchorLabel, setAnchorLabel] = useState('家')
+  const [customLabel, setCustomLabel] = useState('')
+  const [anchorSaving, setAnchorSaving] = useState(false)
+  const [anchorNotice, setAnchorNotice] = useState('')
+
+  // 地图点击 → 待保存锚点
+  useEffect(() => {
+    const map = mapRef.current
+    if (!ready || !map || !amap) return
+    const handleClick = (event) => {
+      const lnglat = event?.lnglat
+      if (!lnglat) return
+      setAnchorNotice('')
+      setPendingAnchor({ longitude: lnglat.getLng(), latitude: lnglat.getLat() })
+    }
+    map.on('click', handleClick)
+    return () => map.off('click', handleClick)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ready, amap])
+
+  // 待保存锚点的临时 marker
+  useEffect(() => {
+    const map = mapRef.current
+    if (!ready || !map || !amap) return
+    if (anchorMarkerRef.current) {
+      anchorMarkerRef.current.setMap(null)
+      anchorMarkerRef.current = null
+    }
+    if (!pendingAnchor) return
+    const element = document.createElement('div')
+    element.className =
+      'whitespace-nowrap rounded-full bg-amber-500/90 px-2 py-0.5 text-[10px] font-medium text-white ring-1 ring-white/30 shadow'
+    element.textContent = '📌 待保存锚点'
+    anchorMarkerRef.current = new amap.Marker({
+      position: [pendingAnchor.longitude, pendingAnchor.latitude],
+      content: element,
+      anchor: 'bottom-center',
+      zIndex: 130,
+      map,
+    })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ready, amap, pendingAnchor])
+
+  const saveAnchor = async () => {
+    if (!pendingAnchor || anchorSaving) return
+    const label = anchorLabel === '其他' ? customLabel.trim() : anchorLabel
+    if (!label) {
+      setAnchorNotice('请填写地点名称。')
+      return
+    }
+    setAnchorSaving(true)
+    setAnchorNotice('')
+    try {
+      const data = await userService.saveSavedPlace({
+        label,
+        longitude: pendingAnchor.longitude,
+        latitude: pendingAnchor.latitude,
+      })
+      if (data?.ok === false) throw new Error(data?.summary || '保存失败')
+      setAnchorNotice(`已保存“${label}”：${data?.place?.address || '地图选点'}。问答时可直接问“到${label}的通勤”。`)
+      setPendingAnchor(null)
+      setCustomLabel('')
+    } catch (err) {
+      setAnchorNotice(err?.message || '保存失败，请稍后重试')
+    } finally {
+      setAnchorSaving(false)
+    }
+  }
+
 
   const distanceMeters = (() => {
     const declared = toNumber(commuteMap?.distanceMeters)
@@ -143,6 +218,52 @@ function CommuteMapCard({ commuteMap }) {
           {Number.isFinite(distanceMeters) && distanceMeters > 0 && (
             <div className="absolute bottom-3 left-3 rounded-full bg-surface/85 px-3 py-1.5 font-mono text-xs font-medium text-ink-800 ring-1 ring-white/10 backdrop-blur">
               直线距离约 {formatDistance(distanceMeters)}
+            </div>
+          )}
+          {pendingAnchor && (
+            <div className="absolute right-3 top-3 w-52 rounded-xl bg-surface/95 p-3 text-xs ring-1 ring-white/15 shadow-float backdrop-blur">
+              <p className="mb-2 font-medium text-ink-800">把这里设为常用地点</p>
+              <div className="mb-2 flex gap-1">
+                {ANCHOR_PRESETS.map((preset) => (
+                  <button
+                    key={preset}
+                    type="button"
+                    onClick={() => setAnchorLabel(preset)}
+                    className={[
+                      'flex-1 rounded-full px-2 py-1 ring-1 transition',
+                      anchorLabel === preset
+                        ? 'bg-brand-600 text-white ring-brand-400/50'
+                        : 'bg-white/[0.05] text-ink-500 ring-white/10 hover:text-ink-900',
+                    ].join(' ')}
+                  >
+                    {preset}
+                  </button>
+                ))}
+              </div>
+              {anchorLabel === '其他' && (
+                <input
+                  value={customLabel}
+                  onChange={(event) => setCustomLabel(event.target.value)}
+                  placeholder="如：健身房、学校"
+                  className="mb-2 w-full rounded-lg border-0 bg-black/30 px-2 py-1.5 text-xs text-ink-900 ring-1 ring-inset ring-white/10 placeholder:text-ink-300 focus:ring-brand-500/80"
+                />
+              )}
+              <div className="flex gap-1.5">
+                <Button size="sm" className="flex-1" loading={anchorSaving} onClick={saveAnchor}>
+                  保存
+                </Button>
+                <Button size="sm" variant="secondary" onClick={() => setPendingAnchor(null)}>
+                  取消
+                </Button>
+              </div>
+            </div>
+          )}
+          {anchorNotice && !pendingAnchor && (
+            <div className="absolute right-3 top-3 max-w-[16rem] rounded-xl bg-surface/95 px-3 py-2 text-xs leading-5 text-ink-700 ring-1 ring-white/15 backdrop-blur">
+              {anchorNotice}
+              <button type="button" className="ml-1 text-ink-400" onClick={() => setAnchorNotice('')} aria-label="关闭提示">
+                ×
+              </button>
             </div>
           )}
         </div>

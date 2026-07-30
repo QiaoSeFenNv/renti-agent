@@ -249,6 +249,55 @@ public class AmapClient {
         return AmapResult.success(data);
     }
 
+    /** 公交/地铁路线规划（/v3/direction/transit/integrated），取最优方案摘要 */
+    public AmapResult transitRoute(double originLongitude, double originLatitude,
+                                   double destinationLongitude, double destinationLatitude, String city) {
+        if (!available()) {
+            return AmapResult.skipped();
+        }
+        Map<String, Object> payload;
+        try {
+            payload = requestJson("/v3/direction/transit/integrated", Map.of(
+                    "origin", originLongitude + "," + originLatitude,
+                    "destination", destinationLongitude + "," + destinationLatitude,
+                    "city", city == null || city.isBlank() ? "上海" : city,
+                    "strategy", "0"));
+        } catch (Exception exception) {
+            return AmapResult.error(exception.getClass().getSimpleName() + ": " + exception.getMessage());
+        }
+        if (!"1".equals(text(payload.get("status")))) {
+            return AmapResult.error(firstNonEmpty(text(payload.get("info")), "transit route failed"));
+        }
+        var route = payload.get("route") instanceof Map<?, ?> map ? map : Map.of();
+        if (!(route.get("transits") instanceof List<?> transits) || transits.isEmpty()
+                || !(transits.get(0) instanceof Map<?, ?> best)) {
+            return AmapResult.empty("no transit route result");
+        }
+        var lines = new ArrayList<String>();
+        if (best.get("segments") instanceof List<?> segments) {
+            for (var segment : segments) {
+                if (!(segment instanceof Map<?, ?> seg) || !(seg.get("bus") instanceof Map<?, ?> bus)
+                        || !(bus.get("buslines") instanceof List<?> buslines) || buslines.isEmpty()
+                        || !(buslines.get(0) instanceof Map<?, ?> line)) {
+                    continue;
+                }
+                var name = text(line.get("name"));
+                if (!name.isEmpty()) {
+                    lines.add(name);
+                }
+            }
+        }
+        var data = new LinkedHashMap<String, Object>();
+        data.put("distanceM", optionalInt(best.get("distance")));
+        data.put("durationSeconds", optionalInt(best.get("duration")));
+        data.put("walkingDistanceM", optionalInt(best.get("walking_distance")));
+        data.put("cost", text(best.get("cost")));
+        data.put("lines", lines);
+        data.put("mode", "transit");
+        data.put("source", "amap_transit");
+        return AmapResult.success(data);
+    }
+
     // ------------------------------------------------------------------ helpers
 
     @SuppressWarnings("unchecked")

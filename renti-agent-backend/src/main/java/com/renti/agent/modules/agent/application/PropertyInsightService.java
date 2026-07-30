@@ -6,10 +6,12 @@ import java.util.List;
 import java.util.Map;
 
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import com.renti.agent.infrastructure.client.AgentServiceClient;
 import com.renti.agent.infrastructure.client.DeepSeekClient;
 import com.renti.agent.infrastructure.persistence.entity.ListingEntity;
+import com.renti.agent.infrastructure.persistence.repository.ListingRepository;
 import com.renti.agent.modules.admin.application.AgentTraceService;
 import com.renti.agent.modules.admin.application.UserInteractionService;
 import com.renti.agent.modules.listing.application.ListingQueryService;
@@ -27,13 +29,17 @@ import lombok.extern.slf4j.Slf4j;
 public class PropertyInsightService {
 
     private static final String ENDPOINT = "/api/agent/property-insight";
+    private static final String CACHE_FIELD = "propertyInsight";
+    private static final long CACHE_TTL_HOURS = 24;
 
     private final AgentServiceClient agentServiceClient;
     private final DeepSeekClient deepSeekClient;
     private final ListingQueryService listingQueryService;
+    private final ListingRepository listingRepository;
     private final AgentTraceService agentTraceService;
     private final UserInteractionService userInteractionService;
 
+    @Transactional
     public Map<String, Object> insight(Long userId, Map<String, Object> payload) {
         long started = System.currentTimeMillis();
         var listingId = AgentPayloads.text(payload.get("listingId"));
@@ -47,6 +53,15 @@ public class PropertyInsightService {
 
         var listing = AgentPayloads.listingMap(entity);
         var focus = AgentPayloads.text(payload.get("focus"), "balanced");
+        var cacheKey = focus + "|" + (userId == null ? 0 : userId);
+        var refresh = Boolean.TRUE.equals(payload.get("refresh"));
+        if (!refresh) {
+            var cached = cachedInsight(entity, cacheKey);
+            if (cached != null) {
+                cached.put("cacheHit", true);
+                return cached;
+            }
+        }
         Map<String, Object> request = new LinkedHashMap<>();
         request.put("userId", userId);
         request.put("listingId", listingId);
@@ -70,7 +85,46 @@ public class PropertyInsightService {
         agentTraceService.record(userId, "房源详情分析：" + AgentPayloads.text(entity.getTitle(), listingId),
                 AgentPayloads.text(entity.getCity(), "上海"), "property_insight", request, result, durationMs, errorMessage);
         userInteractionService.record(userId, ENDPOINT, request, result, durationMs, errorMessage);
+        if (errorMessage == null && Boolean.TRUE.equals(result.get("ok"))) {
+            cacheInsight(entity, cacheKey, result);
+        }
         return result;
+    }
+
+    /** 缓存写入 listing raw（含 anchorCommutes，故按 focus+userId 分键，仅保留最近一份） */
+    private void cacheInsight(ListingEntity entity, String cacheKey, Map<String, Object> result) {
+        try {
+            var stored = new LinkedHashMap<>(result);
+            stored.put("cacheKey", cacheKey);
+            stored.put("cachedAt", OffsetDateTime.now().toString());
+            var raw = entity.getRaw() == null ? new LinkedHashMap<String, Object>() : new LinkedHashMap<>(entity.getRaw());
+            raw.put(CACHE_FIELD, stored);
+            entity.setRaw(raw);
+            listingRepository.save(entity);
+        } catch (Exception e) {
+            log.warn("property-insight 缓存写入失败 listingId={}: {}", entity.getListingId(), e.getMessage());
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private Map<String, Object> cachedInsight(ListingEntity entity, String cacheKey) {
+        var raw = entity.getRaw();
+        if (raw == null || !(raw.get(CACHE_FIELD) instanceof Map<?, ?> cached)) {
+            return null;
+        }
+        var value = new LinkedHashMap<>((Map<String, Object>) cached);
+        if (!cacheKey.equals(AgentPayloads.text(value.get("cacheKey")))) {
+            return null;
+        }
+        try {
+            var cachedAt = OffsetDateTime.parse(AgentPayloads.text(value.get("cachedAt")));
+            if (cachedAt.plusHours(CACHE_TTL_HOURS).isBefore(OffsetDateTime.now())) {
+                return null;
+            }
+        } catch (Exception e) {
+            return null;
+        }
+        return value;
     }
 
     private Map<String, Object> deepSeekFallback(

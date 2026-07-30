@@ -24,6 +24,7 @@ import {
   toNumber,
 } from '../features/workspace/utils.js'
 import useAmap from '../hooks/useAmap.js'
+import { listEnabledCities, rememberCity } from '../features/city/entryCity.js'
 import { agentService, listingService, searchService } from '../services/searchService.js'
 import { userService } from '../services/userService.js'
 import { useAuthStore } from '../store/authStore.js'
@@ -86,6 +87,51 @@ function CityWorkspacePage() {
   const [imported, setImported] = useState({ status: 'idle', error: '', items: [] })
   const [resolvingPoint, setResolvingPoint] = useState(false)
   const [manualTarget, setManualTarget] = useState(null)
+  const [entryNotice, setEntryNotice] = useState(() => searchParams.get('entry') || '')
+  const [citySwitcherOpen, setCitySwitcherOpen] = useState(false)
+  const [switchableCities, setSwitchableCities] = useState([])
+  const citySwitcherRef = useRef(null)
+
+  /** 记住本次城市（下次「开始找房」直达）；entry 参数只用于首次提示，随后从 URL 清掉 */
+  useEffect(() => {
+    rememberCity(city)
+    if (searchParams.get('entry')) {
+      setSearchParams(
+        (prev) => {
+          const next = new URLSearchParams(prev)
+          next.delete('entry')
+          return next
+        },
+        { replace: true },
+      )
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [city])
+
+  useEffect(() => {
+    if (!citySwitcherOpen) return undefined
+    const onClickOutside = (event) => {
+      if (citySwitcherRef.current && !citySwitcherRef.current.contains(event.target)) setCitySwitcherOpen(false)
+    }
+    document.addEventListener('mousedown', onClickOutside)
+    return () => document.removeEventListener('mousedown', onClickOutside)
+  }, [citySwitcherOpen])
+
+  const toggleCitySwitcher = async () => {
+    const next = !citySwitcherOpen
+    setCitySwitcherOpen(next)
+    if (next && switchableCities.length === 0) {
+      setSwitchableCities(await listEnabledCities())
+    }
+  }
+
+  const switchCity = (name) => {
+    setCitySwitcherOpen(false)
+    if (name && name !== city) {
+      rememberCity(name)
+      navigate(`/city/${encodeURIComponent(name)}${isImportMode ? '?mode=user_import' : ''}`)
+    }
+  }
 
   const seqRef = useRef(0)
   const markersRef = useRef([])
@@ -759,10 +805,68 @@ function CityWorkspacePage() {
             <BrandMark className="h-7 w-7" />
           </Link>
           <h1 className="ml-1 truncate font-display text-sm font-semibold text-ink-900">{city}</h1>
+          <div className="relative shrink-0" ref={citySwitcherRef}>
+            <button
+              type="button"
+              onClick={toggleCitySwitcher}
+              aria-label="切换城市"
+              aria-expanded={citySwitcherOpen}
+              className="flex h-6 w-6 items-center justify-center rounded-full text-ink-400 transition hover:bg-white/[0.08] hover:text-white"
+            >
+              <svg viewBox="0 0 20 20" fill="currentColor" className="h-3.5 w-3.5" aria-hidden="true">
+                <path
+                  fillRule="evenodd"
+                  d="M5.22 8.22a.75.75 0 0 1 1.06 0L10 11.94l3.72-3.72a.75.75 0 1 1 1.06 1.06l-4.25 4.25a.75.75 0 0 1-1.06 0L5.22 9.28a.75.75 0 0 1 0-1.06Z"
+                  clipRule="evenodd"
+                />
+              </svg>
+            </button>
+            {citySwitcherOpen && (
+              <div className="glass-strong absolute left-0 top-9 z-40 w-36 rounded-xl p-1.5 shadow-float">
+                {switchableCities.length === 0 && (
+                  <p className="px-2.5 py-2 text-xs text-ink-400">正在加载…</p>
+                )}
+                {switchableCities.map((name) => (
+                  <button
+                    key={name}
+                    type="button"
+                    onClick={() => switchCity(name)}
+                    className={[
+                      'block w-full rounded-lg px-2.5 py-1.5 text-left text-xs transition',
+                      name === city ? 'bg-brand-600/20 text-brand-200' : 'text-ink-600 hover:bg-white/[0.08] hover:text-white',
+                    ].join(' ')}
+                  >
+                    {name}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
           <Badge tone={isImportMode ? 'warning' : 'brand'} className="shrink-0">
             {isImportMode ? '自有房源' : '平台房源'}
           </Badge>
         </div>
+
+        {entryNotice && (
+          <div className="pointer-events-auto glass-strong absolute left-1/2 top-16 z-30 flex -translate-x-1/2 items-center gap-2 rounded-full px-4 py-2 text-xs text-ink-700 shadow-float animate-fade-in">
+            <span>
+              {entryNotice === 'located'
+                ? `已根据你的位置打开${city}站`
+                : entryNotice === 'last'
+                  ? `已打开你上次浏览的${city}站`
+                  : `已为你打开${city}站`}
+              ，点击城市名旁的箭头可切换城市。
+            </span>
+            <button
+              type="button"
+              onClick={() => setEntryNotice('')}
+              aria-label="关闭提示"
+              className="rounded-full p-0.5 text-ink-400 transition hover:text-white"
+            >
+              ×
+            </button>
+          </div>
+        )}
 
         <div className="pointer-events-auto relative shrink-0" ref={menuRef}>
           {authStatus === 'authenticated' && user ? (

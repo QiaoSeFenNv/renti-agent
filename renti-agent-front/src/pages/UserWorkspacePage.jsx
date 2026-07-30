@@ -892,6 +892,120 @@ const ANALYSIS_FOCUS = [
   { value: 'amenities', label: '配套优先' },
 ]
 
+function SavedPlacesCard() {
+  const [places, setPlaces] = useState([])
+  const [loading, setLoading] = useState(true)
+  const [notice, setNotice] = useState('')
+  const [form, setForm] = useState({ label: '家', address: '' })
+  const [saving, setSaving] = useState(false)
+
+  const load = useCallback(async () => {
+    setLoading(true)
+    try {
+      const data = await userService.getSavedPlaces()
+      setPlaces(Array.isArray(data?.places) ? data.places : [])
+    } catch (err) {
+      setNotice(err?.message || '常用地点加载失败')
+    } finally {
+      setLoading(false)
+    }
+  }, [])
+
+  useEffect(() => {
+    load()
+  }, [load])
+
+  const handleAdd = async (event) => {
+    event.preventDefault()
+    if (saving) return
+    const label = form.label.trim()
+    const address = form.address.trim()
+    if (!label || !address) {
+      setNotice('请填写地点名称和地址。')
+      return
+    }
+    setSaving(true)
+    setNotice('')
+    try {
+      const data = await userService.saveSavedPlace({ label, address })
+      if (data?.ok === false) throw new Error(data?.summary || '保存失败')
+      setForm({ label: '', address: '' })
+      setNotice(data?.summary || '已保存。')
+      load()
+    } catch (err) {
+      setNotice(err?.message || '保存失败')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const handleRemove = async (id) => {
+    try {
+      await userService.removeSavedPlace(id)
+      setPlaces((prev) => prev.filter((place) => place.id !== id))
+    } catch (err) {
+      setNotice(err?.message || '删除失败')
+    }
+  }
+
+  return (
+    <Card>
+      <CardHeader
+        title="常用地点"
+        description="保存家、公司等锚点后，房源问答可以直接回答“到公司通勤多久”；也可在房源详情地图上点选保存。"
+      />
+      <CardBody>
+        {loading && <LoadingBlock text="正在加载常用地点…" />}
+        {!loading && places.length === 0 && (
+          <p className="mb-3 text-sm text-ink-500">还没有常用地点。</p>
+        )}
+        {!loading && places.length > 0 && (
+          <ul className="mb-4 space-y-2">
+            {places.map((place) => (
+              <li
+                key={place.id}
+                className="flex items-center justify-between gap-2 rounded-xl bg-white/[0.04] px-3 py-2 ring-1 ring-white/10"
+              >
+                <div className="min-w-0">
+                  <p className="text-sm font-medium text-ink-800">{place.label}</p>
+                  <p className="truncate text-xs text-ink-400">{place.address}</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => handleRemove(place.id)}
+                  className="shrink-0 rounded-full px-2 py-1 text-xs text-rose-500 transition hover:bg-rose-50"
+                >
+                  删除
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+        <form onSubmit={handleAdd} className="grid gap-3 sm:grid-cols-[8rem_1fr_auto]">
+          <TextField
+            label="名称"
+            value={form.label}
+            placeholder="家 / 公司"
+            onChange={(event) => setForm((prev) => ({ ...prev, label: event.target.value }))}
+          />
+          <TextField
+            label="地址"
+            value={form.address}
+            placeholder="如：上海市浦东新区世纪大道 100 号"
+            onChange={(event) => setForm((prev) => ({ ...prev, address: event.target.value }))}
+          />
+          <div className="flex items-end">
+            <Button type="submit" size="sm" loading={saving}>
+              添加
+            </Button>
+          </div>
+        </form>
+        {notice && <p className="mt-2 text-xs text-ink-500">{notice}</p>}
+      </CardBody>
+    </Card>
+  )
+}
+
 function SettingsTab() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
@@ -1001,6 +1115,9 @@ function SettingsTab() {
 
   return (
     <div className="space-y-6">
+      {/* 常用地点 */}
+      <SavedPlacesCard />
+
       {/* 工作台偏好 */}
       <Card>
         <CardHeader title="工作台偏好" description="影响城市工作台的默认搜索与展示行为。" />

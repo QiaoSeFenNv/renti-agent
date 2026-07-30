@@ -7,6 +7,7 @@ import SiteLayout from '../layouts/SiteLayout.jsx'
 import useReveal from '../hooks/useReveal.js'
 import useTypewriter from '../hooks/useTypewriter.js'
 import { cityService } from '../services/cityService.js'
+import { rememberCity, resolveEntryCity } from '../features/city/entryCity.js'
 
 /** 打字机轮播的示例需求：即产品最核心的自然语言查询能力 */
 const DEMO_QUERIES = [
@@ -116,6 +117,23 @@ function HomePage() {
     document.getElementById('workflow')?.scrollIntoView({ behavior: 'smooth' })
   }
 
+  const [entering, setEntering] = useState(false)
+
+  /** 一键直达：上次城市 → IP 定位 → 默认上海，跳过城市选择页 */
+  const startSearch = async () => {
+    if (entering) return
+    setEntering(true)
+    try {
+      const { city, reason } = await resolveEntryCity(citiesStatus === 'ready' ? hotCities : undefined)
+      rememberCity(city)
+      navigate(`/city/${encodeURIComponent(city)}?entry=${reason}`)
+    } catch {
+      navigate('/cities')
+    } finally {
+      setEntering(false)
+    }
+  }
+
   const scrollingCities = hotCities.length > 0 ? [hotCities, hotCities] : []
 
   return (
@@ -172,8 +190,9 @@ function HomePage() {
             {/* 打字机命令条：产品核心交互的预览，点击即进入 */}
             <button
               type="button"
-              onClick={() => navigate('/cities')}
-              aria-label="开始搜索：选择城市"
+              onClick={startSearch}
+              disabled={entering}
+              aria-label="开始找房：直接进入城市地图"
               className="glass-strong group mt-10 flex w-full max-w-2xl items-center gap-3 rounded-2xl px-5 py-4 text-left shadow-float transition duration-300 hover:ring-brand-400/40 hover:shadow-glow-lg animate-fade-up"
               style={{ animationDelay: '240ms' }}
             >
@@ -194,6 +213,7 @@ function HomePage() {
               </span>
               <span className="hidden shrink-0 items-center gap-1 rounded-full bg-brand-gradient px-3.5 py-1.5 text-xs font-semibold text-white shadow-glow transition group-hover:brightness-110 sm:inline-flex">
                 开始找房
+                {entering ? '…' : ''}
                 <svg viewBox="0 0 20 20" fill="currentColor" className="h-3.5 w-3.5" aria-hidden="true">
                   <path
                     fillRule="evenodd"
@@ -208,7 +228,7 @@ function HomePage() {
               className="mt-8 flex flex-wrap items-center justify-center gap-3 animate-fade-up"
               style={{ animationDelay: '320ms' }}
             >
-              <Button size="lg" onClick={() => navigate('/cities')}>
+              <Button size="lg" onClick={startSearch} loading={entering}>
                 进入城市工作台
               </Button>
               <Button variant="secondary" size="lg" onClick={scrollToWorkflow}>

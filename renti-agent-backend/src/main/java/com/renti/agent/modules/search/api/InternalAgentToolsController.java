@@ -4,6 +4,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
+import com.renti.agent.infrastructure.client.AmapClient;
 import com.renti.agent.modules.graph.application.GraphQueryService;
 import com.renti.agent.modules.listing.application.ListingPayloadMapper;
 import com.renti.agent.modules.listing.application.ListingQueryService;
@@ -42,6 +43,9 @@ public class InternalAgentToolsController {
     private final GraphQueryService graphQueryService;
     private final ListingQueryService listingQueryService;
     private final ListingPayloadMapper listingPayloadMapper;
+    private final AmapClient amapClient;
+    private final com.renti.agent.modules.user.application.UserSavedPlaceService userSavedPlaceService;
+    private final com.renti.agent.modules.user.application.UserWorkspaceService userWorkspaceService;
 
     /** {text, city} → Requirement（扁平 camelCase） */
     @PostMapping("/parse-requirement")
@@ -133,6 +137,188 @@ public class InternalAgentToolsController {
         body.put("ok", true);
         body.put("listing", listingPayloadMapper.listingPayload(entity));
         return body;
+    }
+
+    /** {listingIds} → {listings:[...]}，一次最多 10 套 */
+    @PostMapping("/listing-details")
+    public Map<String, Object> listingDetails(@RequestBody(required = false) Map<String, Object> payload) {
+        var ids = stringList(orEmpty(payload).get("listingIds"));
+        var listings = new java.util.ArrayList<Map<String, Object>>();
+        for (var id : ids) {
+            if (listings.size() >= 10) {
+                break;
+            }
+            listingQueryService.findActive(cleanText(id, 64))
+                    .ifPresent(entity -> listings.add(listingPayloadMapper.listingPayload(entity)));
+        }
+        var body = new LinkedHashMap<String, Object>();
+        body.put("ok", true);
+        body.put("listings", listings);
+        body.put("truncated", ids.size() > 10);
+        return body;
+    }
+
+    /** {longitude,latitude | locationText, city, keywords, radiusM, limit} → {ok, pois} */
+    @PostMapping("/around-poi")
+    public Map<String, Object> aroundPoi(@RequestBody(required = false) Map<String, Object> payload) {
+        var source = orEmpty(payload);
+        var body = new LinkedHashMap<String, Object>();
+        var point = resolvePoint(source, body);
+        if (point == null) {
+            return body;
+        }
+        var result = amapClient.searchAround(point[0], point[1],
+                Math.max(200, Math.min(intOr(source.get("radiusM"), 1500), 5000)),
+                cleanText(source.get("keywords"), 120),
+                Math.max(1, Math.min(intOr(source.get("limit"), 10), 25)));
+        if (!result.isSuccess()) {
+            body.put("ok", false);
+            body.put("code", result.status());
+            body.put("summary", result.message());
+            return body;
+        }
+        body.put("ok", true);
+        body.put("longitude", point[0]);
+        body.put("latitude", point[1]);
+        body.put("pois", result.dataList());
+        return body;
+    }
+
+    /**
+     * {originLongitude, originLatitude, destinationText | destinationLongitude/Latitude, city, mode}
+     * → {ok, destination, transit?, driving?}。mode=transit（默认，失败时降级驾车距离）/ driving / both。
+     */
+    @PostMapping("/commute")
+    public Map<String, Object> commute(@RequestBody(required = false) Map<String, Object> payload) {
+        var source = orEmpty(payload);
+        var body = new LinkedHashMap<String, Object>();
+        var originLon = doubleOrNull(source.get("originLongitude"));
+        var originLat = doubleOrNull(source.get("originLatitude"));
+        if (originLon == null || originLat == null) {
+            body.put("ok", false);
+            body.put("code", "origin_required");
+            body.put("summary", "缺少起点坐标。");
+            return body;
+        }
+        var city = cleanText(source.get("city"), 40);
+        double[] dest;
+        var destLon = doubleOrNull(source.get("destinationLongitude"));
+        var destLat = doubleOrNull(source.get("destinationLatitude"));
+        var destLabel = cleanText(source.get("destinationText"), 160);
+        if (destLon != null && destLat != null) {
+            dest = new double[]{destLon, destLat};
+        } else {
+            var geocoded = placeService.resolveLocationGeocodePayload(Map.of("city", city, "address", destLabel));
+            if (!Boolean.TRUE.equals(geocoded.get("ok"))) {
+                body.put("ok", false);
+                body.put("code", "destination_not_resolved");
+                body.put("summary", "无法解析目的地：" + destLabel);
+                return body;
+            }
+            var location = asMap(geocoded.get("location"));
+            dest = new double[]{
+                    Double.parseDouble(String.valueOf(location.get("longitude"))),
+                    Double.parseDouble(String.valueOf(location.get("latitude")))};
+            destLabel = firstNonEmpty(str(location.get("label")), destLabel);
+        }
+        var destination = new LinkedHashMap<String, Object>();
+        destination.put("label", destLabel);
+        destination.put("longitude", dest[0]);
+        destination.put("latitude", dest[1]);
+        body.put("destination", destination);
+
+        var mode = firstNonEmpty(cleanText(source.get("mode"), 20), "transit");
+        if (!"driving".equals(mode)) {
+            var transit = amapClient.transitRoute(originLon, originLat, dest[0], dest[1], city);
+            if (transit.isSuccess()) {
+                body.put("transit", transit.dataMap());
+            } else {
+                body.put("transitUnavailable", firstNonEmpty(transit.message(), transit.status()));
+            }
+        }
+        if (!"transit".equals(mode) || body.get("transit") == null) {
+            var driving = amapClient.distance(originLon, originLat, dest[0], dest[1], "1");
+            if (driving.isSuccess()) {
+                body.put("driving", driving.dataMap());
+            }
+        }
+        body.put("ok", body.get("transit") != null || body.get("driving") != null);
+        if (!Boolean.TRUE.equals(body.get("ok"))) {
+            body.put("code", "route_failed");
+            body.put("summary", "高德路线规划暂不可用。");
+        }
+        return body;
+    }
+
+    /** 支持 longitude/latitude 直传或 locationText geocode 兜底 */
+    private double[] resolvePoint(Map<String, Object> source, Map<String, Object> body) {
+        var lon = doubleOrNull(source.get("longitude"));
+        var lat = doubleOrNull(source.get("latitude"));
+        if (lon != null && lat != null) {
+            return new double[]{lon, lat};
+        }
+        var text = cleanText(source.get("locationText"), 160);
+        var geocoded = placeService.resolveLocationGeocodePayload(Map.of(
+                "city", cleanText(source.get("city"), 40), "address", text));
+        if (Boolean.TRUE.equals(geocoded.get("ok"))) {
+            var location = asMap(geocoded.get("location"));
+            try {
+                return new double[]{
+                        Double.parseDouble(String.valueOf(location.get("longitude"))),
+                        Double.parseDouble(String.valueOf(location.get("latitude")))};
+            } catch (NumberFormatException ignored) {
+                // fall through
+            }
+        }
+        body.put("ok", false);
+        body.put("code", "location_not_resolved");
+        body.put("summary", "无法解析地点：" + text);
+        return null;
+    }
+
+    private static Double doubleOrNull(Object value) {
+        if (value == null || "".equals(value)) {
+            return null;
+        }
+        try {
+            return Double.parseDouble(String.valueOf(value));
+        } catch (NumberFormatException exception) {
+            return null;
+        }
+    }
+
+    /** {userId} → {ok, places:[{label,address,city,longitude,latitude}]} */
+    @PostMapping("/saved-places")
+    public Map<String, Object> savedPlaces(@RequestBody(required = false) Map<String, Object> payload) {
+        var userId = longOrNull(orEmpty(payload).get("userId"));
+        var body = new LinkedHashMap<String, Object>();
+        body.put("ok", true);
+        body.put("places", userSavedPlaceService.internalPlaces(userId));
+        return body;
+    }
+
+    /** {userId} → {ok, favorites:[{listingId, listing, ...}]} */
+    @PostMapping("/favorites")
+    public Map<String, Object> favorites(@RequestBody(required = false) Map<String, Object> payload) {
+        var userId = longOrNull(orEmpty(payload).get("userId"));
+        if (userId == null || userId <= 0) {
+            var body = new LinkedHashMap<String, Object>();
+            body.put("ok", true);
+            body.put("favorites", List.of());
+            return body;
+        }
+        return userWorkspaceService.listFavoritesPayload(userId);
+    }
+
+    private static Long longOrNull(Object value) {
+        if (value == null || "".equals(value)) {
+            return null;
+        }
+        try {
+            return (long) Double.parseDouble(String.valueOf(value));
+        } catch (NumberFormatException exception) {
+            return null;
+        }
     }
 
     private static Map<String, Object> orEmpty(Map<String, Object> payload) {

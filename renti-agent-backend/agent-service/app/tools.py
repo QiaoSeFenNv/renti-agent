@@ -103,3 +103,103 @@ def listing_detail(listing_id: str, trace: list[dict[str, str]]) -> dict[str, An
         return None
     _trace(trace, "listing_detail", "ok", f"已读取房源详情：{listing_id}")
     return data.get("listing") if isinstance(data.get("listing"), dict) else None
+
+
+def listing_details(listing_ids: list[str], trace: list[dict[str, str]]) -> list[dict[str, Any]]:
+    """批量读取房源详情（≤10 套，用于收藏对比）。"""
+    try:
+        data = _post("/internal/agent-tools/listing-details", {"listingIds": listing_ids})
+        listings = data.get("listings") if isinstance(data.get("listings"), list) else []
+        _trace(trace, "listing_details", "ok", f"批量读取 {len(listings)} 套房源详情。")
+        return [row for row in listings if isinstance(row, dict)]
+    except ToolError as exc:
+        _trace(trace, "listing_details", "error", f"批量房源详情读取失败：{exc}")
+        return []
+
+
+def around_poi(
+    trace: list[dict[str, str]],
+    *,
+    longitude: float | None = None,
+    latitude: float | None = None,
+    location_text: str = "",
+    city: str = "",
+    keywords: str = "",
+    radius_m: int = 1500,
+    limit: int = 10,
+) -> dict[str, Any] | None:
+    """周边 POI（商业/配套/医疗等）查询，坐标或地点文本二选一。"""
+    payload: dict[str, Any] = {"city": city, "keywords": keywords, "radiusM": radius_m, "limit": limit}
+    if longitude is not None and latitude is not None:
+        payload.update({"longitude": longitude, "latitude": latitude})
+    else:
+        payload["locationText"] = location_text
+    try:
+        data = _post("/internal/agent-tools/around-poi", payload)
+    except ToolError as exc:
+        _trace(trace, "around_poi", "error", f"周边查询失败：{exc}")
+        return None
+    if not data.get("ok"):
+        _trace(trace, "around_poi", "error", f"周边查询未命中：{data.get('summary') or data.get('code')}")
+        return None
+    pois = data.get("pois") if isinstance(data.get("pois"), list) else []
+    _trace(trace, "around_poi", "ok", f"周边查询命中 {len(pois)} 个 POI（关键词：{keywords or '默认'}）。")
+    return data
+
+
+def commute(
+    trace: list[dict[str, str]],
+    *,
+    origin_longitude: float,
+    origin_latitude: float,
+    destination_text: str = "",
+    destination_longitude: float | None = None,
+    destination_latitude: float | None = None,
+    city: str = "",
+    mode: str = "transit",
+) -> dict[str, Any] | None:
+    """通勤查询：房源坐标 → 目的地（文本或坐标），公交优先、驾车兜底。"""
+    payload: dict[str, Any] = {
+        "originLongitude": origin_longitude,
+        "originLatitude": origin_latitude,
+        "city": city,
+        "mode": mode,
+    }
+    if destination_longitude is not None and destination_latitude is not None:
+        payload.update({"destinationLongitude": destination_longitude, "destinationLatitude": destination_latitude})
+    payload["destinationText"] = destination_text
+    try:
+        data = _post("/internal/agent-tools/commute", payload)
+    except ToolError as exc:
+        _trace(trace, "commute", "error", f"通勤查询失败：{exc}")
+        return None
+    if not data.get("ok"):
+        _trace(trace, "commute", "error", f"通勤查询未命中：{data.get('summary') or data.get('code')}")
+        return None
+    dest = data.get("destination") if isinstance(data.get("destination"), dict) else {}
+    _trace(trace, "commute", "ok", f"通勤查询完成：→ {dest.get('label') or destination_text}")
+    return data
+
+
+def saved_places(user_id: int, trace: list[dict[str, str]]) -> list[dict[str, Any]]:
+    """用户常用地点（家/公司等锚点）。"""
+    try:
+        data = _post("/internal/agent-tools/saved-places", {"userId": user_id})
+        places = data.get("places") if isinstance(data.get("places"), list) else []
+        _trace(trace, "saved_places", "ok", f"读取常用地点 {len(places)} 个。")
+        return [row for row in places if isinstance(row, dict)]
+    except ToolError as exc:
+        _trace(trace, "saved_places", "error", f"常用地点读取失败：{exc}")
+        return []
+
+
+def favorites(user_id: int, trace: list[dict[str, str]]) -> list[dict[str, Any]]:
+    """用户收藏房源列表（含收藏时快照）。"""
+    try:
+        data = _post("/internal/agent-tools/favorites", {"userId": user_id})
+        rows = data.get("favorites") if isinstance(data.get("favorites"), list) else []
+        _trace(trace, "favorites", "ok", f"读取收藏 {len(rows)} 条。")
+        return [row for row in rows if isinstance(row, dict)]
+    except ToolError as exc:
+        _trace(trace, "favorites", "error", f"收藏读取失败：{exc}")
+        return []

@@ -17,6 +17,10 @@ export const userService = {
   removeFavorite: (listingId) =>
     apiClient.delete(`/api/user/favorites/${encodeURIComponent(listingId)}`),
 
+  getSavedPlaces: () => apiClient.get('/api/user/saved-places'),
+  saveSavedPlace: (payload) => apiClient.post('/api/user/saved-places', payload),
+  removeSavedPlace: (id) => apiClient.delete(`/api/user/saved-places/${id}`),
+
   getHistory: () => apiClient.get('/api/user/history'),
   clearHistory: () => apiClient.delete('/api/user/history'),
 
