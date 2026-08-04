@@ -368,6 +368,10 @@ def _get_graph() -> Any:
 
 
 def run_property_chat(payload: dict[str, Any]) -> dict[str, Any]:
+    from app.llm import set_llm_disabled, set_llm_override
+
+    set_llm_override(payload.get("llm"))
+    set_llm_disabled(bool(payload.get("llmDisabled")))
     listing = payload.get("listing") if isinstance(payload.get("listing"), dict) else {}
     listing_id = str(payload.get("listingId") or listing.get("listingId") or listing.get("id") or "")
     question = str(payload.get("message") or "").strip()

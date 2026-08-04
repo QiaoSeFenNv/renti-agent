@@ -26,6 +26,7 @@ export const userService = {
 
   getImportedListings: (city) => apiClient.get('/api/user/imported-listings', { params: { city } }),
   saveImportedListing: (payload) => apiClient.post('/api/user/imported-listings', payload),
+  parseImportUrl: (url) => apiClient.post('/api/user/imported-listings/parse-url', { url }),
   clearImportedListings: (city) =>
     apiClient.delete('/api/user/imported-listings', { params: { city } }),
 }

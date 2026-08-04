@@ -7,6 +7,12 @@ function RecommendationCard({ item, active = false, favorite = false, onSelect, 
     item.layout,
     Number.isFinite(item.areaSqm) ? `${Math.round(item.areaSqm)}㎡` : '',
     Number.isFinite(item.distanceM) ? `距目标 ${formatDistance(item.distanceM)}` : '',
+    ...(Array.isArray(item.referenceDistances)
+      ? item.referenceDistances
+          .filter((ref) => Number.isFinite(Number(ref?.distanceM)))
+          .slice(0, 4)
+          .map((ref) => `距${ref.label} ${formatDistance(Number(ref.distanceM))}`)
+      : []),
   ].filter(Boolean)
   const locationText =
     [item.district, item.businessArea, item.community].filter(Boolean).join(' · ') || item.location || ''

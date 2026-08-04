@@ -38,6 +38,8 @@ public class PropertyChatService {
     private final DeepSeekClient deepSeekClient;
     private final ListingQueryService listingQueryService;
     private final UserInteractionService userInteractionService;
+    private final com.renti.agent.modules.user.application.UserSettingsService userSettingsService;
+    private final com.renti.agent.modules.user.application.LlmQuotaService llmQuotaService;
 
     @Transactional(readOnly = true)
     public Map<String, Object> sessionsPayload(Long userId, String listingId) {
@@ -150,11 +152,28 @@ public class PropertyChatService {
                 "summary", "已清空 " + sessions.size() + " 个房源问答会话。");
     }
 
-    /** Python 服务 → DeepSeek 直连 → 规则文案 的三级降级。 */
+    /** Python 服务 → DeepSeek 直连 → 规则文案 的三级降级；平台 LLM 受账号额度限制。 */
     private Map<String, Object> generateAnswer(Map<String, Object> request, Map<String, Object> listing, String question) {
+        var userId = request.get("userId") instanceof Number number ? number.longValue() : null;
+        var personalLlm = AgentPayloads.personalLlm(userId == null ? Map.of() : userSettingsService.getSettings(userId));
+        var quotaExhausted = false;
+        if (personalLlm.isEmpty() && !llmQuotaService.tryConsume(userId)) {
+            quotaExhausted = true;
+        }
         try {
-            var result = agentServiceClient.propertyChat(request);
+            // 个人自备 LLM 只随出站请求发送，不写入被记录的 request
+            var outbound = new LinkedHashMap<>(request);
+            if (!personalLlm.isEmpty()) {
+                outbound.put("llm", personalLlm);
+            } else if (quotaExhausted) {
+                outbound.put("llmDisabled", true);
+            }
+            var result = agentServiceClient.propertyChat(outbound);
             if (Boolean.TRUE.equals(result.get("ok")) && !AgentPayloads.text(result.get("content")).isEmpty()) {
+                if (quotaExhausted) {
+                    result.put("content", AgentPayloads.text(result.get("content"))
+                            + "\n（提示：你的平台 AI 额度已用完，本次为基础回答。可在账号设置中配置个人 LLM Key 恢复完整 AI 能力。）");
+                }
                 return result;
             }
             log.info("Agent 服务 property-chat 返回失败：{}", result.get("summary"));
@@ -162,7 +181,7 @@ public class PropertyChatService {
             log.warn("Agent 服务 property-chat 调用异常：{}", e.getMessage());
         }
 
-        if (deepSeekClient.isConfigured()) {
+        if (!quotaExhausted && deepSeekClient.isConfigured()) {
             try {
                 var answer = deepSeekClient.chat(List.of(
                         DeepSeekClient.ChatMessage.system("""

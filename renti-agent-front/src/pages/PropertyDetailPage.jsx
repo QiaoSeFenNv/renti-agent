@@ -179,10 +179,10 @@ function PropertyDetailPage() {
 
   useEffect(() => {
     if (detailState.status === 'ready') {
+      // 高德通勤/周边分析不调 LLM、有缓存，自动跑；LLM 评估由用户点击触发（消耗 AI 额度）
       runAnalysis()
-      runInsight()
     }
-  }, [detailState.status, runAnalysis, runInsight])
+  }, [detailState.status, runAnalysis])
 
   /* ---------------- 收藏 ---------------- */
 
@@ -350,6 +350,9 @@ function PropertyDetailPage() {
                   )}
                 </p>
               )}
+              <p className="mt-3 text-[11px] leading-4 text-ink-300">
+                房源信息仅做基础展示；由于安全策略，更多细节请移步对应来源平台查看。
+              </p>
             </section>
           </aside>
         </div>
@@ -359,17 +362,26 @@ function PropertyDetailPage() {
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h2 className="text-sm font-semibold text-ink-900">AI 评估</h2>
-              <p className="mt-0.5 text-xs text-ink-400">进入页面自动生成，结果缓存 24 小时；数据缺失的维度会降低评分并标注。</p>
+              <p className="mt-0.5 text-xs text-ink-400">点击运行后生成评分与优劣分析，结果缓存 24 小时；消耗 AI 额度（自备 LLM 不消耗）。</p>
             </div>
             <div className="flex items-center gap-2">
               {(insight.payload?.cacheHit || analysis.payload?.cacheHit) && <Badge tone="neutral">缓存结果</Badge>}
-              {insight.status === 'ready' && (
-                <Button variant="secondary" size="sm" onClick={() => runInsight(true)} loading={evaluating}>
-                  重新分析
-                </Button>
-              )}
+              <Button
+                size="sm"
+                onClick={() => runInsight(insight.status === 'ready')}
+                loading={insight.status === 'loading'}
+                disabled={insight.status === 'loading'}
+              >
+                {insight.status === 'ready' ? '重新分析' : '运行 AI 评估'}
+              </Button>
             </div>
           </div>
+
+          {insight.status === 'idle' && (
+            <p className="mt-4 rounded-xl bg-ink-50 px-3 py-2.5 text-xs leading-5 text-ink-500">
+              还没有生成 AI 评估。点击「运行 AI 评估」，AI 会结合价格、周边配套与通勤数据给出评分、优势与注意事项。
+            </p>
+          )}
 
           {evaluating && (
             <div className="mt-4 space-y-2" aria-live="polite">
@@ -457,98 +469,93 @@ function PropertyDetailPage() {
           )}
         </section>
 
-        {/* 通勤地图 + 锚点通勤 + 周边 POI */}
-        <section className="mt-6 rounded-2xl bg-surface p-5 shadow-card ring-1 ring-white/[0.06]" aria-label="通勤与周边">
-          <h2 className="text-sm font-semibold text-ink-900">通勤与周边</h2>
-          <div className="mt-3 grid gap-4 lg:grid-cols-[minmax(0,1fr)_320px]">
-            <div className="min-w-0">
-              {detail.commuteMap ? (
-                <CommuteMapCard commuteMap={detail.commuteMap} />
-              ) : (
-                <EmptyState
-                  icon="🗺️"
-                  title="暂无通勤地图数据"
-                  description={evaluating ? '正在补全通勤与周边数据…' : '该房源缺少坐标，暂时无法绘制地图。'}
-                  className="py-8"
-                />
-              )}
-            </div>
-            <div className="space-y-2">
-              {detail.anchorCommutes.map((item, index) => {
-                const transit = item.transit || {}
-                const driving = item.driving || {}
-                const minutes = Number.isFinite(Number(transit.durationSeconds))
-                  ? Math.round(Number(transit.durationSeconds) / 60)
-                  : Number.isFinite(Number(driving.durationSeconds))
-                    ? Math.round(Number(driving.durationSeconds) / 60)
-                    : null
-                const mode = Number.isFinite(Number(transit.durationSeconds)) ? '公交' : '驾车'
-                const lines = Array.isArray(transit.lines) ? transit.lines.filter(Boolean) : []
-                return (
-                  <div key={`${item.anchor}-${index}`} className="rounded-xl bg-brand-600/10 px-3 py-2.5 ring-1 ring-brand-400/20">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="flex min-w-0 items-center gap-1.5 text-sm text-ink-800">
-                        <span aria-hidden="true">{/家/.test(String(item.anchor)) ? '🏠' : '🏢'}</span>
-                        <span className="truncate">到{item.anchor}</span>
-                      </span>
-                      <span className="shrink-0 text-sm font-medium text-brand-300">
-                        {minutes != null ? `${mode}约 ${minutes} 分钟` : '待核验'}
-                      </span>
-                    </div>
-                    {lines.length > 0 && (
-                      <p className="mt-1 truncate text-xs text-ink-400">{lines.slice(0, 3).join(' → ')}</p>
-                    )}
+        {/* 通勤地图 + 锚点通勤 + 周边 POI：只有真实数据才展示 */}
+        {(() => {
+          const hasMap = Boolean(detail.commuteMap)
+          const commuteRows = detail.commute.filter((item) => item?.value && !/待补|待核/.test(String(item.value)))
+          const hasAnchors = detail.anchorCommutes.length > 0
+          const hasPois = detail.nearbyPois.length > 0
+          if (!hasMap && !hasAnchors && !hasPois && commuteRows.length === 0) return null
+          return (
+            <section className="mt-6 rounded-2xl bg-surface p-5 shadow-card ring-1 ring-white/[0.06]" aria-label="通勤与周边">
+              <h2 className="text-sm font-semibold text-ink-900">通勤与周边</h2>
+              <div className="mt-3 grid gap-4 lg:grid-cols-[minmax(0,1fr)_320px]">
+                {hasMap && (
+                  <div className="min-w-0">
+                    <CommuteMapCard commuteMap={detail.commuteMap} />
                   </div>
-                )
-              })}
-              {detail.anchorCommutes.length === 0 && !evaluating && (
-                <Link
-                  to="/workspace?tab=settings"
-                  className="block rounded-xl bg-ink-50 px-3 py-2.5 text-xs leading-5 text-ink-500 ring-1 ring-white/10 transition hover:text-ink-800 hover:ring-brand-400/40"
-                >
-                  保存家、公司等常用地点后，这里会显示到各锚点的实测通勤 →
-                </Link>
-              )}
-              {detail.commute.map((item, index) => (
-                <div
-                  key={`${item.label}-${index}`}
-                  className="flex items-center justify-between gap-2 rounded-xl bg-ink-50 px-3 py-2.5"
-                >
-                  <span className="flex min-w-0 items-center gap-2 text-sm text-ink-700">
-                    <CommuteIcon name={item.icon} />
-                    <span className="truncate">{item.label}</span>
-                  </span>
-                  <span
-                    className={[
-                      'shrink-0 text-sm font-medium',
-                      item.tone === 'primary' ? 'text-brand-300' : 'text-ink-500',
-                    ].join(' ')}
-                  >
-                    {item.value}
-                  </span>
-                </div>
-              ))}
-            </div>
-          </div>
-          {detail.nearbyPois.length > 0 && (
-            <div className="mt-4 border-t border-ink-100 pt-3">
-              <h3 className="text-xs font-medium text-ink-400">周边配套（高德实测）</h3>
-              <div className="mt-2 flex flex-wrap gap-1.5">
-                {detail.nearbyPois.slice(0, 10).map((poi, index) => (
-                  <span
-                    key={`${poi.name}-${index}`}
-                    className="inline-flex items-center gap-1 rounded-full bg-ink-50 px-2.5 py-1 text-xs text-ink-600 ring-1 ring-white/10"
-                  >
-                    {poi.name}
-                    {Number.isFinite(Number(poi.distanceM)) && (
-                      <span className="text-ink-400">{Number(poi.distanceM) >= 1000 ? `${(Number(poi.distanceM) / 1000).toFixed(1)}km` : `${poi.distanceM}m`}</span>
-                    )}
-                  </span>
-                ))}
+                )}
+                {(hasAnchors || commuteRows.length > 0) && (
+                  <div className="space-y-2">
+                    {detail.anchorCommutes.map((item, index) => {
+                      const transit = item.transit || {}
+                      const driving = item.driving || {}
+                      const minutes = Number.isFinite(Number(transit.durationSeconds))
+                        ? Math.round(Number(transit.durationSeconds) / 60)
+                        : Number.isFinite(Number(driving.durationSeconds))
+                          ? Math.round(Number(driving.durationSeconds) / 60)
+                          : null
+                      if (minutes == null) return null
+                      const mode = Number.isFinite(Number(transit.durationSeconds)) ? '公交' : '驾车'
+                      const lines = Array.isArray(transit.lines) ? transit.lines.filter(Boolean) : []
+                      return (
+                        <div key={`${item.anchor}-${index}`} className="rounded-xl bg-brand-600/10 px-3 py-2.5 ring-1 ring-brand-400/20">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="flex min-w-0 items-center gap-1.5 text-sm text-ink-800">
+                              <span aria-hidden="true">{/家/.test(String(item.anchor)) ? '🏠' : '🏢'}</span>
+                              <span className="truncate">到{item.anchor}</span>
+                            </span>
+                            <span className="shrink-0 text-sm font-medium text-brand-300">{`${mode}约 ${minutes} 分钟`}</span>
+                          </div>
+                          {lines.length > 0 && (
+                            <p className="mt-1 truncate text-xs text-ink-400">{lines.slice(0, 3).join(' → ')}</p>
+                          )}
+                        </div>
+                      )
+                    })}
+                    {commuteRows.map((item, index) => (
+                      <div
+                        key={`${item.label}-${index}`}
+                        className="flex items-center justify-between gap-2 rounded-xl bg-ink-50 px-3 py-2.5"
+                      >
+                        <span className="flex min-w-0 items-center gap-2 text-sm text-ink-700">
+                          <CommuteIcon name={item.icon} />
+                          <span className="truncate">{item.label}</span>
+                        </span>
+                        <span
+                          className={[
+                            'shrink-0 text-sm font-medium',
+                            item.tone === 'primary' ? 'text-brand-300' : 'text-ink-500',
+                          ].join(' ')}
+                        >
+                          {item.value}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
-            </div>
-          )}
-        </section>
+              {hasPois && (
+                <div className="mt-4 border-t border-ink-100 pt-3">
+                  <h3 className="text-xs font-medium text-ink-400">周边配套（高德实测）</h3>
+                  <div className="mt-2 flex flex-wrap gap-1.5">
+                    {detail.nearbyPois.slice(0, 10).map((poi, index) => (
+                      <span
+                        key={`${poi.name}-${index}`}
+                        className="inline-flex items-center gap-1 rounded-full bg-ink-50 px-2.5 py-1 text-xs text-ink-600 ring-1 ring-white/10"
+                      >
+                        {poi.name}
+                        {Number.isFinite(Number(poi.distanceM)) && (
+                          <span className="text-ink-400">{Number(poi.distanceM) >= 1000 ? `${(Number(poi.distanceM) / 1000).toFixed(1)}km` : `${poi.distanceM}m`}</span>
+                        )}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </section>
+          )
+        })()}
       </main>
 
       {/* 房源问答浮动按钮 + 抽屉 */}

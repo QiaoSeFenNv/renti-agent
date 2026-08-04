@@ -125,7 +125,6 @@ public class PropertyAnalysisService {
         } else {
             commute = fallbackCommute(target, property);
             straightLine = intOr(commute.get("straightLineDistanceMeters"), 0);
-            warnings.add("缺少房源或目标点坐标，暂时只能展示已有缓存或静态估算。");
         }
 
         if (nearestMetro.get("distanceMeters") == null) {
@@ -166,20 +165,21 @@ public class PropertyAnalysisService {
         Integer routeDistance = optionalInt(commute.get("routeDistanceMeters"));
 
         var commuteRows = new ArrayList<Map<String, Object>>();
-        commuteRows.add(row(
-                firstNonEmpty(str(nearestMetro.get("label")), "附近地铁待补全"),
-                distanceLabel(nearestMetro.get("distanceMeters")),
-                "subway",
-                nearestMetro.get("distanceMeters") != null ? "primary" : "muted"));
-        commuteRows.add(row(
-                commuteMinutes != null ? "驾车估算" : "估算通勤",
-                commuteMinutes != null ? commuteMinutes + "m" : "待补全",
-                "directions_car", "muted"));
-        commuteRows.add(row(
-                routeDistance != null ? "路线距离" : "直线距离",
-                routeDistance != null ? distanceLabel(routeDistance)
-                        : (straightLine > 0 ? distanceLabel(straightLine) : "待补全"),
-                "near_me", "muted"));
+        // 只输出有真实数据的条目：无数据的“待补全”行不再展示
+        if (nearestMetro.get("distanceMeters") != null) {
+            commuteRows.add(row(
+                    firstNonEmpty(str(nearestMetro.get("label")), "附近地铁"),
+                    distanceLabel(nearestMetro.get("distanceMeters")),
+                    "subway", "primary"));
+        }
+        if (commuteMinutes != null) {
+            commuteRows.add(row("驾车估算", commuteMinutes + "m", "directions_car", "muted"));
+        }
+        if (routeDistance != null) {
+            commuteRows.add(row("路线距离", distanceLabel(routeDistance), "near_me", "muted"));
+        } else if (straightLine > 0) {
+            commuteRows.add(row("直线距离", distanceLabel(straightLine), "near_me", "muted"));
+        }
 
         var mapAmenities = new ArrayList<Map<String, Object>>();
         if (nearestMetro.get("distanceMeters") != null) {

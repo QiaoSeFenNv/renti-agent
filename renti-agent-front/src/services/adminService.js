@@ -10,6 +10,7 @@ export const adminService = {
     apiClient.put(`/api/admin/users/${userId}/settings`, payload),
   updateUserConfig: (userId, payload) => apiClient.put(`/api/admin/users/${userId}/config`, payload),
   resetUserConfig: (userId) => apiClient.delete(`/api/admin/users/${userId}/config`),
+  updateUserLlmQuota: (userId, payload) => apiClient.put(`/api/admin/users/${userId}/llm-quota`, payload),
   resetUserPassword: (userId, payload) =>
     apiClient.post(`/api/admin/users/${userId}/password`, payload),
   deleteUser: (userId) => apiClient.delete(`/api/admin/users/${userId}`),

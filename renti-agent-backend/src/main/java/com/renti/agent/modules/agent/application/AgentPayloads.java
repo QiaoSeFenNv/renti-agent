@@ -45,6 +45,20 @@ public final class AgentPayloads {
         return map;
     }
 
+    /** 用户自备 LLM 配置：apiKey 非空才生效，随请求透传给 Python（不落日志） */
+    public static Map<String, Object> personalLlm(Map<String, Object> settings) {
+        var source = settings == null ? Map.<String, Object>of() : settings;
+        var apiKey = text(source.get("personalLlmApiKey"));
+        if (apiKey.isEmpty()) {
+            return Map.of();
+        }
+        Map<String, Object> llm = new java.util.LinkedHashMap<>();
+        llm.put("apiKey", apiKey);
+        llm.put("baseUrl", text(source.get("personalLlmBaseUrl")));
+        llm.put("model", text(source.get("personalLlmModel")));
+        return llm;
+    }
+
     public static String text(Object value) {
         return value == null ? "" : String.valueOf(value).trim();
     }

@@ -34,9 +34,19 @@ public final class ListingQualityPolicy {
             "guanyu", Set.of("iguanyu.com"),
             "wellcee", Set.of("wellcee.com"));
 
-    private static final Map<String, CoordinateBounds> CITY_BOUNDS = Map.of(
-            "上海", new CoordinateBounds(120.80, 122.20, 30.60, 31.90),
-            "上海市", new CoordinateBounds(120.80, 122.20, 30.60, 31.90));
+    private static final Map<String, CoordinateBounds> CITY_BOUNDS = Map.ofEntries(
+            Map.entry("上海", new CoordinateBounds(120.80, 122.20, 30.60, 31.90)),
+            Map.entry("上海市", new CoordinateBounds(120.80, 122.20, 30.60, 31.90)),
+            Map.entry("福州", new CoordinateBounds(118.60, 120.20, 25.10, 26.80)),
+            Map.entry("福州市", new CoordinateBounds(118.60, 120.20, 25.10, 26.80)),
+            Map.entry("北京", new CoordinateBounds(115.30, 117.60, 39.30, 41.10)),
+            Map.entry("北京市", new CoordinateBounds(115.30, 117.60, 39.30, 41.10)),
+            Map.entry("深圳", new CoordinateBounds(113.60, 114.80, 22.30, 22.95)),
+            Map.entry("深圳市", new CoordinateBounds(113.60, 114.80, 22.30, 22.95)),
+            Map.entry("广州", new CoordinateBounds(112.80, 114.20, 22.50, 23.95)),
+            Map.entry("广州市", new CoordinateBounds(112.80, 114.20, 22.50, 23.95)),
+            Map.entry("成都", new CoordinateBounds(102.90, 105.00, 30.00, 31.50)),
+            Map.entry("成都市", new CoordinateBounds(102.90, 105.00, 30.00, 31.50)));
 
     private static final Pattern ZIROOM_PROPERTY_RENDITION = Pattern.compile(
             "_C_(\\d{3,4})_(\\d{3,4})_Q\\d+", Pattern.CASE_INSENSITIVE);

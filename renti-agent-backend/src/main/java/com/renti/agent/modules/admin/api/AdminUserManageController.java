@@ -27,6 +27,7 @@ import org.springframework.web.bind.annotation.RestController;
 public class AdminUserManageController {
 
     private final AdminUserManageService adminUserManageService;
+    private final com.renti.agent.modules.user.application.LlmQuotaService llmQuotaService;
 
     @GetMapping
     public Map<String, Object> users(@CurrentAdmin AdminPrincipal admin,
@@ -54,6 +55,23 @@ public class AdminUserManageController {
     @DeleteMapping("/{id}/config")
     public Map<String, Object> resetConfig(@CurrentAdmin AdminPrincipal admin, @PathVariable long id) {
         return adminUserManageService.resetConfigPayload(id);
+    }
+
+    @PutMapping("/{id}/llm-quota")
+    public Map<String, Object> updateLlmQuota(@CurrentAdmin AdminPrincipal admin, @PathVariable long id,
+                                              @RequestBody(required = false) Map<String, Object> payload) {
+        var source = payload == null ? Map.<String, Object>of() : payload;
+        Integer total = null;
+        try {
+            if (source.get("total") != null && !"".equals(source.get("total"))) {
+                total = (int) Double.parseDouble(String.valueOf(source.get("total")));
+            }
+        } catch (NumberFormatException ignored) {
+            // 非法数字视为不修改总额度
+        }
+        var resetUsed = Boolean.TRUE.equals(source.get("resetUsed"));
+        log.info("Admin {} set llm quota userId={} total={} resetUsed={}", admin.username(), id, total, resetUsed);
+        return llmQuotaService.setQuota(id, total, resetUsed);
     }
 
     @PostMapping("/{id}/password")

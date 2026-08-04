@@ -28,7 +28,17 @@ function pageWindow(page, totalPages, span = 2) {
   return out
 }
 
-function Pagination({ page = 1, totalPages, total, hasMore, onChange, className = '' }) {
+function Pagination({
+  page = 1,
+  totalPages,
+  total,
+  hasMore,
+  onChange,
+  pageSize,
+  pageSizeOptions = [5, 10, 15],
+  onPageSizeChange,
+  className = '',
+}) {
   const known = typeof totalPages === 'number' && totalPages > 0
   const canPrev = page > 1
   const canNext = known ? page < totalPages : Boolean(hasMore)
@@ -71,10 +81,29 @@ function Pagination({ page = 1, totalPages, total, hasMore, onChange, className 
         className,
       ].join(' ')}
     >
-      <span>
-        {typeof total === 'number' ? `共 ${total} 条 · ` : ''}
-        第 {page}
-        {known ? `/${totalPages}` : ''} 页
+      <span className="flex items-center gap-2">
+        <span>
+          {typeof total === 'number' ? `共 ${total} 条 · ` : ''}
+          第 {page}
+          {known ? `/${totalPages}` : ''} 页
+        </span>
+        {typeof onPageSizeChange === 'function' && (
+          <label className="flex items-center gap-1">
+            <span className="sr-only">每页条数</span>
+            <select
+              value={pageSize}
+              onChange={(event) => onPageSizeChange(Number(event.target.value))}
+              className="h-7 rounded-full border-0 bg-white/[0.06] px-2 text-xs text-ink-600 ring-1 ring-inset ring-white/10 focus:ring-brand-500/60"
+              aria-label="每页条数"
+            >
+              {pageSizeOptions.map((size) => (
+                <option key={size} value={size}>
+                  {size} 条/页
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
       </span>
       <div className="flex flex-wrap items-center gap-2">
         <button type="button" className={btnCls(canPrev)} disabled={!canPrev} onClick={() => go(page - 1)}>

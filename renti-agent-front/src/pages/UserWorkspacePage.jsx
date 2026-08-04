@@ -241,29 +241,28 @@ function HistoryTab() {
 
   return (
     <>
-      <div className="mb-4 flex justify-end">
+      <div className="mb-4 flex items-center justify-between gap-3">
+        <p className="text-xs text-ink-400">共 {history.length} 条 · 点击任意记录以相同条件重新搜索</p>
         <Button variant="secondary" size="sm" onClick={() => setClearOpen(true)}>
           清空历史
         </Button>
       </div>
-      <ul className="space-y-3">
+      <ul className="grid gap-2.5 sm:grid-cols-2 xl:grid-cols-3">
         {history.map((entry) => (
-          <li key={entry.id}>
+          <li key={entry.id} className="min-w-0">
             <button
               type="button"
               onClick={() => openHistory(entry)}
               aria-label={`重新搜索：${entry.queryText || entry.centerLabel || '历史查询'}`}
-              className="w-full rounded-2xl bg-white/[0.04] p-4 text-left ring-1 ring-white/[0.07] transition duration-300 hover:-translate-y-1 hover:bg-white/[0.07] hover:shadow-glow"
+              className="w-full rounded-xl bg-white/[0.04] px-3.5 py-2.5 text-left ring-1 ring-white/[0.07] transition hover:bg-white/[0.07] hover:ring-brand-400/40"
             >
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <p className="text-sm font-semibold text-ink-900">
-                  {entry.queryText || entry.centerLabel || '历史查询'}
-                </p>
-                <span className="text-xs text-ink-400">{formatTime(entry.createdAt)}</span>
-              </div>
-              <p className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-ink-500">
-                {entry.centerLabel && <span>📍 {entry.centerLabel}</span>}
-                <span>结果 {entry.resultCount ?? 0} 条</span>
+              <p className="truncate text-sm font-medium text-ink-900">
+                {entry.queryText || entry.centerLabel || '历史查询'}
+              </p>
+              <p className="mt-1 flex items-center gap-2 text-[11px] text-ink-400">
+                {entry.centerLabel && <span className="truncate">📍 {entry.centerLabel}</span>}
+                <span className="shrink-0">{entry.resultCount ?? 0} 条</span>
+                <span className="ml-auto shrink-0">{formatTime(entry.createdAt)}</span>
               </p>
             </button>
           </li>
@@ -319,9 +318,47 @@ function ImportsTab() {
   }
   const [form, setForm] = useState(emptyForm)
   const [geo, setGeo] = useState({ status: 'idle', message: '' })
+  const [parseUrl, setParseUrl] = useState('')
+  const [parseState, setParseState] = useState({ status: 'idle', message: '' })
   const [clearOpen, setClearOpen] = useState(false)
   const [clearing, setClearing] = useState(false)
   const [clearError, setClearError] = useState('')
+
+  /** URL → AI 抽取房源草稿并预填表单，剩余字段由用户核对补充 */
+  const handleParseUrl = async () => {
+    const url = parseUrl.trim()
+    if (!url || parseState.status === 'loading') return
+    setParseState({ status: 'loading', message: '' })
+    try {
+      const data = await userService.parseImportUrl(url)
+      if (data?.ok === false) throw new Error(data?.summary || '解析失败')
+      const draft = data?.draft || {}
+      setImportMode('form')
+      setForm((prev) => ({
+        ...prev,
+        title: String(draft.title || prev.title || ''),
+        rentPrice: Number(draft.rentPrice) > 0 ? String(draft.rentPrice) : prev.rentPrice,
+        layout: String(draft.layout || prev.layout || ''),
+        rentType: draft.rentType === '合租' ? '合租' : prev.rentType,
+        areaSqm: Number(draft.areaSqm) > 0 ? String(draft.areaSqm) : prev.areaSqm,
+        district: String(draft.district || prev.district || ''),
+        community: String(draft.community || prev.community || ''),
+        image: String(draft.image || prev.image || ''),
+      }))
+      if (draft.city && String(draft.city) !== city) {
+        setCityInput(String(draft.city))
+      }
+      const confidence = Number(draft.confidence)
+      setParseState({
+        status: 'success',
+        message:
+          `AI 已解析并预填表单${Number.isFinite(confidence) ? `（把握度 ${(confidence * 100).toFixed(0)}%）` : ''}` +
+          `${data?.usedPersonalLlm ? '，本次使用你的个人 LLM（不计平台额度）' : '，已计入平台 AI 额度'}。请核对每个字段并补充缺失信息后提交。`,
+      })
+    } catch (err) {
+      setParseState({ status: 'error', message: err?.message || '解析失败，请稍后重试或手动填写。' })
+    }
+  }
 
   const setField = (key, value) => {
     setForm((prev) => ({ ...prev, [key]: value }))
@@ -500,6 +537,42 @@ function ImportsTab() {
             切换城市
           </Button>
           <p className="text-xs text-ink-400">导入的房源按城市隔离，当前查看：{city}</p>
+        </CardBody>
+      </Card>
+
+      {/* URL 智能解析 */}
+      <Card>
+        <CardHeader
+          title="URL 智能解析（AI）"
+          description="粘贴房源页面链接，AI 抽取标题/租金/户型等并预填下方表单；解析消耗 AI 额度（自备 LLM 不计），剩余信息请人工核对补充。"
+        />
+        <CardBody>
+          <div className="flex flex-wrap items-end gap-3">
+            <TextField
+              label="房源页面 URL"
+              value={parseUrl}
+              onChange={(event) => setParseUrl(event.target.value)}
+              placeholder="https://…"
+              className="min-w-64 flex-1"
+            />
+            <Button
+              onClick={handleParseUrl}
+              loading={parseState.status === 'loading'}
+              disabled={!parseUrl.trim() || parseState.status === 'loading'}
+            >
+              ✨ AI 解析并预填
+            </Button>
+          </div>
+          {parseState.message && (
+            <p
+              className={[
+                'mt-2 text-xs leading-5',
+                parseState.status === 'error' ? 'text-rose-600' : 'text-emerald-600',
+              ].join(' ')}
+            >
+              {parseState.message}
+            </p>
+          )}
         </CardBody>
       </Card>
 
@@ -1012,6 +1085,7 @@ function SettingsTab() {
   const [settings, setSettings] = useState(null)
   const [modelOptions, setModelOptions] = useState([])
   const [pageSizeOptions, setPageSizeOptions] = useState([5, 10])
+  const [llmQuota, setLlmQuota] = useState(null)
   const [saveState, setSaveState] = useState({ status: 'idle', message: '' })
 
   const [pwd, setPwd] = useState({ currentPassword: '', newPassword: '', confirmPassword: '' })
@@ -1029,6 +1103,7 @@ function SettingsTab() {
       const data = await userService.getSettings()
       setSettings(data?.settings || {})
       setModelOptions(Array.isArray(data?.modelOptions) ? data.modelOptions : [])
+      setLlmQuota(data?.llmQuota || null)
       if (Array.isArray(data?.listingPageSizeOptions) && data.listingPageSizeOptions.length > 0) {
         setPageSizeOptions(data.listingPageSizeOptions)
       }
@@ -1194,6 +1269,72 @@ function SettingsTab() {
                   </option>
                 ))}
               </SelectField>
+            </div>
+
+            {/* 个人自备 LLM */}
+            <div className="rounded-xl bg-white/[0.03] p-4 ring-1 ring-white/[0.08]">
+              <h3 className="text-sm font-medium text-ink-800">个人 LLM（可选）</h3>
+              {llmQuota && (
+                <div className="mt-2">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="text-ink-500">平台 AI 用量</span>
+                    <span
+                      className={[
+                        'font-mono tabular-nums',
+                        !llmQuota.unlimited && llmQuota.remaining <= 0 ? 'text-rose-500' : 'text-ink-600',
+                      ].join(' ')}
+                    >
+                      {llmQuota.unlimited
+                        ? `已用 ${llmQuota.used} 次 · 当前不限量`
+                        : `已用 ${llmQuota.used} / ${llmQuota.total} 次（剩余 ${llmQuota.remaining}）`}
+                    </span>
+                  </div>
+                  {!llmQuota.unlimited && (
+                    <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-ink-100">
+                      <div
+                        className={['h-full rounded-full transition-all', llmQuota.remaining <= 0 ? 'bg-rose-500' : 'bg-brand-500'].join(' ')}
+                        style={{ width: `${Math.min(100, Math.round(((llmQuota.used || 0) / Math.max(1, llmQuota.total || 1)) * 100))}%` }}
+                      />
+                    </div>
+                  )}
+                  {!llmQuota.unlimited && llmQuota.remaining <= 0 && (
+                    <p className="mt-1.5 text-[11px] leading-4 text-rose-500">
+                      平台额度已用完：AI 搜索/评估/问答将降级为基础模式。填入你自己的 LLM Key 可恢复完整能力（不消耗平台额度），或联系管理员调整额度。
+                    </p>
+                  )}
+                </div>
+              )}
+              <p className="mt-1 text-xs leading-5 text-ink-400">
+                平台提供默认 AI 模型（DeepSeek），开箱即用。如果你希望使用效果更好的模型，
+                可以填入自己的 OpenAI 兼容接口（API Key / Base URL / 模型名），
+                <span className="text-amber-500">仅用于你本人</span>的搜索、评估与问答请求，且不消耗平台额度。
+              </p>
+              <div className="mt-3 grid gap-3 sm:grid-cols-3">
+                <TextField
+                  label="API Key"
+                  type="password"
+                  autoComplete="off"
+                  value={settings?.personalLlmApiKey ?? ''}
+                  placeholder="sk-…"
+                  onChange={(event) => updateField('personalLlmApiKey', event.target.value)}
+                />
+                <TextField
+                  label="Base URL"
+                  value={settings?.personalLlmBaseUrl ?? ''}
+                  placeholder="https://api.deepseek.com"
+                  onChange={(event) => updateField('personalLlmBaseUrl', event.target.value)}
+                />
+                <TextField
+                  label="模型名"
+                  value={settings?.personalLlmModel ?? ''}
+                  placeholder="deepseek-chat"
+                  onChange={(event) => updateField('personalLlmModel', event.target.value)}
+                />
+              </div>
+              <p className="mt-2 text-[11px] leading-4 text-amber-600/90">
+                安全提示：Key 仅保存在你的账户设置中并随你的请求发往模型服务商；请使用限额子 Key，
+                使用完毕后记得在服务商侧轮换或删除该 Key，并可随时清空此处配置。
+              </p>
             </div>
 
             <div className="flex flex-wrap gap-6">

@@ -23,6 +23,7 @@ abstract class NodeScriptCrawlerPlugin implements CrawlerPlugin {
     private final String id;
     private final String label;
     private final String provider;
+    private final String city;
     private final String scriptPath;
     private final String baseUrl;
     private final String description;
@@ -37,12 +38,22 @@ abstract class NodeScriptCrawlerPlugin implements CrawlerPlugin {
                                       String id, String label, String provider, String scriptPath,
                                       String baseUrl, String description,
                                       Map<String, Object> defaultOptions, List<String> capabilities) {
+        this(ingestionService, crawlerRunner, geocodeEnricher, id, label, provider, "上海",
+                scriptPath, baseUrl, description, defaultOptions, capabilities);
+    }
+
+    protected NodeScriptCrawlerPlugin(IngestionService ingestionService, NodeCrawlerRunner crawlerRunner,
+                                      ShanghaiGeocodeEnricher geocodeEnricher,
+                                      String id, String label, String provider, String city, String scriptPath,
+                                      String baseUrl, String description,
+                                      Map<String, Object> defaultOptions, List<String> capabilities) {
         this.ingestionService = ingestionService;
         this.crawlerRunner = crawlerRunner;
         this.geocodeEnricher = geocodeEnricher;
         this.id = id;
         this.label = label;
         this.provider = provider;
+        this.city = city == null || city.isBlank() ? "上海" : city;
         this.scriptPath = scriptPath;
         this.baseUrl = baseUrl;
         this.description = description;
@@ -67,7 +78,7 @@ abstract class NodeScriptCrawlerPlugin implements CrawlerPlugin {
 
     @Override
     public String city() {
-        return "上海";
+        return city;
     }
 
     @Override

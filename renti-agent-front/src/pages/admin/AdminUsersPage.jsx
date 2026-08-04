@@ -298,6 +298,46 @@ function AdminUsersPage() {
     },
     { key: 'createdAt', label: '注册时间', render: (row) => formatTime(read(row, 'createdAt')) },
     {
+      key: 'llmQuota',
+      label: 'AI 额度',
+      render: (row) => {
+        const quota = read(row, 'llmQuota') || {}
+        const used = Number(quota.used ?? 0)
+        const total = Number(quota.total ?? -1)
+        const unlimited = quota.unlimited || total < 0
+        const exhausted = !unlimited && total > 0 && used >= total
+        return (
+          <button
+            type="button"
+            title="点击调整该账号的平台 AI 额度（-1 = 不限制）"
+            className={[
+              'font-mono text-xs tabular-nums underline-offset-2 hover:underline',
+              exhausted ? 'text-rose-400' : 'text-ink-600',
+            ].join(' ')}
+            onClick={async (event) => {
+              event.stopPropagation()
+              const input = window.prompt(
+                `调整用户 #${read(row, 'id')} 的平台 AI 总额度（当前已用 ${used} 次，总额 ${unlimited ? '不限制' : total}）。\n输入新的总额度（-1 = 不限制）：`,
+                unlimited ? '-1' : String(total),
+              )
+              if (input == null) return
+              const totalValue = Number(input)
+              if (!Number.isFinite(totalValue)) return
+              const resetUsed = window.confirm('同时把已用次数清零吗？（取消=保留已用计数）')
+              try {
+                await adminService.updateUserLlmQuota(read(row, 'id'), { total: Math.round(totalValue), resetUsed })
+                reload()
+              } catch (err) {
+                window.alert(err?.message || '额度更新失败')
+              }
+            }}
+          >
+            {used}/{unlimited ? '∞' : total}
+          </button>
+        )
+      },
+    },
+    {
       key: 'actions',
       label: '操作',
       align: 'right',

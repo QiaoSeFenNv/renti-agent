@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import re
+from contextvars import ContextVar
 from typing import Any
 
 from langchain_core.messages import BaseMessage
@@ -16,17 +17,55 @@ from langchain_openai import ChatOpenAI
 
 from app.config import settings
 
+# 请求级 LLM 覆盖（用户自备 apiKey/baseUrl/model）；入口函数设置，节点内透明生效
+_llm_override: ContextVar[dict[str, str] | None] = ContextVar("llm_override", default=None)
+# 请求级硬禁用（平台额度耗尽）：优先级最高，llm_configured() 直接返回 False
+_llm_disabled: ContextVar[bool] = ContextVar("llm_disabled", default=False)
+
+
+def set_llm_disabled(value: bool) -> None:
+    _llm_disabled.set(bool(value))
+
+
+def set_llm_override(value: dict[str, Any] | None) -> None:
+    """入口处调用：value 形如 {"apiKey":..., "baseUrl":..., "model":...}，apiKey 为空视为未配置。"""
+    if isinstance(value, dict) and str(value.get("apiKey") or "").strip():
+        _llm_override.set({
+            "apiKey": str(value.get("apiKey") or "").strip(),
+            "baseUrl": str(value.get("baseUrl") or "").strip(),
+            "model": str(value.get("model") or "").strip(),
+        })
+    else:
+        _llm_override.set(None)
+
 
 def llm_configured() -> bool:
+    if _llm_override.get() is not None:
+        return True
+    if _llm_disabled.get():
+        return False
     return bool(settings.deepseek_api_key and settings.deepseek_chat_model)
 
 
 def get_chat_model(temperature: float = 0.2, json_mode: bool = False) -> ChatOpenAI:
-    if not llm_configured():
+    override = _llm_override.get()
+    if override is None and _llm_disabled.get():
+        raise RuntimeError("平台 LLM 额度已用完，本次请求禁用平台模型。")
+    if override is None and not (settings.deepseek_api_key and settings.deepseek_chat_model):
         raise RuntimeError("DeepSeek API 未配置。")
     kwargs: dict[str, Any] = {}
     if json_mode:
         kwargs["response_format"] = {"type": "json_object"}
+    if override is not None:
+        return ChatOpenAI(
+            base_url=override.get("baseUrl") or settings.deepseek_base_url,
+            api_key=override["apiKey"],
+            model=override.get("model") or settings.deepseek_chat_model,
+            temperature=temperature,
+            timeout=settings.llm_timeout_seconds,
+            max_retries=1,
+            model_kwargs=kwargs,
+        )
     return ChatOpenAI(
         base_url=settings.deepseek_base_url,
         api_key=settings.deepseek_api_key,

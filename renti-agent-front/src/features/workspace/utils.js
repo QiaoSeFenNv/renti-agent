@@ -98,6 +98,9 @@ export function normalizeRecommendation(item = {}) {
     distanceM: toNumber(readField(item, 'distanceM', 'distance_m')),
     hasTargetDistance: Boolean(readField(item, 'hasTargetDistance', 'has_target_distance')),
     withinRadius: withinRadiusRaw !== false,
+    referenceDistances: Array.isArray(readField(item, 'referenceDistances', 'reference_distances'))
+      ? readField(item, 'referenceDistances', 'reference_distances')
+      : [],
     image,
     images,
     detail,

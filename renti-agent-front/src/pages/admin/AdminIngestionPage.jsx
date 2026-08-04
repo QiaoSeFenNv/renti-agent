@@ -245,8 +245,22 @@ function PluginSection({ onFlash }) {
   const [runningDue, setRunningDue] = useState(false)
   const [dueResult, setDueResult] = useState(null)
   const [dueError, setDueError] = useState(null)
+  const [cityFilter, setCityFilter] = useState('all')
+  const [pluginPage, setPluginPage] = useState(1)
+  const [pluginPageSize, setPluginPageSize] = useState(10)
 
   const plugins = pick(data, 'plugins') ?? extractItems(data)
+  const cityTabs = useMemo(() => {
+    const cities = [...new Set(plugins.map((plugin) => read(plugin, 'city')).filter(Boolean))]
+    return [{ key: 'all', label: '全部' }, ...cities.map((city) => ({ key: city, label: city }))]
+  }, [plugins])
+  const filteredPlugins = useMemo(
+    () => (cityFilter === 'all' ? plugins : plugins.filter((plugin) => read(plugin, 'city') === cityFilter)),
+    [plugins, cityFilter],
+  )
+  const pluginTotalPages = Math.max(1, Math.ceil(filteredPlugins.length / pluginPageSize))
+  const pluginSafePage = Math.min(pluginPage, pluginTotalPages)
+  const pagedPlugins = filteredPlugins.slice((pluginSafePage - 1) * pluginPageSize, pluginSafePage * pluginPageSize)
 
   const handleRunDue = async () => {
     setRunningDue(true)
@@ -275,16 +289,56 @@ function PluginSection({ onFlash }) {
       {dueResult && <JsonBlock value={dueResult} maxHeight="max-h-48" />}
       {loading && <LoadingBlock text="正在加载插件…" className="py-8" />}
       {error && <ErrorBar error={error} onRetry={reload} />}
+      {!loading && !error && plugins.length > 0 && (
+        <div className="flex flex-wrap items-center gap-1.5" role="tablist" aria-label="按城市筛选采集点">
+          {cityTabs.map((tab) => (
+            <button
+              key={tab.key}
+              type="button"
+              role="tab"
+              aria-selected={cityFilter === tab.key}
+              onClick={() => {
+                setCityFilter(tab.key)
+                setPluginPage(1)
+              }}
+              className={[
+                'rounded-full px-3 py-1.5 text-xs font-medium ring-1 ring-inset transition',
+                cityFilter === tab.key
+                  ? 'bg-brand-600 text-white ring-brand-400/50'
+                  : 'bg-white/[0.04] text-ink-500 ring-white/10 hover:text-ink-900',
+              ].join(' ')}
+            >
+              {tab.label}
+              <span className="ml-1 opacity-70">
+                {tab.key === 'all' ? plugins.length : plugins.filter((p) => read(p, 'city') === tab.key).length}
+              </span>
+            </button>
+          ))}
+        </div>
+      )}
       {!loading && !error && plugins.length === 0 && (
         <Card>
           <EmptyState title="暂无采集插件" className="py-10" />
         </Card>
       )}
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
-        {plugins.map((plugin) => (
+        {pagedPlugins.map((plugin) => (
           <PluginCard key={read(plugin, 'id')} plugin={plugin} onFlash={onFlash} />
         ))}
       </div>
+      {!loading && !error && filteredPlugins.length > 0 && (
+        <Pagination
+          page={pluginSafePage}
+          totalPages={pluginTotalPages}
+          total={filteredPlugins.length}
+          onChange={setPluginPage}
+          pageSize={pluginPageSize}
+          onPageSizeChange={(size) => {
+            setPluginPageSize(size)
+            setPluginPage(1)
+          }}
+        />
+      )}
     </section>
   )
 }
@@ -318,6 +372,7 @@ function qualityText(candidate) {
 function CandidateSection({ onFlash }) {
   const [status, setStatus] = useState('pending')
   const [page, setPage] = useState(1)
+  const [pageSize, setPageSize] = useState(CANDIDATE_PAGE_SIZE)
   const [selectedIds, setSelectedIds] = useState([])
   const [actionError, setActionError] = useState(null)
   const [busy, setBusy] = useState('')
@@ -326,8 +381,8 @@ function CandidateSection({ onFlash }) {
   const [detail, setDetail] = useState(null)
 
   const { loading, error, data, reload } = useAsyncData(
-    () => adminService.getCandidates({ status, page, limit: CANDIDATE_PAGE_SIZE }),
-    [status, page],
+    () => adminService.getCandidates({ status, page, limit: pageSize }),
+    [status, page, pageSize],
   )
 
   const candidates = extractItems(data)
@@ -518,8 +573,13 @@ function CandidateSection({ onFlash }) {
             page={page}
             totalPages={totalPages}
             total={total}
-            hasMore={candidates.length >= CANDIDATE_PAGE_SIZE}
+            hasMore={candidates.length >= pageSize}
             onChange={setPage}
+            pageSize={pageSize}
+            onPageSizeChange={(size) => {
+              setPageSize(size)
+              setPage(1)
+            }}
             className="border-t border-white/[0.06]"
           />
         )}

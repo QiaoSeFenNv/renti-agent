@@ -68,6 +68,17 @@ public class NodeCrawlerRunner {
             command.add("--districts");
             command.add(districts);
         }
+        // 城市参数：贝壳 App 接口按 adcode 分城市，slug 决定详情跳转子域（sh/fz…）
+        var cityId = String.valueOf(opts.getOrDefault("cityId", "")).trim();
+        if (!cityId.isEmpty() && !"null".equalsIgnoreCase(cityId)) {
+            command.add("--city-id");
+            command.add(cityId);
+        }
+        var citySlug = String.valueOf(opts.getOrDefault("citySlug", "")).trim();
+        if (!citySlug.isEmpty() && !"null".equalsIgnoreCase(citySlug)) {
+            command.add("--city-slug");
+            command.add(citySlug);
+        }
         var rentType = String.valueOf(opts.getOrDefault("rentType", "")).trim();
         if (!rentType.isEmpty() && !"null".equalsIgnoreCase(rentType)) {
             command.add("--rent-type");

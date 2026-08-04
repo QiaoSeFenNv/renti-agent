@@ -141,22 +141,28 @@ function HomePage() {
       <div ref={revealRef}>
         {/* ---------- Hero：城市夜景 + 打字机命令条 ---------- */}
         <section className="relative -mt-16 overflow-hidden">
-          {/* 背景：夜景照片 → 渐晕压暗 → 网格 → 光斑 */}
+          {/* 背景：暗色用暮色夜景 / 亮色用白天天际线（CSS 按主题切换）→ 渐晕压暗 → 网格 → 光斑 */}
           <img
             src="/img/skyline-dusk.jpg"
             alt=""
             aria-hidden="true"
-            className="absolute inset-0 h-full w-full object-cover object-[center_38%]"
+            className="hero-img-dark absolute inset-0 h-full w-full object-cover object-[center_38%]"
           />
-          <div className="absolute inset-0 bg-gradient-to-b from-ink-50/70 via-ink-50/55 to-ink-50" />
-          <div className="absolute inset-0 bg-[radial-gradient(ellipse_70%_55%_at_50%_40%,transparent_20%,rgba(8,9,15,0.55)_100%)]" />
-          <div className="bg-grid bg-grid-fade absolute inset-0" aria-hidden="true" />
+          <img
+            src="/img/skyline-day.jpg"
+            alt=""
+            aria-hidden="true"
+            className="hero-img-light absolute inset-0 h-full w-full object-cover object-[center_45%]"
+          />
+          <div className="hero-wash absolute inset-0 bg-gradient-to-b from-ink-50/70 via-ink-50/55 to-ink-50" />
+          <div className="hero-vignette absolute inset-0 bg-[radial-gradient(ellipse_70%_55%_at_50%_40%,transparent_20%,rgba(8,9,15,0.55)_100%)]" />
+          <div className="hero-grid bg-grid bg-grid-fade absolute inset-0" aria-hidden="true" />
           <div
-            className="pointer-events-none absolute -left-24 top-1/3 h-96 w-96 rounded-full bg-brand-500/20 blur-3xl animate-float-slow"
+            className="hero-glow pointer-events-none absolute -left-24 top-1/3 h-96 w-96 rounded-full bg-brand-500/20 blur-3xl animate-float-slow"
             aria-hidden="true"
           />
           <div
-            className="pointer-events-none absolute -right-16 top-1/4 h-80 w-80 rounded-full bg-cyan-400/10 blur-3xl animate-float-slow [animation-delay:-4s]"
+            className="hero-glow pointer-events-none absolute -right-16 top-1/4 h-80 w-80 rounded-full bg-cyan-400/10 blur-3xl animate-float-slow [animation-delay:-4s]"
             aria-hidden="true"
           />
 

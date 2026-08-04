@@ -33,6 +33,44 @@ public class AuthController {
     private final AuthService authService;
     private final SessionService sessionService;
     private final RentiProperties properties;
+    private final com.renti.agent.modules.auth.application.LinuxDoOAuthService linuxDoOAuthService;
+
+    // ---------------------------------------------------------- linux.do OAuth2
+
+    /** 前端探测第三方登录是否可用 */
+    @GetMapping("/api/auth/oauth/providers")
+    public Map<String, Object> oauthProviders() {
+        return Map.of("ok", true, "linuxdo", linuxDoOAuthService.configured());
+    }
+
+    /** 302 到 Linux.do 授权页（未配置时回登录页并带错误提示） */
+    @GetMapping("/api/auth/oauth/linuxdo/authorize")
+    public void linuxdoAuthorize(HttpServletResponse response) throws java.io.IOException {
+        if (!linuxDoOAuthService.configured()) {
+            response.sendRedirect(linuxDoOAuthService.frontendUrl("/login?oauthError="
+                    + java.net.URLEncoder.encode("Linux.do 登录未配置", java.nio.charset.StandardCharsets.UTF_8)));
+            return;
+        }
+        response.sendRedirect(linuxDoOAuthService.authorizeUrl());
+    }
+
+    /** Linux.do 回调：换 token → find-or-create 用户 → 写会话 Cookie → 回前端 */
+    @GetMapping("/api/auth/oauth/linuxdo/callback")
+    public void linuxdoCallback(@org.springframework.web.bind.annotation.RequestParam(required = false) String code,
+                                @org.springframework.web.bind.annotation.RequestParam(required = false) String state,
+                                HttpServletResponse response) throws java.io.IOException {
+        try {
+            var token = linuxDoOAuthService.handleCallback(code, state);
+            sessionService.writeSessionCookie(response, SessionService.USER_COOKIE,
+                    token, properties.security().sessionTtlSeconds());
+            response.sendRedirect(linuxDoOAuthService.frontendUrl("/?oauth=linuxdo"));
+        } catch (Exception exception) {
+            log.warn("linuxdo oauth callback failed: {}", exception.getMessage());
+            response.sendRedirect(linuxDoOAuthService.frontendUrl("/login?oauthError="
+                    + java.net.URLEncoder.encode(exception.getMessage() == null ? "登录失败" : exception.getMessage(),
+                            java.nio.charset.StandardCharsets.UTF_8)));
+        }
+    }
 
     @PostMapping("/api/auth/register")
     public Map<String, Object> register(@RequestBody RegisterRequest request) {

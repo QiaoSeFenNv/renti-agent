@@ -53,6 +53,7 @@ public class AdminUserManageService {
     private final UserSessionRepository userSessionRepository;
     private final UserWorkspaceService userWorkspaceService;
     private final UserSettingsService userSettingsService;
+    private final com.renti.agent.modules.user.application.LlmQuotaService llmQuotaService;
     private final WorkspaceConfigService workspaceConfigService;
     private final PasswordService passwordService;
     private final ObjectMapper objectMapper;
@@ -237,6 +238,7 @@ public class AdminUserManageService {
 
         var value = new LinkedHashMap<String, Object>();
         value.put("id", user.getId());
+        value.put("llmQuota", llmQuotaService.quotaPayload(user.getId()));
         value.put("email", user.getEmail());
         value.put("displayName", user.getNickname() == null || user.getNickname().isBlank()
                 ? user.getEmail() : user.getNickname());

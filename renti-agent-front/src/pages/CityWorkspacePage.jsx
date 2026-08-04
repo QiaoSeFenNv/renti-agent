@@ -5,6 +5,7 @@ import { BrandMark } from '../components/site/SiteHeader.jsx'
 import Badge from '../components/ui/Badge.jsx'
 import Button from '../components/ui/Button.jsx'
 import { EmptyState, LoadingBlock, Spinner } from '../components/ui/Feedback.jsx'
+import Modal from '../components/ui/Modal.jsx'
 import Pagination from '../features/admin/components/Pagination.jsx'
 import RecommendationCard from '../features/workspace/RecommendationCard.jsx'
 import RequirementSummary from '../features/workspace/RequirementSummary.jsx'
@@ -90,7 +91,190 @@ function CityWorkspacePage() {
   const [entryNotice, setEntryNotice] = useState(() => searchParams.get('entry') || '')
   const [citySwitcherOpen, setCitySwitcherOpen] = useState(false)
   const [switchableCities, setSwitchableCities] = useState([])
+  const [citySearch, setCitySearch] = useState('')
   const citySwitcherRef = useRef(null)
+  const [mapPick, setMapPick] = useState(null)
+  const [anchors, setAnchors] = useState([])
+  const [anchorSaving, setAnchorSaving] = useState(false)
+  const [customAnchorLabel, setCustomAnchorLabel] = useState('')
+  const [customAnchorOpen, setCustomAnchorOpen] = useState(false)
+  const anchorMarkersRef = useRef([])
+  const [refPoints, setRefPoints] = useState([])
+  const refPointMarkersRef = useRef([])
+
+  /** 临时参考点：仅存于当前会话，随智能查询传给 LLM 做距离分析 */
+  const addReferencePoint = () => {
+    if (!mapPick) return
+    setRefPoints((prev) => {
+      if (prev.length >= 6) return prev
+      return [...prev, { label: `参考点${prev.length + 1}`, longitude: mapPick.lng, latitude: mapPick.lat }]
+    })
+    setMapPick(null)
+  }
+
+  const removeReferencePoint = (label) => {
+    setRefPoints((prev) => prev.filter((point) => point.label !== label))
+  }
+
+  /** 切换城市后清掉上个城市的临时参考点（坐标已无意义） */
+  useEffect(() => {
+    setRefPoints([])
+  }, [city])
+
+  const [clearingAnchors, setClearingAnchors] = useState(false)
+  const [confirmClearAnchors, setConfirmClearAnchors] = useState(false)
+
+  /** 一键清空常用地点（家/公司等，服务端删除；由 Modal 二次确认后执行） */
+  const clearSavedAnchors = async () => {
+    if (clearingAnchors || anchors.length === 0) return
+    setClearingAnchors(true)
+    try {
+      await Promise.all(anchors.map((place) => userService.removeSavedPlace(place.id).catch(() => null)))
+      setAnchors([])
+      setConfirmClearAnchors(false)
+    } finally {
+      setClearingAnchors(false)
+    }
+  }
+
+  useEffect(() => {
+    const map = mapRef.current
+    if (!mapReady || !map || !amap) return undefined
+    refPointMarkersRef.current.forEach((marker) => marker.setMap(null))
+    refPointMarkersRef.current = refPoints.map((point) => {
+      const element = document.createElement('div')
+      element.className =
+        'cursor-pointer whitespace-nowrap rounded-full bg-orange-500/90 px-2 py-0.5 text-[11px] font-medium text-white ring-1 ring-white/30 shadow'
+      element.textContent = `📍 ${point.label} ×`
+      element.title = '点击移除该参考点'
+      element.addEventListener('click', () => removeReferencePoint(point.label))
+      return new amap.Marker({
+        position: [point.longitude, point.latitude],
+        content: element,
+        anchor: 'bottom-center',
+        zIndex: 145,
+        map,
+      })
+    })
+    return () => {
+      refPointMarkersRef.current.forEach((marker) => marker.setMap(null))
+      refPointMarkersRef.current = []
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mapReady, amap, refPoints])
+
+  /** 进入提示 3 秒后自动消失 */
+  useEffect(() => {
+    if (!entryNotice) return undefined
+    const timer = setTimeout(() => setEntryNotice(''), 3000)
+    return () => clearTimeout(timer)
+  }, [entryNotice])
+
+  /** 切换城市后把地图定位到该城市 */
+  useEffect(() => {
+    const map = mapRef.current
+    if (!mapReady || !map) return
+    try {
+      map.setCity(city)
+    } catch {
+      /* 高德 setCity 对未知城市静默失败即可 */
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mapReady, city])
+
+  /** 用户锚点（家/公司等）：加载 + 地图 marker 渲染 */
+  useEffect(() => {
+    let disposed = false
+    userService
+      .getSavedPlaces()
+      .then((data) => {
+        if (!disposed) setAnchors(Array.isArray(data?.places) ? data.places : [])
+      })
+      .catch(() => {})
+    return () => {
+      disposed = true
+    }
+  }, [])
+
+  useEffect(() => {
+    const map = mapRef.current
+    if (!mapReady || !map || !amap) return undefined
+    anchorMarkersRef.current.forEach((marker) => marker.setMap(null))
+    anchorMarkersRef.current = anchors
+      .filter((place) => Number.isFinite(Number(place.longitude)) && Number.isFinite(Number(place.latitude)))
+      .map((place) => {
+        const element = document.createElement('div')
+        element.className =
+          'whitespace-nowrap rounded-full bg-amber-500/90 px-2 py-0.5 text-[11px] font-medium text-white ring-1 ring-white/30 shadow'
+        element.textContent = `${/家/.test(place.label) ? '🏠' : /公司/.test(place.label) ? '🏢' : '⭐'} ${place.label}`
+        return new amap.Marker({
+          position: [Number(place.longitude), Number(place.latitude)],
+          content: element,
+          anchor: 'bottom-center',
+          zIndex: 140,
+          map,
+        })
+      })
+    return () => {
+      anchorMarkersRef.current.forEach((marker) => marker.setMap(null))
+      anchorMarkersRef.current = []
+    }
+  }, [mapReady, amap, mapRef, anchors])
+
+  /** 点击弹窗内保存锚点：立即落库，避免用户离开丢失标记 */
+  const saveAnchorFromPick = async (label) => {
+    if (!mapPick || anchorSaving || !label) return
+    setAnchorSaving(true)
+    try {
+      const data = await userService.saveSavedPlace({
+        label,
+        longitude: mapPick.lng,
+        latitude: mapPick.lat,
+        city,
+      })
+      if (data?.ok === false) throw new Error(data?.summary || '保存失败')
+      setAnchors((prev) => [data.place, ...prev.filter((place) => place.label !== label)])
+      setMapPick(null)
+      setCustomAnchorOpen(false)
+      setCustomAnchorLabel('')
+    } catch (err) {
+      setActionError(err?.message || '锚点保存失败')
+      setMapPick(null)
+    } finally {
+      setAnchorSaving(false)
+    }
+  }
+
+  /** 点击弹窗内选择“设为目标点”：按原逻辑解析并搜索 */
+  const searchFromPick = async () => {
+    if (!mapPick) return
+    const { lng, lat } = mapPick
+    setMapPick(null)
+    const current = stateRef.current
+    setPanelOpen(true)
+    setResolvingPoint(true)
+    let center = [lng, lat]
+    let label = '地图选点'
+    try {
+      const data = await searchService.resolvePlace({
+        name: '地图选点',
+        type: 'custom_point',
+        longitude: lng,
+        latitude: lat,
+        city: current.city,
+      })
+      const place = data?.place || data || {}
+      const resolvedLng = toNumber(readField(place, 'longitude', 'lng'))
+      const resolvedLat = toNumber(readField(place, 'latitude', 'lat'))
+      if (Number.isFinite(resolvedLng) && Number.isFinite(resolvedLat)) center = [resolvedLng, resolvedLat]
+      if (place.name && place.name !== 'custom_point') label = place.name
+    } catch {
+      // 解析失败时直接以点击坐标为中心搜索
+    } finally {
+      setResolvingPoint(false)
+    }
+    await runSearch({ source: 'map_click', center, label })
+  }
 
   /** 记住本次城市（下次「开始找房」直达）；entry 参数只用于首次提示，随后从 URL 清掉 */
   useEffect(() => {
@@ -120,6 +304,7 @@ function CityWorkspacePage() {
   const toggleCitySwitcher = async () => {
     const next = !citySwitcherOpen
     setCitySwitcherOpen(next)
+    setCitySearch('')
     if (next && switchableCities.length === 0) {
       setSwitchableCities(await listEnabledCities())
     }
@@ -143,15 +328,17 @@ function CityWorkspacePage() {
   const menuRef = useRef(null)
   const listingIndexRef = useRef(new Map())
 
-  /** 每页条数同时决定列表分页与服务端请求的 page size */
+  /** 每页条数：用户可在分页条上临时切换（5/10/15），否则取账号设置 */
+  const [pageSizeOverride, setPageSizeOverride] = useState(null)
   const pageSize = useMemo(() => {
+    if (pageSizeOverride) return pageSizeOverride
     const size = toNumber(readField(settings || {}, 'listingPageSize', 'listing_page_size'))
     return Number.isFinite(size) && size > 0 ? size : DEFAULT_PAGE_SIZE
-  }, [settings])
+  }, [settings, pageSizeOverride])
 
   /** 地图回调等异步场景读取最新状态 */
   const stateRef = useRef({})
-  stateRef.current = { city, mode, queryText, radius, sort, settings, navigate, pageSize }
+  stateRef.current = { city, mode, queryText, radius, sort, settings, navigate, pageSize, refPoints }
 
   useEffect(() => {
     if (authStatus === 'idle') fetchSession()
@@ -278,6 +465,10 @@ function CityWorkspacePage() {
       if (Number.isFinite(numericRadius) && numericRadius >= 0) payload.radiusMeters = numericRadius
       const modelProfile = readField(current.settings || {}, 'modelProfile', 'model_profile')
       if (modelProfile) payload.modelProfile = modelProfile
+      // 地图上的临时参考点：交给 LLM 分析每套推荐到各参考点的距离
+      if (Array.isArray(current.refPoints) && current.refPoints.length > 0) {
+        payload.referencePoints = current.refPoints
+      }
       // 全城查询不携带选点中心，直接检索全城数据；选点保留在 lastSearchRef，切回具体半径时继续生效
       if (center && !isCityWide) {
         setManualTarget({ lng: center[0], lat: center[1], label: label || '地图选点' })
@@ -305,6 +496,47 @@ function CityWorkspacePage() {
     },
     [setSearchParams, loadLatest],
   )
+
+  /** 普通查询：关键字直查 PG，不调用 LLM、不消耗额度 */
+  const runKeywordSearch = useCallback(async () => {
+    const current = stateRef.current
+    const q = String(current.queryText || '').trim()
+    if (!q) {
+      await loadLatest()
+      return
+    }
+    const seq = ++seqRef.current
+    setSearch({ status: 'loading', error: '', result: null, engine: 'keyword' })
+    setSelectedId('')
+    setPage(1)
+    setActionError('')
+    setManualTarget(null)
+    infoWindowRef.current?.close?.()
+    try {
+      const data = await searchService.keywordSearch({
+        query: q,
+        city: current.city,
+        sort: current.sort,
+        limit: 100,
+      })
+      if (seq !== seqRef.current) return
+      lastSearchRef.current = null
+      setSearch({ status: 'ready', error: '', engine: 'keyword', result: data || null })
+      const next = new URLSearchParams()
+      next.set('q', q)
+      next.set('mode', current.mode)
+      setSearchParams(next, { replace: true })
+    } catch (err) {
+      if (seq !== seqRef.current) return
+      setSearch({ status: 'error', error: err?.message || '查询失败，请稍后重试', result: null, engine: 'keyword' })
+    }
+  }, [loadLatest, setSearchParams])
+
+  /** 每页条数切换后，「全量展示」需按新 page size 重新拉服务端分页 */
+  useEffect(() => {
+    if (pageSizeOverride && !isImportMode && search.engine === 'latest') loadLatest(1)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pageSizeOverride])
 
   /** 首屏：有 ?q= 则直接 Agent 深度搜索，否则默认展示最新采集的全量房源 */
   useEffect(() => {
@@ -538,34 +770,14 @@ function CityWorkspacePage() {
     }
   }, [mapReady, amap, mapRef, targetCenter, resultRadius])
 
-  /** 地图点击 → resolvePlace → 以选点为中心搜索 */
+  /** 地图点击 → 弹出选择：设为搜索目标点 / 标记为家/公司/其他锚点 */
   const handleMapClickRef = useRef(null)
-  handleMapClickRef.current = async (lng, lat) => {
+  handleMapClickRef.current = (lng, lat) => {
     const current = stateRef.current
     if (current.mode === 'user_import') return
-    setPanelOpen(true)
-    setResolvingPoint(true)
-    let center = [lng, lat]
-    let label = '地图选点'
-    try {
-      const data = await searchService.resolvePlace({
-        name: '地图选点',
-        type: 'custom_point',
-        longitude: lng,
-        latitude: lat,
-        city: current.city,
-      })
-      const place = data?.place || data || {}
-      const resolvedLng = toNumber(readField(place, 'longitude', 'lng'))
-      const resolvedLat = toNumber(readField(place, 'latitude', 'lat'))
-      if (Number.isFinite(resolvedLng) && Number.isFinite(resolvedLat)) center = [resolvedLng, resolvedLat]
-      if (place.name && place.name !== 'custom_point') label = place.name
-    } catch {
-      // 解析失败时直接以点击坐标为中心搜索
-    } finally {
-      setResolvingPoint(false)
-    }
-    await runSearch({ source: 'map_click', center, label })
+    setCustomAnchorOpen(false)
+    setCustomAnchorLabel('')
+    setMapPick({ lng, lat })
   }
 
   useEffect(() => {
@@ -785,6 +997,63 @@ function CityWorkspacePage() {
         </div>
       )}
 
+      {/* ---------- 锚点/参考点面板 ---------- */}
+      {(refPoints.length > 0 || anchors.length > 0) && (
+        <div className="glass-strong absolute bottom-6 right-4 z-30 w-56 rounded-2xl p-3 shadow-float">
+          <p className="text-xs font-medium text-ink-800">地图标记</p>
+          <div className="mt-2 space-y-1.5 text-xs text-ink-500">
+            {refPoints.length > 0 && (
+              <div className="flex items-center justify-between gap-2">
+                <span>📍 临时参考点 × {refPoints.length}</span>
+                <button
+                  type="button"
+                  onClick={() => setRefPoints([])}
+                  className="rounded-full px-2 py-0.5 text-orange-500 transition hover:bg-orange-500/10"
+                >
+                  一键清除
+                </button>
+              </div>
+            )}
+            {anchors.length > 0 && (
+              <div className="flex items-center justify-between gap-2">
+                <span>🏠 常用地点 × {anchors.length}</span>
+                <button
+                  type="button"
+                  disabled={clearingAnchors}
+                  onClick={() => setConfirmClearAnchors(true)}
+                  className="rounded-full px-2 py-0.5 text-rose-500 transition hover:bg-rose-500/10 disabled:opacity-50"
+                >
+                  全部删除
+                </button>
+              </div>
+            )}
+          </div>
+          <p className="mt-1.5 text-[10px] leading-4 text-ink-300">临时参考点切换城市后自动清空；常用地点跨城市保留。</p>
+        </div>
+      )}
+
+      {/* 清空常用地点确认 */}
+      <Modal
+        open={confirmClearAnchors}
+        onClose={() => setConfirmClearAnchors(false)}
+        title="删除全部常用地点"
+        size="sm"
+        footer={
+          <>
+            <Button variant="secondary" size="sm" onClick={() => setConfirmClearAnchors(false)}>
+              取消
+            </Button>
+            <Button variant="danger" size="sm" loading={clearingAnchors} onClick={clearSavedAnchors}>
+              确认删除
+            </Button>
+          </>
+        }
+      >
+        <p className="text-sm leading-6 text-ink-600">
+          将删除全部 {anchors.length} 个常用地点（家/公司等标记），删除后房源详情的通勤分析与「到家/到公司」查询将不可用，需重新在地图上标记。确定继续吗？
+        </p>
+      </Modal>
+
       {/* ---------- 顶部悬浮条 ---------- */}
       <div className="pointer-events-none absolute inset-x-0 top-0 z-30 flex items-center justify-between gap-3 p-3 sm:p-4">
         <div className="pointer-events-auto glass-strong flex h-11 min-w-0 items-center gap-1.5 rounded-full pl-1.5 pr-3 shadow-float">
@@ -822,23 +1091,41 @@ function CityWorkspacePage() {
               </svg>
             </button>
             {citySwitcherOpen && (
-              <div className="glass-strong absolute left-0 top-9 z-40 w-36 rounded-xl p-1.5 shadow-float">
-                {switchableCities.length === 0 && (
-                  <p className="px-2.5 py-2 text-xs text-ink-400">正在加载…</p>
-                )}
-                {switchableCities.map((name) => (
-                  <button
-                    key={name}
-                    type="button"
-                    onClick={() => switchCity(name)}
-                    className={[
-                      'block w-full rounded-lg px-2.5 py-1.5 text-left text-xs transition',
-                      name === city ? 'bg-brand-600/20 text-brand-200' : 'text-ink-600 hover:bg-white/[0.08] hover:text-white',
-                    ].join(' ')}
-                  >
-                    {name}
-                  </button>
-                ))}
+              <div className="glass-strong absolute left-0 top-9 z-40 w-44 rounded-xl p-1.5 shadow-float">
+                <input
+                  value={citySearch}
+                  onChange={(event) => setCitySearch(event.target.value)}
+                  placeholder="搜索城市…"
+                  autoFocus
+                  className="mb-1 w-full rounded-lg border-0 bg-black/30 px-2.5 py-1.5 text-xs text-ink-900 ring-1 ring-inset ring-white/10 placeholder:text-ink-300 focus:ring-brand-500/80"
+                  aria-label="搜索城市"
+                />
+                <div className="max-h-56 overflow-y-auto scrollbar-thin">
+                  {switchableCities.length === 0 && (
+                    <p className="px-2.5 py-2 text-xs text-ink-400">正在加载…</p>
+                  )}
+                  {switchableCities
+                    .filter((name) => !citySearch.trim() || name.includes(citySearch.trim()))
+                    .map((name) => (
+                      <button
+                        key={name}
+                        type="button"
+                        onClick={() => switchCity(name)}
+                        className={[
+                          'block w-full rounded-lg px-2.5 py-1.5 text-left text-xs transition',
+                          name === city
+                            ? 'bg-brand-600 font-medium text-white'
+                            : 'text-ink-600 hover:bg-ink-100 hover:text-ink-900',
+                        ].join(' ')}
+                      >
+                        {name}
+                      </button>
+                    ))}
+                  {switchableCities.length > 0 &&
+                    switchableCities.filter((name) => !citySearch.trim() || name.includes(citySearch.trim())).length === 0 && (
+                      <p className="px-2.5 py-2 text-xs text-ink-400">没有匹配的已开通城市</p>
+                    )}
+                </div>
               </div>
             )}
           </div>
@@ -865,6 +1152,83 @@ function CityWorkspacePage() {
             >
               ×
             </button>
+          </div>
+        )}
+
+        {mapPick && (
+          <div className="pointer-events-auto glass-strong absolute left-1/2 top-16 z-40 w-64 -translate-x-1/2 rounded-2xl p-3 shadow-float animate-fade-in">
+            <p className="mb-2 text-xs font-medium text-ink-800">把这个位置用作：</p>
+            <div className="space-y-1.5">
+              <button
+                type="button"
+                onClick={searchFromPick}
+                className="block w-full rounded-xl bg-brand-600 px-3 py-2 text-left text-xs font-medium text-white transition hover:brightness-110"
+              >
+                🔍 搜索目标点（查周边房源）
+              </button>
+              <button
+                type="button"
+                onClick={addReferencePoint}
+                disabled={refPoints.length >= 6}
+                className="block w-full rounded-xl bg-orange-500/90 px-3 py-2 text-left text-xs font-medium text-white transition hover:brightness-110 disabled:opacity-50"
+              >
+                📍 临时参考点（智能查询时分析距离，最多 6 个）
+              </button>
+              <div className="grid grid-cols-3 gap-1.5">
+                <button
+                  type="button"
+                  disabled={anchorSaving}
+                  onClick={() => saveAnchorFromPick('家')}
+                  className="rounded-xl bg-white/[0.06] px-2 py-2 text-xs text-ink-700 ring-1 ring-white/10 transition hover:ring-amber-400/50"
+                >
+                  🏠 家
+                </button>
+                <button
+                  type="button"
+                  disabled={anchorSaving}
+                  onClick={() => saveAnchorFromPick('公司')}
+                  className="rounded-xl bg-white/[0.06] px-2 py-2 text-xs text-ink-700 ring-1 ring-white/10 transition hover:ring-amber-400/50"
+                >
+                  🏢 公司
+                </button>
+                <button
+                  type="button"
+                  disabled={anchorSaving}
+                  onClick={() => setCustomAnchorOpen((open) => !open)}
+                  className="rounded-xl bg-white/[0.06] px-2 py-2 text-xs text-ink-700 ring-1 ring-white/10 transition hover:ring-amber-400/50"
+                >
+                  ⭐ 其他
+                </button>
+              </div>
+              {customAnchorOpen && (
+                <div className="flex gap-1.5">
+                  <input
+                    value={customAnchorLabel}
+                    onChange={(event) => setCustomAnchorLabel(event.target.value)}
+                    placeholder="如：健身房、学校"
+                    className="min-w-0 flex-1 rounded-xl border-0 bg-black/30 px-2.5 py-1.5 text-xs text-ink-900 ring-1 ring-inset ring-white/10 placeholder:text-ink-300 focus:ring-brand-500/80"
+                  />
+                  <button
+                    type="button"
+                    disabled={anchorSaving || !customAnchorLabel.trim()}
+                    onClick={() => saveAnchorFromPick(customAnchorLabel.trim())}
+                    className="shrink-0 rounded-xl bg-amber-500 px-3 py-1.5 text-xs font-medium text-white transition hover:brightness-110 disabled:opacity-50"
+                  >
+                    保存
+                  </button>
+                </div>
+              )}
+              <button
+                type="button"
+                onClick={() => setMapPick(null)}
+                className="block w-full rounded-xl px-3 py-1.5 text-center text-xs text-ink-400 transition hover:text-ink-700"
+              >
+                取消
+              </button>
+            </div>
+            <p className="mt-1.5 text-[10px] leading-4 text-ink-400">
+              标记的锚点会立即保存到常用地点，供 AI 搜索与详情通勤分析使用。
+            </p>
           </div>
         )}
 
@@ -956,6 +1320,7 @@ function CityWorkspacePage() {
                 value={queryText}
                 onChange={setQueryText}
                 onAgentSearch={() => runSearch()}
+                onKeywordSearch={() => runKeywordSearch()}
                 loading={searchLoading}
                 isImportMode={isImportMode}
                 city={city}
@@ -1077,6 +1442,11 @@ function CityWorkspacePage() {
                       totalPages={totalPages}
                       total={totalCount}
                       onChange={changePage}
+                      pageSize={pageSize}
+                      onPageSizeChange={(size) => {
+                        setPageSizeOverride(size)
+                        setPage(1)
+                      }}
                       className="pb-2"
                     />
                   )}

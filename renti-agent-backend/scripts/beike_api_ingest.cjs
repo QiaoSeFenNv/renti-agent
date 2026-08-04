@@ -35,7 +35,9 @@ const {
 } = require('./lib/crawler_common.cjs')
 
 const API = 'https://app.api.ke.com/Rentplat/v1/house/list'
-const CITY_ID = 310000
+// 城市可由 --city-id / --city-slug 覆盖（默认上海）；slug 决定详情跳转子域（sh/fz…）
+let CITY_ID = 310000
+let CITY_SLUG = 'sh'
 const PAGE_SIZE = 30
 const OFFSET_CAP = 3000
 // 深分页到尾部时列表会开始自重复，用「本桶新房源占比」提前截断
@@ -104,9 +106,9 @@ function matchesBrand(item, brand) {
 /** 链家房源在链家站有自己的规范链接；其余走贝壳站。 */
 function detailUrl(item, brand) {
   if (brand === 'lianjia' && item.lianjia_house_code) {
-    return 'https://sh.lianjia.com/zufang/' + item.lianjia_house_code + '.html'
+    return 'https://' + CITY_SLUG + '.lianjia.com/zufang/' + item.lianjia_house_code + '.html'
   }
-  return item.pc_url || 'https://sh.zu.ke.com/zufang/' + item.house_code + '.html'
+  return item.pc_url || 'https://' + CITY_SLUG + '.zu.ke.com/zufang/' + item.house_code + '.html'
 }
 
 /** 接口 item → 采集标准 snake_case 行。 */
@@ -189,18 +191,29 @@ async function main() {
     minDelayMs: 300,
   })
   const brand = args.brand === 'lianjia' ? 'lianjia' : 'beike'
+  // 城市与分桶行政区覆盖：--city-id 350100 --city-slug fz --districts gulou,taijiang,…
+  for (let i = 2; i < process.argv.length; i++) {
+    if (process.argv[i] === '--city-id') CITY_ID = parseInt(process.argv[++i], 10) || CITY_ID
+    else if (process.argv[i] === '--city-slug') CITY_SLUG = String(process.argv[++i] || CITY_SLUG)
+  }
+  // --districts none：城市接口不支持行政区条件（如北京/深圳），只按租金档分桶
+  const districts = args.districts === 'none'
+    ? ['']
+    : args.districts
+      ? String(args.districts).split(',').map((d) => d.trim()).filter(Boolean)
+      : DISTRICTS
   const options = { brand, limit: args.limit, requestDelayMs: args.requestDelayMs }
   const state = { seen: new Set(), items: [] }
   const errors = []
   const startedAt = Date.now()
 
-  log(`[beike_api] brand=${brand} limit=${options.limit} delay=${options.requestDelayMs}ms proxy=${PROXY}`)
+  log(`[beike_api] city=${CITY_ID}(${CITY_SLUG}) brand=${brand} districts=${districts.length} limit=${options.limit} delay=${options.requestDelayMs}ms proxy=${PROXY}`)
 
-  // 行政区 × 租金档：16 × 8 = 128 个桶，最大桶 2273 条，全在 offset 上限内
+  // 行政区 × 租金档 分桶铺满全城（上海 16×8=128 桶）
   outer:
-  for (const district of DISTRICTS) {
+  for (const district of districts) {
     for (const band of PRICE_BANDS) {
-      const condition = district + '/' + band
+      const condition = district ? district + '/' + band : band
       try {
         await crawlBucket(condition, state, options)
       } catch (err) {

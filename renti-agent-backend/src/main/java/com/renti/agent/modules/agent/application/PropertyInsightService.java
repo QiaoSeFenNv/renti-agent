@@ -38,6 +38,8 @@ public class PropertyInsightService {
     private final ListingRepository listingRepository;
     private final AgentTraceService agentTraceService;
     private final UserInteractionService userInteractionService;
+    private final com.renti.agent.modules.user.application.UserSettingsService userSettingsService;
+    private final com.renti.agent.modules.user.application.LlmQuotaService llmQuotaService;
 
     @Transactional
     public Map<String, Object> insight(Long userId, Map<String, Object> payload) {
@@ -70,15 +72,26 @@ public class PropertyInsightService {
 
         Map<String, Object> result;
         String errorMessage = null;
+        var quotaExhausted = false;
         try {
-            result = agentServiceClient.propertyInsight(request);
+            // 个人自备 LLM 只随出站请求发送，不写入被审计记录的 request；平台 LLM 先扣额度
+            var outbound = new LinkedHashMap<>(request);
+            var personalLlm = AgentPayloads.personalLlm(userSettingsService.getSettings(userId));
+            if (!personalLlm.isEmpty()) {
+                outbound.put("llm", personalLlm);
+            } else if (!llmQuotaService.tryConsume(userId)) {
+                quotaExhausted = true;
+                outbound.put("llmDisabled", true);
+                log.info("llm quota exhausted, property-insight degraded userId={}", userId);
+            }
+            result = agentServiceClient.propertyInsight(outbound);
             if (!Boolean.TRUE.equals(result.get("ok"))) {
                 errorMessage = AgentPayloads.text(result.get("summary"), "agent_error");
-                result = deepSeekFallback(userId, entity, listing, errorMessage);
+                result = deepSeekFallback(userId, entity, listing, errorMessage, !quotaExhausted);
             }
         } catch (Exception e) {
             errorMessage = e.getMessage();
-            result = deepSeekFallback(userId, entity, listing, errorMessage);
+            result = deepSeekFallback(userId, entity, listing, errorMessage, !quotaExhausted);
         }
 
         long durationMs = System.currentTimeMillis() - started;
@@ -128,10 +141,10 @@ public class PropertyInsightService {
     }
 
     private Map<String, Object> deepSeekFallback(
-            Long userId, ListingEntity entity, Map<String, Object> listing, String reason) {
+            Long userId, ListingEntity entity, Map<String, Object> listing, String reason, boolean allowDirectLlm) {
         String insightText = null;
         var mode = "rules_fallback";
-        if (deepSeekClient.isConfigured()) {
+        if (allowDirectLlm && deepSeekClient.isConfigured()) {
             try {
                 insightText = deepSeekClient.chat(List.of(
                         DeepSeekClient.ChatMessage.system("""

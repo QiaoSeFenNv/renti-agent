@@ -29,6 +29,7 @@ public class AgentSearchService {
     private final AgentServiceClient agentServiceClient;
     private final RentalSearchFallbackService fallbackService;
     private final UserSettingsService userSettingsService;
+    private final com.renti.agent.modules.user.application.LlmQuotaService llmQuotaService;
     private final AgentTraceService agentTraceService;
     private final SearchHistoryService searchHistoryService;
     private final RetrievalAuditService retrievalAuditService;
@@ -41,7 +42,17 @@ public class AgentSearchService {
         Map<String, Object> result;
         String errorMessage = null;
         try {
-            result = agentServiceClient.rentalSearch(request);
+            // 个人自备 LLM 只随出站请求发送，不进入 request（避免 apiKey 被审计/交互日志落库）；
+            // 使用平台 LLM 时先扣额度，额度不足则本次禁用平台 LLM（Python 走规则/检索路径）。
+            var outbound = new LinkedHashMap<>(request);
+            var personalLlm = AgentPayloads.personalLlm(userSettingsService.getSettings(userId));
+            if (!personalLlm.isEmpty()) {
+                outbound.put("llm", personalLlm);
+            } else if (!llmQuotaService.tryConsume(userId)) {
+                outbound.put("llmDisabled", true);
+                log.info("llm quota exhausted, rental-search degraded userId={}", userId);
+            }
+            result = agentServiceClient.rentalSearch(outbound);
             if (!Boolean.TRUE.equals(result.get("ok"))) {
                 var reason = AgentPayloads.text(result.get("summary"), AgentPayloads.text(result.get("code"), "ok:false"));
                 log.info("Agent 服务返回失败，走降级链路 userId={} reason={}", userId, reason);
@@ -69,6 +80,11 @@ public class AgentSearchService {
         var center = AgentPayloads.mapValue(payload.get("center"));
         if (!center.isEmpty()) {
             request.put("center", center);
+        }
+        // 地图上标记的临时参考点（会话级）：Python 端计算每套推荐到各参考点的距离并交给 LLM 分析
+        var referencePoints = AgentPayloads.mapList(payload.get("referencePoints"));
+        if (!referencePoints.isEmpty()) {
+            request.put("referencePoints", referencePoints.subList(0, Math.min(6, referencePoints.size())));
         }
         var radius = AgentPayloads.optionalInt(payload.get("radiusMeters"));
         if (radius == null) {

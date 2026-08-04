@@ -98,6 +98,10 @@ def _get_insight_graph():
 
 
 def run_property_insight(payload: dict[str, Any]) -> dict[str, Any]:
+    from app.llm import set_llm_disabled, set_llm_override
+
+    set_llm_override(payload.get("llm"))
+    set_llm_disabled(bool(payload.get("llmDisabled")))
     started = time.perf_counter()
     listing = payload.get("listing") if isinstance(payload.get("listing"), dict) else {}
     listing_id = str(payload.get("listingId") or listing.get("listingId") or listing.get("id") or "")

@@ -1,6 +1,7 @@
 package com.renti.agent.modules.search.application;
 
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -65,8 +66,54 @@ public class ListingSearchService {
         return result;
     }
 
-    /** 按业务 ID 加载在架房源（限定城市），供向量/图谱召回回表 */
-    public Map<String, Object> loadById(String listingId, String city) {
+    /**
+     * 普通查询（零 LLM）：token ILIKE 关键字直查 + 排序 + 分页，供 /api/search/keyword 使用。
+     */
+    public Map<String, Object> keywordSearchPayload(Map<String, Object> payload) {
+        var source = payload == null ? Map.<String, Object>of() : payload;
+        var query = cleanText(source.get("query"), 160);
+        var city = cleanText(source.get("city"), 40);
+        var sort = cleanText(source.get("sort"), 20);
+        int limit = Math.max(1, Math.min(intOrDefault(source.get("limit"), 50), 100));
+
+        var rows = new ArrayList<>(loadByQuery(query, city));
+        Comparator<Map<String, Object>> comparator = switch (sort) {
+            case "price_asc" -> Comparator.comparingDouble(row -> doubleOrMax(row.get("rentPrice")));
+            case "price_desc" -> Comparator.comparingDouble((Map<String, Object> row) -> doubleOrMax(row.get("rentPrice"))).reversed();
+            default -> Comparator.comparing(row -> String.valueOf(row.getOrDefault("updatedAt", "")), Comparator.reverseOrder());
+        };
+        rows.sort(comparator);
+
+        var total = rows.size();
+        var page = rows.subList(0, Math.min(limit, total));
+        var body = new LinkedHashMap<String, Object>();
+        body.put("ok", true);
+        body.put("engine", "keyword");
+        body.put("recommendations", page);
+        body.put("total", total);
+        body.put("summary", query.isEmpty()
+                ? "已按最新采集展示 " + total + " 条在架房源。"
+                : "关键字“" + query + "”在数据库直查命中 " + total + " 条（未调用 AI，不消耗额度）。");
+        return body;
+    }
+
+    private static int intOrDefault(Object value, int fallback) {
+        try {
+            return value == null || "".equals(value) ? fallback : (int) Double.parseDouble(String.valueOf(value));
+        } catch (NumberFormatException exception) {
+            return fallback;
+        }
+    }
+
+    private static double doubleOrMax(Object value) {
+        try {
+            return value == null || "".equals(value) ? Double.MAX_VALUE : Double.parseDouble(String.valueOf(value));
+        } catch (NumberFormatException exception) {
+            return Double.MAX_VALUE;
+        }
+    }
+
+    /** 按业务 ID 加载在架房源（限定城市），供向量/图谱召回回表 */    public Map<String, Object> loadById(String listingId, String city) {
         var selectedCity = cleanText(city, 40).isEmpty() ? DEFAULT_CITY : cleanText(city, 40);
         return listingQueryService.findActive(cleanText(listingId, 64))
                 .filter(entity -> selectedCity.equals(entity.getCity()))

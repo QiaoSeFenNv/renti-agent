@@ -1,10 +1,11 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 
 import AuthShell from '../components/site/AuthShell.jsx'
 import Button from '../components/ui/Button.jsx'
 import Card, { CardBody } from '../components/ui/Card.jsx'
 import TextField from '../components/ui/Input.jsx'
+import apiClient from '../services/apiClient.js'
 import { useAuthStore } from '../store/authStore.js'
 
 /**
@@ -108,6 +109,8 @@ function LoginPage() {
             </Button>
           </form>
 
+          <OAuthSection />
+
           <p className="mt-6 text-center text-sm text-ink-500">
             没有账号？
             <Link to="/register" className="ml-1 font-medium text-brand-300 transition hover:text-brand-200">
@@ -121,3 +124,53 @@ function LoginPage() {
 }
 
 export default LoginPage
+
+/** 第三方登录入口：后端配置了 Linux.do OAuth 才显示；URL 上的 oauthError 用于回调失败提示 */
+function OAuthSection() {
+  const [linuxdoEnabled, setLinuxdoEnabled] = useState(false)
+  const oauthError = new URLSearchParams(window.location.search).get('oauthError') || ''
+
+  useEffect(() => {
+    let disposed = false
+    apiClient
+      .get('/api/auth/oauth/providers')
+      .then((data) => {
+        if (!disposed) setLinuxdoEnabled(Boolean(data?.linuxdo))
+      })
+      .catch(() => {})
+    return () => {
+      disposed = true
+    }
+  }, [])
+
+  if (!linuxdoEnabled && !oauthError) return null
+
+  return (
+    <div className="mt-5">
+      {oauthError && (
+        <p className="mb-3 rounded-xl bg-rose-50 px-3.5 py-2.5 text-sm text-rose-700 ring-1 ring-inset ring-rose-100" role="alert">
+          第三方登录失败：{oauthError}
+        </p>
+      )}
+      {linuxdoEnabled && (
+        <>
+          <div className="flex items-center gap-3 text-xs text-ink-300">
+            <span className="h-px flex-1 bg-white/10" />
+            或
+            <span className="h-px flex-1 bg-white/10" />
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              window.location.href = '/api/auth/oauth/linuxdo/authorize'
+            }}
+            className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl bg-white/[0.05] px-4 py-2.5 text-sm font-medium text-ink-700 ring-1 ring-inset ring-white/10 transition hover:ring-brand-400/50"
+          >
+            <span className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-[#f0b400] text-[10px] font-bold text-black">L</span>
+            使用 Linux.do 账号登录
+          </button>
+        </>
+      )}
+    </div>
+  )
+}

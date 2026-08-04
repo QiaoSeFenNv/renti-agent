@@ -35,6 +35,7 @@ public class UserController {
     private final SearchHistoryService searchHistoryService;
     private final NotificationService notificationService;
     private final UserSavedPlaceService userSavedPlaceService;
+    private final com.renti.agent.modules.user.application.ImportUrlParseService importUrlParseService;
 
     // ---------------------------------------------------------------- settings
 
@@ -124,6 +125,15 @@ public class UserController {
                                             @RequestBody(required = false) Map<String, Object> payload) {
         var result = userWorkspaceService.saveImportedPayload(user.id(), payload);
         log.info("user imported-listing save userId={} ok={}", user.id(), result.get("ok"));
+        return result;
+    }
+
+    /** URL → LLM 抽取房源草稿（走 AI 额度；自备 LLM 不计） */
+    @PostMapping("/imported-listings/parse-url")
+    public Map<String, Object> parseImportUrl(@CurrentUser UserPrincipal user,
+                                              @RequestBody(required = false) Map<String, Object> payload) {
+        var result = importUrlParseService.parse(user.id(), payload);
+        log.info("user import parse-url userId={} ok={}", user.id(), result.get("ok"));
         return result;
     }
 

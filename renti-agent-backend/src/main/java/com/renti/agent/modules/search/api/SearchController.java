@@ -31,6 +31,7 @@ public class SearchController {
     private final RequirementParseService requirementParseService;
     private final RecommendationService recommendationService;
     private final MapIntentService mapIntentService;
+    private final com.renti.agent.modules.search.application.ListingSearchService listingSearchService;
     private final SearchHistoryService searchHistoryService;
     private final RetrievalAuditService retrievalAuditService;
     private final UserInteractionService userInteractionService;
@@ -68,6 +69,20 @@ public class SearchController {
         var result = recommendationService.searchPayload(orEmpty(payload));
         userInteractionService.record(user.id(), "/api/recommendations/search",
                 orEmpty(payload), result, System.currentTimeMillis() - started);
+        return result;
+    }
+
+    /** 普通查询：关键字直查 PG，不调用 LLM、不消耗 AI 额度 */
+    @PostMapping("/api/search/keyword")
+    public Map<String, Object> keywordSearch(
+            @CurrentUser UserPrincipal user,
+            @RequestBody(required = false) Map<String, Object> payload) {
+        long started = System.currentTimeMillis();
+        var request = orEmpty(payload);
+        var result = listingSearchService.keywordSearchPayload(request);
+        searchHistoryService.record(user.id(), request, result);
+        userInteractionService.record(user.id(), "/api/search/keyword",
+                request, result, System.currentTimeMillis() - started);
         return result;
     }
 

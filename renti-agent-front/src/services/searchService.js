@@ -14,6 +14,7 @@ export const searchService = {
   /** 基于 Requirement 的推荐 */
   searchRecommendations: (requirement) =>
     apiClient.post('/api/recommendations/search', { requirement }),
+  keywordSearch: (payload) => apiClient.post('/api/search/keyword', payload),
 
   /** 自然语言/地图点击 → 意图 + 周边房源推荐（规则链路） */
   mapIntent: (payload) => apiClient.post('/api/search/map-intent', payload),

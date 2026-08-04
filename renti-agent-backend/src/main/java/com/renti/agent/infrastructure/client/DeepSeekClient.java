@@ -51,15 +51,24 @@ public class DeepSeekClient {
         if (llm.apiKey().isBlank()) {
             throw BusinessException.upstream("DeepSeek API Key 未配置。");
         }
+        return chatWith(llm.baseUrl(), llm.apiKey(), llm.chatModel(), llm.timeoutSeconds(), messages, temperature);
+    }
+
+    /**
+     * 指定端点/Key/模型的对话补全（OpenAI 兼容），供用户自备 LLM 场景复用。
+     */
+    @SuppressWarnings("unchecked")
+    public String chatWith(String baseUrl, String apiKey, String model, double timeoutSeconds,
+                           List<ChatMessage> messages, double temperature) {
         long started = System.currentTimeMillis();
         try {
-            var client = httpClientFactory.create(llm.baseUrl(), "", llm.timeoutSeconds());
+            var client = httpClientFactory.create(baseUrl, "", timeoutSeconds);
             Map<String, Object> response = client.post()
                     .uri("/chat/completions")
-                    .header("Authorization", "Bearer " + llm.apiKey())
+                    .header("Authorization", "Bearer " + apiKey)
                     .contentType(MediaType.APPLICATION_JSON)
                     .body(Map.of(
-                            "model", llm.chatModel(),
+                            "model", model,
                             "messages", messages,
                             "temperature", temperature,
                             "stream", false))
@@ -67,17 +76,17 @@ public class DeepSeekClient {
                     .body(Map.class);
             var choices = (List<Map<String, Object>>) (response == null ? List.of() : response.getOrDefault("choices", List.of()));
             if (choices.isEmpty()) {
-                throw BusinessException.upstream("DeepSeek 返回为空。");
+                throw BusinessException.upstream("LLM 返回为空。");
             }
             var message = (Map<String, Object>) choices.getFirst().get("message");
             var content = message == null ? null : String.valueOf(message.get("content"));
-            log.info("DeepSeek chat ok, model={}, durationMs={}", llm.chatModel(), System.currentTimeMillis() - started);
+            log.info("LLM chat ok, model={}, durationMs={}", model, System.currentTimeMillis() - started);
             return content == null ? "" : content;
         } catch (BusinessException exception) {
             throw exception;
         } catch (Exception exception) {
-            log.warn("DeepSeek chat failed after {}ms: {}", System.currentTimeMillis() - started, exception.getMessage());
-            throw BusinessException.upstream("DeepSeek 调用失败：" + exception.getMessage());
+            log.warn("LLM chat failed after {}ms: {}", System.currentTimeMillis() - started, exception.getMessage());
+            throw BusinessException.upstream("LLM 调用失败：" + exception.getMessage());
         }
     }
 }

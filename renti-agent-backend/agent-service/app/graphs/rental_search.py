@@ -39,6 +39,8 @@ class RentalSearchState(TypedDict, total=False):
     requestCenter: dict[str, Any] | None
     radiusMeters: int
     settings: dict[str, Any]
+    anchors: list[dict[str, Any]]
+    referencePoints: list[dict[str, Any]]
     # 中间产物
     intent: dict[str, Any]
     mode: str  # llm | rules
@@ -64,10 +66,11 @@ def _parse_intent_node(state: RentalSearchState) -> dict[str, Any]:
 
     intent: dict[str, Any] | None = None
     mode = "rules"
+    anchors = list(state.get("anchors") or [])
     if llm_configured() and query:
         try:
             parsed = invoke_json(
-                [SystemMessage(content=_intent_system_prompt()), HumanMessage(content=_intent_user_prompt(query, city))],
+                [SystemMessage(content=_intent_system_prompt()), HumanMessage(content=_intent_user_prompt(query, city, anchors))],
                 temperature=0.0,
             )
             intent = _normalize_intent(parsed, query, city)
@@ -108,6 +111,24 @@ def _resolve_center_node(state: RentalSearchState) -> dict[str, Any]:
         return {"center": center, "route": "ok", "toolTrace": trace, "warnings": warnings}
 
     keyword = str(intent.get("locationKeyword") or "")
+    # 地点关键词命中用户锚点（家/公司等）时直接用锚点坐标，免 geocode
+    if keyword:
+        for anchor in state.get("anchors") or []:
+            label = str(anchor.get("label") or "")
+            if label and (label == keyword or label in keyword or keyword in label):
+                try:
+                    center = {
+                        "longitude": float(anchor.get("longitude")),
+                        "latitude": float(anchor.get("latitude")),
+                        "label": label,
+                        "city": city,
+                        "coordinateSystem": "GCJ02",
+                        "source": "user_anchor",
+                    }
+                except (TypeError, ValueError):
+                    break
+                trace.append({"tool": "resolve_center", "status": "ok", "summary": f"命中用户常用地点“{label}”，直接使用其坐标。"})
+                return {"center": center, "route": "ok", "toolTrace": trace, "warnings": warnings}
     if keyword:
         geo = tools.geocode(keyword, city, trace)
         if geo is None:
@@ -237,8 +258,53 @@ def _rank_node(state: RentalSearchState) -> dict[str, Any]:
         recommendations = [row for row in recommendations if row.get("withinRadius") is True]
     sort = str(intent.get("sort") or user_settings.get("defaultSort") or "score_desc")
     recommendations = _sorted_recommendations(recommendations, sort)[:limit]
+    _attach_reference_distances(recommendations, state)
     trace.append({"tool": "rank", "status": "ok", "summary": f"启发式评分完成，产出 {len(recommendations)} 条推荐（sort={sort}）。"})
     return {"recommendations": recommendations, "toolTrace": trace}
+
+
+def _reference_points(state: RentalSearchState) -> list[dict[str, Any]]:
+    """临时参考点（请求携带）+ 常用地点锚点（家/公司），统一为 {label, longitude, latitude}。"""
+    points: list[dict[str, Any]] = []
+    for source in (state.get("referencePoints") or [], state.get("anchors") or []):
+        for item in source:
+            if not isinstance(item, dict):
+                continue
+            try:
+                lon, lat = float(item.get("longitude")), float(item.get("latitude"))
+            except (TypeError, ValueError):
+                continue
+            label = str(item.get("label") or "参考点")
+            if any(p["label"] == label for p in points):
+                continue
+            points.append({"label": label, "longitude": lon, "latitude": lat})
+    return points[:8]
+
+
+def _attach_reference_distances(recommendations: list[dict[str, Any]], state: RentalSearchState) -> None:
+    """每套推荐 → 各参考点的直线距离，写入 referenceDistances 供前端展示与 LLM 分析。"""
+    points = _reference_points(state)
+    if not points:
+        return
+    for row in recommendations:
+        try:
+            lon, lat = float(row.get("longitude")), float(row.get("latitude"))
+        except (TypeError, ValueError):
+            continue
+        distances = []
+        for point in points:
+            meters = _haversine_meters(lon, lat, point["longitude"], point["latitude"])
+            distances.append({"label": point["label"], "distanceM": int(round(meters))})
+        row["referenceDistances"] = distances
+
+
+def _haversine_meters(lon_a: float, lat_a: float, lon_b: float, lat_b: float) -> float:
+    radius = 6371000.0
+    phi_a, phi_b = math.radians(lat_a), math.radians(lat_b)
+    d_phi = math.radians(lat_b - lat_a)
+    d_lambda = math.radians(lon_b - lon_a)
+    h = math.sin(d_phi / 2) ** 2 + math.cos(phi_a) * math.cos(phi_b) * math.sin(d_lambda / 2) ** 2
+    return radius * 2 * math.atan2(math.sqrt(h), math.sqrt(1 - h))
 
 
 def _score_candidate(
@@ -368,18 +434,22 @@ def _summarize_node(state: RentalSearchState) -> dict[str, Any]:
                     "rentPrice": row.get("rentPrice"),
                     "layout": row.get("layout"),
                     "distanceM": row.get("distanceM"),
+                    "referenceDistances": row.get("referenceDistances"),
                     "reasons": row.get("reasons"),
                 }
                 for row in recommendations[:5]
             ]
+            reference_points = [p["label"] for p in _reference_points(state)]
             model = get_chat_model(temperature=0.4)
             response = model.invoke(
                 [
                     SystemMessage(
-                        content="你是租房推荐助手。基于给定的解析意图与推荐结果，用不超过 120 字的中文总结本次推荐："
-                        "说明匹配了哪些条件、推荐几套、最值得看哪一套及原因。不得编造数据。只输出总结文本。"
+                        content="你是租房推荐助手。基于给定的解析意图与推荐结果，用不超过 150 字的中文总结本次推荐："
+                        "说明匹配了哪些条件、推荐几套、最值得看哪一套及原因。"
+                        "如果推荐带 referenceDistances（到用户标记的参考点的距离，单位米），"
+                        "要点评哪套对各参考点综合位置最均衡。不得编造数据。只输出总结文本。"
                     ),
-                    HumanMessage(content=str({"intent": intent, "recommendations": top})),
+                    HumanMessage(content=str({"intent": intent, "referencePoints": reference_points, "recommendations": top})),
                 ]
             )
             text = message_text(response).strip()
@@ -441,10 +511,16 @@ def _intent_system_prompt() -> str:
     )
 
 
-def _intent_user_prompt(query: str, city: str) -> str:
+def _intent_user_prompt(query: str, city: str, anchors: list[dict[str, Any]] | None = None) -> str:
     import json
 
-    return json.dumps({"defaultCity": city, "text": query}, ensure_ascii=False)
+    payload: dict[str, Any] = {"defaultCity": city, "text": query}
+    if anchors:
+        # 用户在地图上标记的常用地点：让“公司附近”“离家近”解析成对应的地点关键词
+        payload["userAnchors"] = [
+            {"label": a.get("label"), "address": a.get("address")} for a in anchors[:6]
+        ]
+    return json.dumps(payload, ensure_ascii=False)
 
 
 def _normalize_intent(value: dict[str, Any], query: str, city: str) -> dict[str, Any]:
@@ -534,6 +610,10 @@ def compiled_graph():
 
 def run_rental_search(payload: dict[str, Any]) -> dict[str, Any]:
     """执行图并组装契约 §A 响应。"""
+    from app.llm import set_llm_disabled, set_llm_override
+
+    set_llm_override(payload.get("llm"))
+    set_llm_disabled(bool(payload.get("llmDisabled")))
     center = payload.get("center") if isinstance(payload.get("center"), dict) else None
     requested_radius = _optional_int(payload.get("radiusMeters"))
     # radiusMeters<=0 为显式“全城不限半径”；未传时按默认半径
@@ -549,6 +629,14 @@ def run_rental_search(payload: dict[str, Any]) -> dict[str, Any]:
         "toolTrace": [],
         "warnings": [],
     }
+    user_id = int(payload.get("userId") or 0)
+    if user_id > 0:
+        try:
+            initial["anchors"] = tools.saved_places(user_id, initial["toolTrace"])
+        except Exception:
+            initial["anchors"] = []
+    if isinstance(payload.get("referencePoints"), list):
+        initial["referencePoints"] = [p for p in payload["referencePoints"] if isinstance(p, dict)][:6]
     final = compiled_graph().invoke(initial)
 
     route = str(final.get("route") or "ok")

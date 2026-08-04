@@ -28,6 +28,7 @@ public class UserSettingsService {
 
     private final UserSettingsRepository userSettingsRepository;
     private final WorkspaceConfigService workspaceConfigService;
+    private final LlmQuotaService llmQuotaService;
 
     /** 归一化后的当前设置（无记录时返回默认值） */
     @Transactional(readOnly = true)
@@ -50,6 +51,7 @@ public class UserSettingsService {
         body.put("listingPageSizeOptions", workspaceConfigService.listingPageSizeOptions(config));
         body.put("defaultListingPageSize", workspaceConfigService.defaultListingPageSize(config));
         body.put("usesPlatformDefault", true);
+        body.put("llmQuota", llmQuotaService.quotaPayload(userId));
         return body;
     }
 
@@ -100,7 +102,29 @@ public class UserSettingsService {
         settings.put("saveSearchHistory", truthy(source.get("saveSearchHistory"), true));
         settings.put("analysisFocus", choice(source.get("analysisFocus"), ANALYSIS_FOCUS, DEFAULT_ANALYSIS_FOCUS));
         settings.put("listingPageSize", pageSize(source.get("listingPageSize"), config));
+        // 个人自备 LLM（仅本人请求使用；空串表示未配置）
+        settings.put("personalLlmApiKey", cleanSecret(source.get("personalLlmApiKey")));
+        settings.put("personalLlmBaseUrl", cleanUrl(source.get("personalLlmBaseUrl")));
+        settings.put("personalLlmModel", cleanShort(source.get("personalLlmModel")));
         return settings;
+    }
+
+    private static String cleanSecret(Object value) {
+        var text = value == null ? "" : String.valueOf(value).strip();
+        return text.length() > 200 ? text.substring(0, 200) : text;
+    }
+
+    private static String cleanUrl(Object value) {
+        var text = value == null ? "" : String.valueOf(value).strip();
+        if (text.isEmpty()) {
+            return "";
+        }
+        return text.startsWith("http://") || text.startsWith("https://") ? (text.length() > 300 ? text.substring(0, 300) : text) : "";
+    }
+
+    private static String cleanShort(Object value) {
+        var text = value == null ? "" : String.valueOf(value).strip();
+        return text.length() > 80 ? text.substring(0, 80) : text;
     }
 
     private String choice(Object value, Set<String> allowed, String fallback) {
