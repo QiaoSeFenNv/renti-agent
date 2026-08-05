@@ -65,10 +65,19 @@ pipeline {
                   -f renti-agent-backend/agent-service/Dockerfile \
                   renti-agent-backend/agent-service
 
-                echo "===> 构建 front 镜像"
+                echo "===> 构建 front 镜像（地图变量从部署目录 .env 读取）"
+                # 只读 VITE_ 变量，不影响其它环境变量
+                VITE_TIANDITU_WEB_KEY=$(sed -n 's/^VITE_TIANDITU_WEB_KEY=//p' ${DEPLOY_DIR}/.env | tr -d '"' | head -1)
+                VITE_MAP_PROVIDER=$(sed -n 's/^VITE_MAP_PROVIDER=//p' ${DEPLOY_DIR}/.env | tr -d '"' | head -1)
+                VITE_AMAP_JS_KEY=$(sed -n 's/^VITE_AMAP_JS_KEY=//p' ${DEPLOY_DIR}/.env | tr -d '"' | head -1)
+                VITE_AMAP_SECURITY_JS_CODE=$(sed -n 's/^VITE_AMAP_SECURITY_JS_CODE=//p' ${DEPLOY_DIR}/.env | tr -d '"' | head -1)
                 docker build \
                   -t ghcr.io/${GHCR_NS}/renti-agent-front:${IMAGE_TAG} \
                   -f renti-agent-front/Dockerfile \
+                  --build-arg VITE_TIANDITU_WEB_KEY="${VITE_TIANDITU_WEB_KEY}" \
+                  --build-arg VITE_MAP_PROVIDER="${VITE_MAP_PROVIDER:-tianditu}" \
+                  --build-arg VITE_AMAP_JS_KEY="${VITE_AMAP_JS_KEY}" \
+                  --build-arg VITE_AMAP_SECURITY_JS_CODE="${VITE_AMAP_SECURITY_JS_CODE}" \
                   renti-agent-front
                 '''
             }
