@@ -1,4 +1,4 @@
-"""房源问答 LangGraph 编排（带持久记忆 + 高德/收藏工具）。
+"""房源问答 LangGraph 编排（带持久记忆 + 地图/收藏工具）。
 
 图结构：load_context → agent ⇄ tools（≤4 轮）→ finalize。
 - 记忆：PostgresSaver checkpointer，thread_id 由 Java 传入（chat-session-{id}）；
@@ -13,13 +13,16 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
+import queue
 import re
 import threading
 from typing import Annotated, Any
 
 from langchain_core.messages import (
     AIMessage,
+    AIMessageChunk,
     BaseMessage,
     HumanMessage,
     RemoveMessage,
@@ -241,7 +244,21 @@ def _agent_node(state: ChatState) -> dict[str, Any]:
 
     system = SystemMessage(content=_system_prompt(state))
     model = get_chat_model(temperature=0.3).bind_tools(_tool_specs())
-    response = model.invoke([system, *messages])
+    # 流式生成（打字机效果）：优先用 stream，不支持则回退 invoke
+    try:
+        response = model.stream([system, *messages])
+        chunks = list(response)
+        if chunks:
+            response = chunks[0]
+            for chunk in chunks[1:]:
+                response = response + chunk
+        else:
+            response = None
+    except (AttributeError, NotImplementedError):
+        response = None
+    if response is None:
+        response = model.invoke([system, *messages])
+
     rounds = int(state.get("tool_rounds") or 0)
     if getattr(response, "tool_calls", None):
         rounds += 1
@@ -312,8 +329,12 @@ def _system_prompt(state: ChatState) -> str:
         "用户问周边配套（商场/超市/医院等）用 around_poi；问通勤用 commute（目的地可以是“家”“公司”等常用地点标签，"
         "多个目的地就分别调用；若常用地点不存在，回答中询问具体地址并提示可在地图上保存锚点）；"
         "要对比收藏房源用 list_favorites 或已注入的收藏对比上下文。",
-        "answer 必须是纯文本短段落（可用「·」列点），不要 Markdown 排版符号。",
-        "最终回答只输出 JSON 对象：{\"answer\": \"回答文本\", \"citations\": [{\"label\": \"依据名\", \"value\": \"依据内容\"}]}。",
+        "把回答拆成结构化的 sections（小标题 + 要点），不要把所有内容堆在一段。",
+        "最终回答只输出 JSON 对象：{\"answer\": \"一句话总结（30字内纯文本）\", "
+        "\"sections\": [{\"title\": \"小节标题（如 地段通勤/价格分析/周边配套/看房建议）\", "
+        "\"items\": [\"要点1\", \"要点2\"]}], "
+        "\"citations\": [{\"label\": \"依据名\", \"value\": \"依据内容\"}]}。"
+        "要求：sections 每节 1-3 条要点，每条 20-40 字，纯文本不要 Markdown 符号。",
         f"房源上下文:{context}",
     ]
     summary = state.get("summary") or ""
@@ -365,6 +386,163 @@ def _get_graph() -> Any:
                 checkpointer, _ = _get_checkpointer()
                 _compiled_graph = builder.compile(checkpointer=checkpointer)
     return _compiled_graph
+
+
+async def run_property_chat_stream(payload: dict[str, Any]):
+    """流式问答生成器（SSE）。逐 chunk yield，包含思考过程和最终答案。"""
+    from app.llm import set_llm_disabled, set_llm_override
+
+    set_llm_override(payload.get("llm"))
+    set_llm_disabled(bool(payload.get("llmDisabled")))
+    listing = payload.get("listing") if isinstance(payload.get("listing"), dict) else {}
+    listing_id = str(payload.get("listingId") or listing.get("listingId") or listing.get("id") or "")
+    question = str(payload.get("message") or "").strip()
+    user_id = int(payload.get("userId") or 0)
+    thread_id = str(payload.get("threadId") or "") or f"user-{user_id}-listing-{listing_id}"
+    history = payload.get("history") if isinstance(payload.get("history"), list) else []
+    favorite_ids = [str(x) for x in payload.get("favoriteListingIds") or [] if str(x)][:5]
+    trace: list[dict[str, str]] = []
+
+    if not question:
+        yield json.dumps({"type": "error", "code": "message_required", "summary": "请输入要询问的问题。"}, ensure_ascii=False) + "\n"
+        return
+    if not listing and listing_id:
+        listing = tools.listing_detail(listing_id, trace) or {}
+    if not llm_configured():
+        trace.append({"tool": "property_chat_agent", "status": "not_configured", "summary": "DeepSeek 未配置，使用本地回答。"})
+        fallback = _fallback_chat_answer(question, listing, trace)
+        yield json.dumps({"type": "content", "delta": fallback.get("content", ""), "done": True}, ensure_ascii=False) + "\n"
+        yield json.dumps({"type": "final", **fallback}, ensure_ascii=False) + "\n"
+        return
+
+    graph = _get_graph()
+    _, checkpointer_kind = _get_checkpointer()
+    config = {"configurable": {"thread_id": thread_id}}
+
+    input_messages: list[BaseMessage] = []
+    try:
+        snapshot = graph.get_state(config)
+        has_memory = bool((snapshot.values or {}).get("messages"))
+    except Exception:
+        has_memory = False
+    if not has_memory:
+        for item in history[-10:]:
+            role = str((item or {}).get("role") or "")
+            content = str((item or {}).get("content") or "").strip()
+            if content:
+                input_messages.append(HumanMessage(content=content) if role == "user" else AIMessage(content=content))
+    input_messages.append(HumanMessage(content=question))
+
+    state_input: dict[str, Any] = {
+        "messages": input_messages,
+        "listing": listing,
+        "listing_id": listing_id,
+        "city": str(listing.get("city") or "上海"),
+        "user_id": user_id,
+        "tool_rounds": 0,
+        "trace": trace,
+    }
+    if favorite_ids:
+        favorites_context = [
+            _public_listing(row) | {"listingId": row.get("listingId") or row.get("id")}
+            for row in tools.listing_details(favorite_ids, trace)
+        ]
+        state_input["favorites_context"] = favorites_context
+
+    # 同步 checkpointer（PostgresSaver）不支持 graph.astream 的异步方法：
+    # 在 worker 线程跑同步 graph.stream（token 级 messages 模式），经线程安全 queue 桥接回 async 生成器。
+    bridge_queue: queue.Queue = queue.Queue()
+    last_tool_names: set[str] = set()
+
+    def _producer() -> None:
+        try:
+            for event in graph.stream(state_input, config=config, stream_mode="messages"):
+                bridge_queue.put(("event", event))
+            bridge_queue.put(("done", None))
+        except Exception as exc:  # noqa: BLE001
+            bridge_queue.put(("error", exc))
+
+    threading.Thread(target=_producer, daemon=True).start()
+
+    try:
+        while True:
+            try:
+                kind, obj = bridge_queue.get(timeout=0.2)
+            except queue.Empty:
+                await asyncio.sleep(0.05)
+                continue
+            if kind == "done":
+                break
+            if kind == "error":
+                raise obj
+            # messages 模式：事件为 (message_chunk, metadata) 元组
+            if not (isinstance(obj, tuple) and len(obj) == 2):
+                continue
+            msg_chunk, metadata = obj
+            if not isinstance(msg_chunk, AIMessageChunk):
+                continue
+            tool_calls = list(getattr(msg_chunk, "tool_calls", None) or [])
+            tool_call_chunks = list(getattr(msg_chunk, "tool_call_chunks", None) or [])
+            if tool_calls:
+                names = {str(tc.get("name", "")) for tc in tool_calls if tc.get("name")}
+                new_names = names - last_tool_names
+                last_tool_names |= names
+                if new_names:
+                    yield json.dumps({"type": "thinking", "action": "调用工具：" + ", ".join(sorted(new_names))}, ensure_ascii=False) + "\n"
+            elif tool_call_chunks and not msg_chunk.content:
+                # 工具调用参数增量：无文本内容，跳过
+                continue
+            text = str(msg_chunk.content or "")
+            if text:
+                delta = _clean_stream_delta(text)
+                if delta:
+                    yield json.dumps({"type": "content", "delta": delta}, ensure_ascii=False) + "\n"
+    except Exception as exc:
+        trace.append({"tool": "property_chat_agent", "status": "fallback",
+                      "summary": f"LangGraph 问答失败：{exc.__class__.__name__}: {str(exc)[:120]}"})
+        yield json.dumps({"type": "error", "summary": f"{exc.__class__.__name__}: {str(exc)[:200]}"}, ensure_ascii=False) + "\n"
+        return
+
+    try:
+        result = graph.get_state(config)
+        final = (result.values or {}).get("messages") or []
+    except Exception:
+        final = []
+
+    content = message_text(final[-1]).strip() if final else ""
+    answer, citations = content, []
+    parsed: dict[str, Any] = {}
+    try:
+        parsed = extract_json_object(content)
+        answer = str(parsed.get("answer") or parsed.get("content") or content).strip()
+        citations = _citation_rows(parsed.get("citations"))
+    except Exception:
+        pass
+    answer = _strip_markdown(answer)
+    if not answer:
+        fallback = _fallback_chat_answer(question, listing, trace)
+        yield json.dumps({"type": "content", "delta": fallback.get("content", ""), "done": True}, ensure_ascii=False) + "\n"
+        yield json.dumps({"type": "final", **fallback}, ensure_ascii=False) + "\n"
+        return
+    if not citations:
+        citations = _default_citations(listing)
+    render = _normalize_chat_render(parsed, answer, citations)
+    trace.insert(0, {
+        "tool": "property_chat_agent",
+        "status": "success",
+        "summary": f"LangGraph 已生成回答（记忆：{checkpointer_kind}，thread={thread_id}）。",
+    })
+
+    yield json.dumps({"type": "content", "delta": "", "done": True}, ensure_ascii=False) + "\n"
+    yield json.dumps({
+        "type": "final",
+        "ok": True,
+        "content": answer,
+        "citations": citations,
+        "render": render,
+        "toolTrace": trace,
+        "agent": {"name": AGENT_NAME, "version": AGENT_VERSION, "threadId": thread_id, "memory": checkpointer_kind}
+    }, ensure_ascii=False) + "\n"
 
 
 def run_property_chat(payload: dict[str, Any]) -> dict[str, Any]:
@@ -433,6 +611,7 @@ def run_property_chat(payload: dict[str, Any]) -> dict[str, Any]:
     final = result.get("messages") or []
     content = message_text(final[-1]).strip() if final else ""
     answer, citations = content, []
+    parsed: dict[str, Any] = {}
     try:
         parsed = extract_json_object(content)
         answer = str(parsed.get("answer") or parsed.get("content") or content).strip()
@@ -445,18 +624,30 @@ def run_property_chat(payload: dict[str, Any]) -> dict[str, Any]:
         return _fallback_chat_answer(question, listing, trace)
     if not citations:
         citations = _default_citations(listing)
+    render = _normalize_chat_render(parsed, answer, citations)
     trace.insert(0, {
         "tool": "property_chat_agent",
         "status": "success",
         "summary": f"LangGraph 已生成回答（记忆：{checkpointer_kind}，thread={thread_id}）。",
     })
-    return {"ok": True, "content": answer, "citations": citations, "toolTrace": trace,
+    return {"ok": True, "content": answer, "citations": citations, "render": render, "toolTrace": trace,
             "agent": {"name": AGENT_NAME, "version": AGENT_VERSION, "threadId": thread_id, "memory": checkpointer_kind}}
 
 
 # ---------------------------------------------------------------------------
 # 降级与输出规整
 # ---------------------------------------------------------------------------
+
+
+def _clean_stream_delta(text: str) -> str:
+    """流式 content 增量：LLM 常输出 {"answer": ...} JSON，抽出 answer 字段并去 markdown。"""
+    value = str(text or "").strip()
+    try:
+        parsed = extract_json_object(value)
+        value = str(parsed.get("answer") or parsed.get("content") or value).strip()
+    except Exception:
+        pass
+    return _strip_markdown(value)
 
 
 def _strip_markdown(text: str) -> str:
@@ -477,7 +668,7 @@ def _fallback_chat_answer(question: str, listing: dict[str, Any], trace: list[di
     if re.search(r"通勤|距离|地铁|交通|commute|metro", normalized):
         answer = (
             f"{title} 最近轨交为 {metro}" + (f"，约 {metro_distance} 米。" if metro_distance else "，距离数据待补全。")
-            + "路线距离和时长以后端高德距离服务为准。"
+            + "路线距离和时长以后端地图路线服务为准。"
         )
     elif re.search(r"价格|租金|预算|贵|便宜|price|rent", normalized):
         answer = f"当前记录中的租金为 {price} 元/月，来源 {listing.get('source') or '采集数据'}，建议核验最新价格、押金和付款周期。"
@@ -513,6 +704,53 @@ def _citation_rows(value: Any) -> list[dict[str, str]]:
             if label and citation_value:
                 rows.append({"label": label, "value": citation_value})
     return rows[:6]
+
+
+def _normalize_chat_render(parsed: dict[str, Any], answer: str, citations: list[dict[str, str]]) -> dict[str, Any]:
+    """把 LLM 回答归一化为结构化渲染对象 {summary, sections, citations}，前端按结构展示。
+
+    - summary：一句话总结
+    - sections：[{title, items}]；LLM 未给结构时按纯文本启发式拆分（「·」/「-」列点 → 一节"要点"）
+    保证返回形状稳定，前端只需适配一种结构。
+    """
+    summary = _strip_markdown(str(parsed.get("answer") or "").strip()) or answer or ""
+    sections: list[dict[str, Any]] = []
+
+    raw_sections = parsed.get("sections")
+    if isinstance(raw_sections, list):
+        for sec in raw_sections:
+            if not isinstance(sec, dict):
+                continue
+            title = _strip_markdown(str(sec.get("title") or "").strip())[:24]
+            items = sec.get("items")
+            item_list: list[str] = []
+            if isinstance(items, list):
+                for item in items:
+                    text = _strip_markdown(str(item or "").strip())
+                    if text:
+                        item_list.append(text[:120])
+            elif isinstance(items, str):
+                for piece in re.split(r"[；;。\n]+", items):
+                    text = _strip_markdown(piece.strip())
+                    if text:
+                        item_list.append(text[:120])
+            if title and item_list:
+                sections.append({"title": title, "items": item_list[:6]})
+
+    if not sections:
+        # 启发式兜底：按列点/换行拆成单一"要点"节
+        parts = [p.strip() for p in re.split(r"[·•\-]|\n+", answer) if p.strip()]
+        parts = [_strip_markdown(p) for p in parts if _strip_markdown(p)]
+        if len(parts) > 1:
+            sections.append({"title": "要点", "items": [p[:120] for p in parts[:8]]})
+        elif parts:
+            sections.append({"title": "要点", "items": [parts[0][:120]]})
+
+    return {
+        "summary": summary[:400],
+        "sections": sections,
+        "citations": citations,
+    }
 
 
 def _listing_coords(listing: dict[str, Any]) -> tuple[float | None, float | None]:

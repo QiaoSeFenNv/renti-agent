@@ -28,9 +28,10 @@ def set_llm_disabled(value: bool) -> None:
 
 
 def set_llm_override(value: dict[str, Any] | None) -> None:
-    """入口处调用：value 形如 {"apiKey":..., "baseUrl":..., "model":...}，apiKey 为空视为未配置。"""
+    """入口处调用：value 形如 {"provider":"openai|anthropic","apiKey":...,"baseUrl":...,"model":...}，apiKey 为空视为未配置。"""
     if isinstance(value, dict) and str(value.get("apiKey") or "").strip():
         _llm_override.set({
+            "provider": str(value.get("provider") or "openai").strip().lower(),
             "apiKey": str(value.get("apiKey") or "").strip(),
             "baseUrl": str(value.get("baseUrl") or "").strip(),
             "model": str(value.get("model") or "").strip(),
@@ -47,7 +48,7 @@ def llm_configured() -> bool:
     return bool(settings.deepseek_api_key and settings.deepseek_chat_model)
 
 
-def get_chat_model(temperature: float = 0.2, json_mode: bool = False) -> ChatOpenAI:
+def get_chat_model(temperature: float = 0.2, json_mode: bool = False):
     override = _llm_override.get()
     if override is None and _llm_disabled.get():
         raise RuntimeError("平台 LLM 额度已用完，本次请求禁用平台模型。")
@@ -57,6 +58,19 @@ def get_chat_model(temperature: float = 0.2, json_mode: bool = False) -> ChatOpe
     if json_mode:
         kwargs["response_format"] = {"type": "json_object"}
     if override is not None:
+        # Anthropic 协议：ChatAnthropic（json_mode 由提示词约束，extract_json_object 容错解析）
+        if override.get("provider") == "anthropic":
+            from langchain_anthropic import ChatAnthropic
+
+            return ChatAnthropic(
+                api_key=override["apiKey"],
+                base_url=override.get("baseUrl") or None,
+                model=override.get("model") or "claude-sonnet-4-5",
+                temperature=temperature,
+                timeout=settings.llm_timeout_seconds,
+                max_retries=1,
+                max_tokens=4096,
+            )
         return ChatOpenAI(
             base_url=override.get("baseUrl") or settings.deepseek_base_url,
             api_key=override["apiKey"],

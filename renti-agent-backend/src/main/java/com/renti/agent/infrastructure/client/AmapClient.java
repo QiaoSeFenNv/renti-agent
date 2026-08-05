@@ -18,7 +18,12 @@ import org.springframework.web.client.RestClient;
  */
 @Slf4j
 @Component
-public class AmapClient {
+public class AmapClient implements MapProvider {
+
+    @Override
+    public String name() {
+        return "amap";
+    }
 
     /** 对齐旧 AmapToolResponse：status ∈ success/empty/error/skipped */
     public record AmapResult(String status, Object data, String message) {

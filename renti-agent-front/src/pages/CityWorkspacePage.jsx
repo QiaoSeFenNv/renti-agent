@@ -24,8 +24,8 @@ import {
   sortListings,
   toNumber,
 } from '../features/workspace/utils.js'
-import useAmap from '../hooks/useAmap.js'
-import { listEnabledCities, rememberCity } from '../features/city/entryCity.js'
+import useCityMap from '../hooks/useCityMap.js'
+import { getCityCenter, listEnabledCities, rememberCity } from '../features/city/entryCity.js'
 import { agentService, listingService, searchService } from '../services/searchService.js'
 import { userService } from '../services/userService.js'
 import { useAuthStore } from '../store/authStore.js'
@@ -67,7 +67,7 @@ function CityWorkspacePage() {
   const isImportMode = mode === 'user_import'
   const { status: authStatus, user, fetchSession, logout } = useAuthStore()
 
-  const { containerRef, mapRef, amap, ready: mapReady, error: mapError } = useAmap({
+  const { containerRef, engineRef, ready: mapReady, error: mapError } = useCityMap({
     center: DEFAULT_CENTER,
     zoom: 12,
   })
@@ -138,30 +138,24 @@ function CityWorkspacePage() {
   }
 
   useEffect(() => {
-    const map = mapRef.current
-    if (!mapReady || !map || !amap) return undefined
-    refPointMarkersRef.current.forEach((marker) => marker.setMap(null))
-    refPointMarkersRef.current = refPoints.map((point) => {
-      const element = document.createElement('div')
-      element.className =
-        'cursor-pointer whitespace-nowrap rounded-full bg-orange-500/90 px-2 py-0.5 text-[11px] font-medium text-white ring-1 ring-white/30 shadow'
-      element.textContent = `📍 ${point.label} ×`
-      element.title = '点击移除该参考点'
-      element.addEventListener('click', () => removeReferencePoint(point.label))
-      return new amap.Marker({
-        position: [point.longitude, point.latitude],
-        content: element,
-        anchor: 'bottom-center',
+    const engine = engineRef.current
+    if (!mapReady || !engine) return undefined
+    refPointMarkersRef.current.forEach((marker) => marker.remove())
+    refPointMarkersRef.current = refPoints.map((point) =>
+      engine.addMarker({
+        lnglat: [point.longitude, point.latitude],
+        anchor: 'bottom',
         zIndex: 145,
-        map,
-      })
-    })
+        html: `<span class="cursor-pointer whitespace-nowrap rounded-full bg-orange-500/90 px-2 py-0.5 text-[11px] font-medium text-white ring-1 ring-white/30 shadow" title="点击移除该参考点">📍 ${escapeHtml(point.label)} ×</span>`,
+        onClick: () => removeReferencePoint(point.label),
+      }),
+    )
     return () => {
-      refPointMarkersRef.current.forEach((marker) => marker.setMap(null))
+      refPointMarkersRef.current.forEach((marker) => marker.remove())
       refPointMarkersRef.current = []
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [mapReady, amap, refPoints])
+  }, [mapReady, refPoints])
 
   /** 进入提示 3 秒后自动消失 */
   useEffect(() => {
@@ -170,14 +164,16 @@ function CityWorkspacePage() {
     return () => clearTimeout(timer)
   }, [entryNotice])
 
-  /** 切换城市后把地图定位到该城市 */
+  /** 切换城市后把地图定位到该城市（城市默认坐标来自 /api/cities，GCJ02） */
   useEffect(() => {
-    const map = mapRef.current
-    if (!mapReady || !map) return
-    try {
-      map.setCity(city)
-    } catch {
-      /* 高德 setCity 对未知城市静默失败即可 */
+    const engine = engineRef.current
+    if (!mapReady || !engine) return
+    let disposed = false
+    getCityCenter(city).then((centerPoint) => {
+      if (!disposed && centerPoint) engine.setView(centerPoint, 11)
+    })
+    return () => {
+      disposed = true
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mapReady, city])
@@ -197,29 +193,25 @@ function CityWorkspacePage() {
   }, [])
 
   useEffect(() => {
-    const map = mapRef.current
-    if (!mapReady || !map || !amap) return undefined
-    anchorMarkersRef.current.forEach((marker) => marker.setMap(null))
+    const engine = engineRef.current
+    if (!mapReady || !engine) return undefined
+    anchorMarkersRef.current.forEach((marker) => marker.remove())
     anchorMarkersRef.current = anchors
       .filter((place) => Number.isFinite(Number(place.longitude)) && Number.isFinite(Number(place.latitude)))
       .map((place) => {
-        const element = document.createElement('div')
-        element.className =
-          'whitespace-nowrap rounded-full bg-amber-500/90 px-2 py-0.5 text-[11px] font-medium text-white ring-1 ring-white/30 shadow'
-        element.textContent = `${/家/.test(place.label) ? '🏠' : /公司/.test(place.label) ? '🏢' : '⭐'} ${place.label}`
-        return new amap.Marker({
-          position: [Number(place.longitude), Number(place.latitude)],
-          content: element,
-          anchor: 'bottom-center',
+        const icon = /家/.test(place.label) ? '🏠' : /公司/.test(place.label) ? '🏢' : '⭐'
+        return engine.addMarker({
+          lnglat: [Number(place.longitude), Number(place.latitude)],
+          anchor: 'bottom',
           zIndex: 140,
-          map,
+          html: `<span class="whitespace-nowrap rounded-full bg-amber-500/90 px-2 py-0.5 text-[11px] font-medium text-white ring-1 ring-white/30 shadow">${icon} ${escapeHtml(place.label)}</span>`,
         })
       })
     return () => {
-      anchorMarkersRef.current.forEach((marker) => marker.setMap(null))
+      anchorMarkersRef.current.forEach((marker) => marker.remove())
       anchorMarkersRef.current = []
     }
-  }, [mapReady, amap, mapRef, anchors])
+  }, [mapReady, engineRef, anchors])
 
   /** 点击弹窗内保存锚点：立即落库，避免用户离开丢失标记 */
   const saveAnchorFromPick = async (label) => {
@@ -320,7 +312,6 @@ function CityWorkspacePage() {
 
   const seqRef = useRef(0)
   const markersRef = useRef([])
-  const infoWindowRef = useRef(null)
   const targetMarkerRef = useRef(null)
   const circleRef = useRef(null)
   const lastSearchRef = useRef(null)
@@ -405,7 +396,7 @@ function CityWorkspacePage() {
     setPage(Math.max(1, pageNumber))
     setActionError('')
     setManualTarget(null)
-    infoWindowRef.current?.close?.()
+    engineRef.current?.closePopup()
     try {
       const data = await listingService.latest(current.city, current.pageSize, Math.max(1, pageNumber))
       if (seq !== seqRef.current) return
@@ -452,7 +443,7 @@ function CityWorkspacePage() {
       setSelectedId('')
       setPage(1)
       setActionError('')
-      infoWindowRef.current?.close?.()
+      engineRef.current?.closePopup()
 
       const payload = {
         queryText: searchText,
@@ -511,7 +502,7 @@ function CityWorkspacePage() {
     setPage(1)
     setActionError('')
     setManualTarget(null)
-    infoWindowRef.current?.close?.()
+    engineRef.current?.closePopup()
     try {
       const data = await searchService.keywordSearch({
         query: q,
@@ -538,14 +529,52 @@ function CityWorkspacePage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pageSizeOverride])
 
-  /** 首屏：有 ?q= 则直接 Agent 深度搜索，否则默认展示最新采集的全量房源 */
+  /** 持久化工作台查询状态（详情返回时恢复，避免重新加载刷新结果） */
+  useEffect(() => {
+    if (search.status !== 'ready') return
+    try {
+      sessionStorage.setItem(
+        `renti.workspace.${city}`,
+        JSON.stringify({
+          queryText,
+          search: { status: 'ready', error: '', result: search.result, engine: search.engine },
+          sort,
+          page,
+          radius,
+          lastSearch: lastSearchRef.current,
+        }),
+      )
+    } catch {
+      /* 存储失败不影响使用 */
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [search, queryText, sort, page, radius, city])
+
+  /** 首屏：优先恢复上次查询状态；否则有 ?q= 走深度搜索，没有则展示最新采集的全量房源 */
   useEffect(() => {
     if (autoSearchedRef.current || !settingsLoaded || isImportMode) return
     autoSearchedRef.current = true
+    try {
+      const raw = sessionStorage.getItem(`renti.workspace.${city}`)
+      if (raw) {
+        const saved = JSON.parse(raw)
+        if (saved && saved.search && saved.search.result) {
+          setSearch(saved.search)
+          setQueryText(saved.queryText || '')
+          setSort(saved.sort || 'score_desc')
+          setPage(saved.page || 1)
+          setRadius(saved.radius ?? null)
+          if (saved.lastSearch) lastSearchRef.current = saved.lastSearch
+          return
+        }
+      }
+    } catch {
+      /* 恢复失败则走正常加载 */
+    }
     const q = searchParams.get('q')
     if (q && q.trim()) runSearch({ queryText: q.trim() })
     else loadLatest()
-  }, [settingsLoaded, isImportMode, searchParams, runSearch, loadLatest])
+  }, [settingsLoaded, isImportMode, searchParams, runSearch, loadLatest, city])
 
   /* ---------------- user_import 模式：导入房源 ---------------- */
 
@@ -645,8 +674,8 @@ function CityWorkspacePage() {
 
   const openInfoWindow = useCallback(
     (item) => {
-      const map = mapRef.current
-      if (!map || !amap || !item || !Number.isFinite(item.longitude) || !Number.isFinite(item.latitude)) return
+      const engine = engineRef.current
+      if (!engine || !item || !Number.isFinite(item.longitude) || !Number.isFinite(item.latitude)) return
 
       const root = document.createElement('div')
       root.className = 'w-64 overflow-hidden rounded-2xl bg-surface-raised shadow-float ring-1 ring-white/10'
@@ -674,101 +703,77 @@ function CityWorkspacePage() {
       })
       root.appendChild(detailButton)
 
-      if (!infoWindowRef.current) {
-        infoWindowRef.current = new amap.InfoWindow({ offset: new amap.Pixel(0, -40) })
-      }
-      infoWindowRef.current.setContent(root)
-      infoWindowRef.current.open(map, [item.longitude, item.latitude])
+      engine.openPopup({ lnglat: [item.longitude, item.latitude], element: root, offsetY: -40 })
     },
-    [amap, mapRef],
+    [engineRef],
   )
 
   /** 房源 marker 渲染（当前页 / 前 100 条） */
   useEffect(() => {
-    const map = mapRef.current
-    if (!mapReady || !map || !amap) return
-    markersRef.current.forEach((marker) => marker.setMap(null))
+    const engine = engineRef.current
+    if (!mapReady || !engine) return
+    markersRef.current.forEach((marker) => marker.remove())
     markersRef.current = visibleMarkers.map((marker) => {
       const selected = marker.id === selectedId
-      const element = document.createElement('button')
-      element.type = 'button'
-      element.className = [
-        'map-listing-marker whitespace-nowrap rounded-full px-3 py-1.5 font-mono text-xs font-bold transition ring-1',
+      const pillClass = [
+        'map-listing-marker inline-block whitespace-nowrap rounded-full px-3 py-1.5 font-mono text-xs font-bold transition ring-1',
         selected
           ? 'map-listing-marker--selected'
           : marker.withinRadius === false
             ? 'map-listing-marker--muted'
             : 'map-listing-marker--default',
       ].join(' ')
-      element.textContent = marker.priceLabel || marker.title || '房源'
-      element.setAttribute('aria-label', `${marker.title || '房源'} ${marker.priceLabel || ''}`)
-
-      const instance = new amap.Marker({
-        position: [marker.longitude, marker.latitude],
-        content: element,
-        anchor: 'bottom-center',
+      const text = marker.priceLabel || marker.title || '房源'
+      return engine.addMarker({
+        lnglat: [marker.longitude, marker.latitude],
+        anchor: 'bottom',
         zIndex: selected ? 130 : 110,
-        title: marker.title || '',
-        map,
+        html: `<button type="button" class="${pillClass}" aria-label="${escapeHtml(`${marker.title || '房源'} ${marker.priceLabel || ''}`)}">${escapeHtml(text)}</button>`,
+        onClick: () => {
+          setSelectedId(marker.id)
+          const item = listingIndexRef.current.get(marker.id) || marker
+          openInfoWindow(item)
+          document
+            .getElementById(`listing-card-${marker.id}`)
+            ?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
+        },
       })
-      instance.on('click', () => {
-        setSelectedId(marker.id)
-        const item = listingIndexRef.current.get(marker.id) || marker
-        openInfoWindow(item)
-        document
-          .getElementById(`listing-card-${marker.id}`)
-          ?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
-      })
-      return instance
     })
-  }, [mapReady, amap, mapRef, visibleMarkers, selectedId, openInfoWindow])
+  }, [mapReady, engineRef, visibleMarkers, selectedId, openInfoWindow])
 
   /** 目标点 marker + 半径圈；搜索结果变化时定位地图 */
   useEffect(() => {
-    const map = mapRef.current
-    if (!mapReady || !map || !amap) return
-    targetMarkerRef.current?.setMap(null)
+    const engine = engineRef.current
+    if (!mapReady || !engine) return
+    targetMarkerRef.current?.remove()
     targetMarkerRef.current = null
-    circleRef.current?.setMap(null)
+    circleRef.current?.remove()
     circleRef.current = null
     if (!targetCenter) return
 
-    // 目标点始终用固定小尺寸的纹波标记：尺寸创建后不再变化，
-    // AMap 按初始尺寸计算的 center 锚点偏移保持正确；半径范围只由 amap.Circle 表达。
-    const element = document.createElement('div')
-    element.className = 'map-target-ripple map-target-ripple--point'
-    element.setAttribute('aria-label', targetCenter.label)
-    element.innerHTML = `
-      <span class="map-target-ripple__wave map-target-ripple__wave--one"></span>
-      <span class="map-target-ripple__wave map-target-ripple__wave--two"></span>
-      <span class="map-target-ripple__wave map-target-ripple__wave--three"></span>
-      <span class="map-target-ripple__final-ring"></span>
-      <span class="map-target-ripple__core"></span>`
-    targetMarkerRef.current = new amap.Marker({
-      position: [targetCenter.lng, targetCenter.lat],
-      content: element,
+    targetMarkerRef.current = engine.addMarker({
+      lnglat: [targetCenter.lng, targetCenter.lat],
       anchor: 'center',
       zIndex: 150,
-      map,
+      html: `<div class="map-target-ripple map-target-ripple--point" aria-label="${escapeHtml(targetCenter.label || '目标点')}">
+        <span class="map-target-ripple__wave map-target-ripple__wave--one"></span>
+        <span class="map-target-ripple__wave map-target-ripple__wave--two"></span>
+        <span class="map-target-ripple__wave map-target-ripple__wave--three"></span>
+        <span class="map-target-ripple__final-ring"></span>
+        <span class="map-target-ripple__core"></span>
+      </div>`,
     })
 
     if (Number.isFinite(resultRadius) && resultRadius > 0) {
-      circleRef.current = new amap.Circle({
-        center: [targetCenter.lng, targetCenter.lat],
+      circleRef.current = engine.addCircle({
+        lnglat: [targetCenter.lng, targetCenter.lat],
         radius: resultRadius,
-        strokeColor: '#1678c2',
-        strokeOpacity: 0.52,
-        strokeWeight: 1.4,
-        fillColor: '#2bb7c8',
-        fillOpacity: 0.08,
-        bubble: true,
       })
-      map.add(circleRef.current)
-      map.setZoomAndCenter(radiusToZoom(resultRadius), [targetCenter.lng, targetCenter.lat])
+      engine.setView([targetCenter.lng, targetCenter.lat], radiusToZoom(resultRadius))
     } else {
-      map.setZoomAndCenter(11, [targetCenter.lng, targetCenter.lat])
+      engine.setView([targetCenter.lng, targetCenter.lat], 11)
     }
-  }, [mapReady, amap, mapRef, targetCenter, resultRadius])
+  }, [mapReady, engineRef, targetCenter, resultRadius])
 
   /** 地图点击 → 弹出选择：设为搜索目标点 / 标记为家/公司/其他锚点 */
   const handleMapClickRef = useRef(null)
@@ -781,23 +786,21 @@ function CityWorkspacePage() {
   }
 
   useEffect(() => {
-    const map = mapRef.current
-    if (!mapReady || !map) return undefined
-    const handler = (event) => {
-      handleMapClickRef.current?.(event.lnglat.getLng(), event.lnglat.getLat())
-    }
-    map.on('click', handler)
-    return () => map.off('click', handler)
-  }, [mapReady, mapRef])
+    const engine = engineRef.current
+    if (!mapReady || !engine) return undefined
+    const handler = ([lng, lat]) => handleMapClickRef.current?.(lng, lat)
+    engine.onClick(handler)
+    return () => engine.offClick?.(handler)
+  }, [mapReady, engineRef])
 
-  /** 卸载时清理覆盖物（map.destroy 由 useAmap 负责） */
+  /** 卸载时清理覆盖物（地图销毁由 useCityMap 负责） */
   useEffect(
     () => () => {
-      markersRef.current.forEach((marker) => marker.setMap(null))
+      markersRef.current.forEach((marker) => marker.remove())
       markersRef.current = []
-      targetMarkerRef.current?.setMap(null)
-      circleRef.current?.setMap(null)
-      infoWindowRef.current?.close?.()
+      targetMarkerRef.current?.remove()
+      circleRef.current?.remove()
+      engineRef.current?.closePopup()
     },
     [],
   )
@@ -806,9 +809,9 @@ function CityWorkspacePage() {
 
   const handleSelectListing = (item) => {
     setSelectedId(item.id)
-    const map = mapRef.current
-    if (map && Number.isFinite(item.longitude) && Number.isFinite(item.latitude)) {
-      map.setZoomAndCenter(16, [item.longitude, item.latitude])
+    const engine = engineRef.current
+    if (engine && Number.isFinite(item.longitude) && Number.isFinite(item.latitude)) {
+      engine.setView([item.longitude, item.latitude], 16)
       openInfoWindow(item)
     }
   }
@@ -979,7 +982,7 @@ function CityWorkspacePage() {
   return (
     <div className="relative h-screen w-full overflow-hidden bg-ink-50">
       {/* ---------- 全屏地图 ---------- */}
-      <div ref={containerRef} className="absolute inset-0" role="application" aria-label={`${city}房源地图`} />
+      <div ref={containerRef} className="absolute inset-0 z-0" role="application" aria-label={`${city}房源地图`} />
 
       {!mapReady && !mapError && (
         <div className="absolute inset-0 z-10 flex items-center justify-center overflow-hidden bg-ink-50">

@@ -81,6 +81,7 @@ public class ImportUrlParseService {
                     DeepSeekClient.ChatMessage.user("网页 URL：" + url + "\n网页文本：\n" + pageText));
             if (usePersonal) {
                 answer = deepSeekClient.chatWith(
+                        str(settings.get("personalLlmProvider")).equalsIgnoreCase("anthropic") ? "anthropic" : "openai",
                         str(settings.get("personalLlmBaseUrl")).isBlank()
                                 ? "https://api.deepseek.com" : str(settings.get("personalLlmBaseUrl")),
                         personalKey,
@@ -88,7 +89,8 @@ public class ImportUrlParseService {
                                 ? "deepseek-chat" : str(settings.get("personalLlmModel")),
                         60, messages, 0.1);
             } else {
-                answer = deepSeekClient.chat(messages, 0.1);
+                // 平台路径：尊重用户按用途选择的聊天模型（URL 解析归入 chat 用途）
+                answer = deepSeekClient.chatWithModel(str(settings.get("chatModel")), messages, 0.1);
             }
         } catch (Exception exception) {
             return error("llm_failed", "AI 解析失败：" + exception.getMessage());

@@ -244,6 +244,32 @@
     opacity: 0.25;
   }
 
+  /* Leaflet + 天地图：瓦片保持原始浅色底图（暗色主题下也清晰，数据 marker 用高对比色）；弹窗容器去默认白底交给内容自绘 */
+  html[data-theme='dark'] .leaflet-tile-pane {
+    filter: none;
+  }
+
+  .renti-popup .leaflet-popup-content-wrapper {
+    background: transparent;
+    box-shadow: none;
+    padding: 0;
+    border-radius: 1rem;
+  }
+
+  .renti-popup .leaflet-popup-content {
+    margin: 0;
+    line-height: inherit;
+  }
+
+  .renti-popup .leaflet-popup-tip {
+    background: rgb(var(--color-surface-raised));
+  }
+
+  .leaflet-container {
+    font-family: inherit;
+    background: rgb(var(--color-ink-100));
+  }
+
   html[data-theme='light'] .glass-strong {
     background-color: rgb(var(--color-surface) / 0.9);
     --tw-ring-color: rgb(var(--color-ink-200) / 0.82);

@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.Map;
 
 import com.renti.agent.infrastructure.client.AmapClient;
+import com.renti.agent.infrastructure.client.MapProvider;
 import com.renti.agent.infrastructure.persistence.entity.UserSavedPlaceEntity;
 import com.renti.agent.infrastructure.persistence.repository.UserSavedPlaceRepository;
 import com.renti.agent.modules.search.application.PlaceService;
@@ -33,7 +34,7 @@ public class UserSavedPlaceService {
 
     private final UserSavedPlaceRepository repository;
     private final PlaceService placeService;
-    private final AmapClient amapClient;
+    private final MapProvider amapClient;
 
     @Transactional(readOnly = true)
     public Map<String, Object> listPayload(Long userId) {

@@ -31,8 +31,8 @@ public class IntegrationSettingsService {
 
     private final AtomicReference<Map<String, Object>> cache = new AtomicReference<>();
 
-    /** LLM（DeepSeek）配置 */
-    public record LlmSettings(String apiKey, String baseUrl, String chatModel, double timeoutSeconds) {
+    /** LLM 配置：provider ∈ openai（OpenAI 兼容，含 DeepSeek/OpenCode 网关）| anthropic */
+    public record LlmSettings(String provider, String apiKey, String baseUrl, String chatModel, double timeoutSeconds) {
     }
 
     /** RAG（Jina/Qdrant/检索策略）配置 */
@@ -86,10 +86,33 @@ public class IntegrationSettingsService {
     public LlmSettings llm() {
         var section = section("llm");
         return new LlmSettings(
+                str(section, "provider", "openai"),
                 str(section, "deepseekApiKey", properties.deepseek().apiKey()),
                 str(section, "deepseekBaseUrl", properties.deepseek().baseUrl()),
                 str(section, "deepseekChatModel", properties.deepseek().chatModel()),
                 num(section, "deepseekTimeoutSeconds", 30.0));
+    }
+
+    /** 平台提供给用户选择的模型 ID 列表（llm.availableModels）；未配置返回空表 */
+    public java.util.List<String> llmAvailableModels() {
+        var section = section("llm");
+        if (section.get("availableModels") instanceof java.util.List<?> list) {
+            return list.stream().map(String::valueOf).filter(item -> !item.isBlank()).distinct().toList();
+        }
+        return java.util.List.of();
+    }
+
+    /** 模型档位映射（llm.modelProfiles.{fast|balanced|deep}）；未配置回落 chatModel */
+    @SuppressWarnings("unchecked")
+    public String llmModelForProfile(String profile) {
+        var section = section("llm");
+        if (section.get("modelProfiles") instanceof Map<?, ?> profiles) {
+            var value = ((Map<String, Object>) profiles).get(profile == null ? "" : profile);
+            if (value instanceof String text && !text.isBlank()) {
+                return text.trim();
+            }
+        }
+        return llm().chatModel();
     }
 
     public RagSettings rag() {
@@ -132,6 +155,47 @@ public class IntegrationSettingsService {
     private Map<String, Object> section(String name) {
         var value = rawConfig().get(name);
         return value instanceof Map<?, ?> map ? (Map<String, Object>) map : Map.of();
+    }
+
+    /**
+     * 地图供应商启用顺序（管理端可配）：section mapProviders
+     * {"order": ["tianditu","amap"], "enabled": {"tianditu": true, "amap": true}}。
+     * 未配置时按 fallbackPrimary 优先、另一家兜底；全部被禁用时同样回退默认，保证地图能力不失联。
+     */
+    @SuppressWarnings("unchecked")
+    public java.util.List<String> mapProviderOrder(String fallbackPrimary) {
+        var known = java.util.List.of("tianditu", "amap");
+        var section = section("mapProviders");
+        var order = new java.util.ArrayList<String>();
+        if (section.get("order") instanceof java.util.List<?> configured) {
+            for (var item : configured) {
+                var name = String.valueOf(item).toLowerCase().trim();
+                if (known.contains(name) && !order.contains(name)) {
+                    order.add(name);
+                }
+            }
+        }
+        for (var name : known) {
+            if (!order.contains(name)) {
+                order.add(name);
+            }
+        }
+        var enabled = section.get("enabled") instanceof Map<?, ?> map ? (Map<String, Object>) map : Map.<String, Object>of();
+        var result = order.stream()
+                .filter(name -> !(enabled.get(name) instanceof Boolean flag) || flag)
+                .toList();
+        if (result.isEmpty()) {
+            var primary = known.contains(fallbackPrimary) ? fallbackPrimary : "tianditu";
+            return primary.equals("tianditu") ? java.util.List.of("tianditu", "amap") : java.util.List.of("amap", "tianditu");
+        }
+        // 未显式配置 order 时，把 fallbackPrimary 提到最前
+        if (!(section.get("order") instanceof java.util.List<?>) && result.contains(fallbackPrimary)) {
+            var reordered = new java.util.ArrayList<String>();
+            reordered.add(fallbackPrimary);
+            result.stream().filter(name -> !name.equals(fallbackPrimary)).forEach(reordered::add);
+            return reordered;
+        }
+        return result;
     }
 
     private String str(Map<String, Object> section, String key, String fallback) {

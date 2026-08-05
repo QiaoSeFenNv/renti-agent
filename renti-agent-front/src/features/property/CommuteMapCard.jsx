@@ -3,18 +3,39 @@ import { useEffect, useRef, useState } from 'react'
 import Button from '../../components/ui/Button.jsx'
 import { EmptyState } from '../../components/ui/Feedback.jsx'
 import useAmap from '../../hooks/useAmap.js'
+import { MAP_PROVIDER } from '../../hooks/useLeafletMap.js'
 import { userService } from '../../services/userService.js'
 import { escapeHtml, formatDistance, toNumber } from '../workspace/utils.js'
 import { haversineMeters, isCoordPoint } from './detailUtils.js'
+import LeafletCommuteMap from './LeafletCommuteMap.jsx'
 
 const DEFAULT_CENTER = [121.4737, 31.2304]
 const ANCHOR_PRESETS = ['家', '公司', '其他']
 
 /**
- * 通勤小地图：目标点 + 房源两个 marker、直线 Polyline、周边配套小 marker。
- * 点击地图任意位置可把该点保存为常用地点（家/公司/自定义），供问答通勤查询使用。
+ * 通勤小地图：按 VITE_MAP_PROVIDER 选渲染器——tianditu（默认，Leaflet+天地图瓦片）
+ * 或 amap（高德 JS SDK，保留可随时回切）。两版功能对齐。
+ * 天地图瓦片加载失败时自动降级到高德。
  */
 function CommuteMapCard({ commuteMap }) {
+  const [mapFallback, setMapFallback] = useState(false)
+
+  if (MAP_PROVIDER === 'tianditu' && !mapFallback) {
+    return (
+      <LeafletCommuteMap
+        commuteMap={commuteMap}
+        onTileError={() => {
+          console.warn('[CommuteMapCard] 天地图瓦片加载失败，降级到高德地图')
+          setMapFallback(true)
+        }}
+      />
+    )
+  }
+  return <AmapCommuteMap commuteMap={commuteMap} />
+}
+
+/** 高德 JS SDK 版（历史实现，MAP_PROVIDER=amap 时启用） */
+function AmapCommuteMap({ commuteMap }) {
   const target = commuteMap?.target
   const property = commuteMap?.property
   const targetOk = isCoordPoint(target)
@@ -171,7 +192,7 @@ function CommuteMapCard({ commuteMap }) {
     amenities.filter(isCoordPoint).forEach((amenity) => {
       const element = document.createElement('div')
       element.className =
-        'whitespace-nowrap rounded-full bg-surface-deep/85 px-2 py-0.5 text-[10px] font-medium text-ink-700 ring-1 ring-white/15 backdrop-blur'
+        'whitespace-nowrap rounded-full bg-surface/90 px-2 py-0.5 text-[10px] font-medium text-ink-700 ring-1 ring-white/20 backdrop-blur'
       element.textContent = `${amenity.label || '配套'}${
         Number.isFinite(toNumber(amenity.distanceMeters)) ? ` · ${formatDistance(amenity.distanceMeters)}` : ''
       }`

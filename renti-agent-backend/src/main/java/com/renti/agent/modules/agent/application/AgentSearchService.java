@@ -30,6 +30,7 @@ public class AgentSearchService {
     private final RentalSearchFallbackService fallbackService;
     private final UserSettingsService userSettingsService;
     private final com.renti.agent.modules.user.application.LlmQuotaService llmQuotaService;
+    private final com.renti.agent.modules.platform.application.IntegrationSettingsService integrationSettings;
     private final AgentTraceService agentTraceService;
     private final SearchHistoryService searchHistoryService;
     private final RetrievalAuditService retrievalAuditService;
@@ -42,15 +43,23 @@ public class AgentSearchService {
         Map<String, Object> result;
         String errorMessage = null;
         try {
-            // 个人自备 LLM 只随出站请求发送，不进入 request（避免 apiKey 被审计/交互日志落库）；
-            // 使用平台 LLM 时先扣额度，额度不足则本次禁用平台 LLM（Python 走规则/检索路径）。
+            // LLM override 只随出站请求发送，不进入 request（避免 apiKey 被审计/交互日志落库）；
+            // 个人 Key 不扣额度；平台 Key 先扣额度，额度不足则本次禁用平台 LLM（Python 走规则/检索路径）。
             var outbound = new LinkedHashMap<>(request);
-            var personalLlm = AgentPayloads.personalLlm(userSettingsService.getSettings(userId));
-            if (!personalLlm.isEmpty()) {
-                outbound.put("llm", personalLlm);
-            } else if (!llmQuotaService.tryConsume(userId)) {
-                outbound.put("llmDisabled", true);
-                log.info("llm quota exhausted, rental-search degraded userId={}", userId);
+            var userSettings = userSettingsService.getSettings(userId);
+            var llm = AgentPayloads.resolveLlm(integrationSettings, userSettings, "searchModel",
+                    AgentPayloads.text(payload.get("modelProfile"),
+                            AgentPayloads.text(userSettings.get("modelProfile"), "balanced")));
+            var personal = !AgentPayloads.personalLlm(userSettings).isEmpty();
+            if (!llm.isEmpty() && personal) {
+                outbound.put("llm", llm);
+            } else if (!llm.isEmpty()) {
+                if (llmQuotaService.tryConsume(userId)) {
+                    outbound.put("llm", llm);
+                } else {
+                    outbound.put("llmDisabled", true);
+                    log.info("llm quota exhausted, rental-search degraded userId={}", userId);
+                }
             }
             result = agentServiceClient.rentalSearch(outbound);
             if (!Boolean.TRUE.equals(result.get("ok"))) {

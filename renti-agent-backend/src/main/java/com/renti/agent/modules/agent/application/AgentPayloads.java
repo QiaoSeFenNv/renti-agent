@@ -53,9 +53,35 @@ public final class AgentPayloads {
             return Map.of();
         }
         Map<String, Object> llm = new java.util.LinkedHashMap<>();
+        llm.put("provider", "anthropic".equalsIgnoreCase(text(source.get("personalLlmProvider"))) ? "anthropic" : "openai");
         llm.put("apiKey", apiKey);
         llm.put("baseUrl", text(source.get("personalLlmBaseUrl")));
         llm.put("model", text(source.get("personalLlmModel")));
+        return llm;
+    }
+
+    /**
+     * 解析本次请求应使用的 LLM override：个人自备 Key 优先；否则平台配置 + 按用途模型
+     * （用户按用途自选 > modelProfile 档位映射 > 平台默认模型）。返回 {override, personal}。
+     */
+    public static Map<String, Object> resolveLlm(
+            com.renti.agent.modules.platform.application.IntegrationSettingsService integrationSettings,
+            Map<String, Object> userSettings, String purposeModelKey, String modelProfile) {
+        var personal = personalLlm(userSettings);
+        if (!personal.isEmpty()) {
+            return personal;
+        }
+        var cfg = integrationSettings.llm();
+        if (cfg.apiKey().isBlank()) {
+            return Map.of();
+        }
+        var purposeModel = text(userSettings == null ? null : userSettings.get(purposeModelKey));
+        var model = !purposeModel.isEmpty() ? purposeModel : integrationSettings.llmModelForProfile(modelProfile);
+        Map<String, Object> llm = new java.util.LinkedHashMap<>();
+        llm.put("provider", cfg.provider());
+        llm.put("apiKey", cfg.apiKey());
+        llm.put("baseUrl", cfg.baseUrl());
+        llm.put("model", model);
         return llm;
     }
 

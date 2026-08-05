@@ -17,7 +17,7 @@ from langgraph.graph import END, START, StateGraph
 from typing_extensions import TypedDict
 
 from app import tools
-from app.llm import invoke_json, llm_configured
+from app.llm import extract_json_object, get_chat_model, invoke_json, llm_configured, message_text
 
 AGENT_NAME = "PropertyInsightAgent"
 AGENT_VERSION = "property-insight-v3-langgraph"
@@ -154,7 +154,7 @@ def run_property_insight(payload: dict[str, Any]) -> dict[str, Any]:
             "score": _bounded_int(insight.get("commuteScore"), default=60, minimum=0, maximum=100),
             "summary": _clean(insight.get("commuteSummary"), default="已结合地铁距离和通勤字段进行通勤判断。", limit=500),
             "factors": _string_list(insight.get("commuteFactors"))[:6],
-            "routeNote": _clean(insight.get("commuteRouteNote"), default="地图展示为直线距离；路线距离和时长以后端高德距离服务为准。", limit=500),
+            "routeNote": _clean(insight.get("commuteRouteNote"), default="地图展示为直线距离；路线距离和时长以后端地图路线服务为准。", limit=500),
         },
         "analysisMeta": {
             "status": _clean(insight.get("status"), default="ready", limit=20),
@@ -191,6 +191,136 @@ def run_property_insight(payload: dict[str, Any]) -> dict[str, Any]:
             "userId": user_id,
         },
     }
+
+
+def _build_detail_patch(
+    insight: dict[str, Any],
+    context: dict[str, Any] | None,
+    mode: str,
+    model: str,
+) -> dict[str, Any]:
+    """构造前端 detailPatch（同步与流式共用）。"""
+    computed_at = datetime.now(UTC).isoformat()
+    warnings = _string_list(insight.get("warnings"))[:8]
+    return {
+        "insight": insight.get("insight") or insight.get("summary") or "",
+        "pros": _string_list(insight.get("pros"))[:6],
+        "cons": _string_list(insight.get("cons"))[:6],
+        "nearbyPois": (context or {}).get("nearbyPois") or [],
+        "anchorCommutes": (context or {}).get("anchorCommutes") or [],
+        "score": _bounded_int(insight.get("score"), default=60, minimum=0, maximum=100),
+        "valueIndex": {
+            "score": _bounded_int(insight.get("score"), default=60, minimum=0, maximum=100),
+            "summary": _clean(insight.get("scoreSummary"), default="已结合房租、居住环境、户型面积和配套完成评分。", limit=500),
+            "factors": _factor_rows(insight.get("scoreFactors")),
+            "evidence": _string_list(insight.get("scoreEvidence"))[:6],
+        },
+        "environmentEvaluation": {
+            "score": _bounded_int(insight.get("environmentScore"), default=60, minimum=0, maximum=100),
+            "summary": _clean(insight.get("environmentSummary"), default="已按周边生活环境和房源基础信息进行判断。", limit=500),
+            "factors": _string_list(insight.get("environmentFactors"))[:6],
+        },
+        "commuteEvaluation": {
+            "score": _bounded_int(insight.get("commuteScore"), default=60, minimum=0, maximum=100),
+            "summary": _clean(insight.get("commuteSummary"), default="已结合地铁距离和通勤字段进行通勤判断。", limit=500),
+            "factors": _string_list(insight.get("commuteFactors"))[:6],
+            "routeNote": _clean(insight.get("commuteRouteNote"), default="地图展示为直线距离；路线距离和时长以后端地图路线服务为准。", limit=500),
+        },
+        "analysisMeta": {
+            "status": _clean(insight.get("status"), default="ready", limit=20),
+            "source": "llm" if mode == "llm" else "local_fallback",
+            "computedAt": computed_at,
+            "warnings": warnings,
+            "model": model,
+            "agentMode": mode,
+        },
+    }
+
+
+async def run_property_insight_stream(payload: dict[str, Any]):
+    """流式房源洞察（SSE）：LLM 生成过程中逐字输出 content，最终输出 final 完整结果。"""
+    from app.llm import set_llm_disabled, set_llm_override
+
+    set_llm_override(payload.get("llm"))
+    set_llm_disabled(bool(payload.get("llmDisabled")))
+    listing = payload.get("listing") if isinstance(payload.get("listing"), dict) else {}
+    listing_id = str(payload.get("listingId") or listing.get("listingId") or listing.get("id") or "")
+    focus = str(payload.get("focus") or "balanced")
+    user_id = int(payload.get("userId") or 0)
+    trace: list[dict[str, str]] = []
+
+    if not listing and listing_id:
+        listing = tools.listing_detail(listing_id, trace) or {}
+    if not listing:
+        yield json.dumps({"type": "error", "code": "not_found", "summary": "房源不存在或没有可分析的房源数据。"}, ensure_ascii=False) + "\n"
+        return
+
+    context = _insight_context(listing, listing_id, focus, user_id, trace)
+    mode, status, model, provider = "rules", "fallback", "", "local"
+    full_text = ""
+
+    if llm_configured():
+        try:
+            model = get_chat_model(temperature=0.2)
+            messages = [
+                SystemMessage(content=_insight_system_prompt()),
+                HumanMessage(content=json.dumps({"focus": focus, "context": context}, ensure_ascii=False)),
+            ]
+            async for chunk in model.astream(messages):
+                text = message_text(chunk)
+                if text:
+                    full_text += text
+                    yield json.dumps({"type": "content", "delta": text}, ensure_ascii=False) + "\n"
+            mode, status, provider = "llm", "success", "deepseek"
+        except Exception as exc:
+            trace.insert(0, {"tool": "property_insight_agent", "status": "fallback",
+                             "summary": f"LLM 分析失败，使用规则计算：{exc.__class__.__name__}: {str(exc)[:120]}"})
+            yield json.dumps({"type": "thinking", "action": "LLM 分析失败，改用规则评分"}, ensure_ascii=False) + "\n"
+    else:
+        trace.insert(0, {"tool": "property_insight_agent", "status": "not_configured", "summary": "DeepSeek 未配置，使用规则计算。"})
+
+    if mode == "llm":
+        try:
+            insight = _normalize_insight(extract_json_object(full_text), listing)
+        except Exception:
+            insight = _rule_insight(listing)
+            mode, status = "rules", "fallback"
+    else:
+        insight = _rule_insight(listing)
+    if mode == "llm":
+        from app.config import settings as app_settings
+
+        model = app_settings.deepseek_chat_model
+
+    detail_patch = _build_detail_patch(insight, context, mode, model)
+    warnings = _string_list(insight.get("warnings"))[:8]
+    result = {
+        "ok": True,
+        "listingId": listing_id,
+        "cacheHit": False,
+        "summary": insight.get("summary") or "房源分析已生成。",
+        "analysis": {
+            "status": detail_patch["analysisMeta"]["status"],
+            "source": detail_patch["analysisMeta"]["source"],
+            "computedAt": detail_patch["analysisMeta"]["computedAt"],
+            "warnings": warnings,
+            "insight": insight,
+        },
+        "detailPatch": detail_patch,
+        "toolTrace": trace,
+        "agent": {
+            "name": AGENT_NAME,
+            "version": AGENT_VERSION,
+            "mode": mode,
+            "status": status,
+            "provider": provider,
+            "model": model,
+            "usage": {},
+            "userId": user_id,
+        },
+    }
+    yield json.dumps({"type": "content", "delta": "", "done": True}, ensure_ascii=False) + "\n"
+    yield json.dumps({"type": "final", **result}, ensure_ascii=False) + "\n"
 
 
 def _insight_context(listing: dict[str, Any], listing_id: str, focus: str, user_id: int, trace: list[dict[str, str]]) -> dict[str, Any]:
@@ -372,7 +502,7 @@ def _rule_insight(listing: dict[str, Any]) -> dict[str, Any]:
             f"最近地铁：{metro}，约 {metro_distance or '待补'} 米。",
             f"通勤分钟数：{commute_minutes or '待补'}。",
         ],
-        "commuteRouteNote": "地图展示为直线距离；路线距离和时长以后端高德距离服务为准。",
+        "commuteRouteNote": "地图展示为直线距离；路线距离和时长以后端地图路线服务为准。",
         "pros": pros[:5],
         "cons": cons[:5],
         "warnings": [],

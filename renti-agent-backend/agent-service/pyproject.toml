@@ -13,6 +13,7 @@ dependencies = [
     "langgraph>=0.2",
     "langgraph-checkpoint-postgres>=2.0",
     "psycopg[binary]>=3.2",
+    "langchain-anthropic>=0.3",
     "python-dotenv>=1.0",
 ]
 

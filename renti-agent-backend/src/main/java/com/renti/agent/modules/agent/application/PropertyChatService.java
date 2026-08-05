@@ -8,7 +8,9 @@ import java.util.Map;
 
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.renti.agent.infrastructure.client.AgentServiceClient;
 import com.renti.agent.infrastructure.client.DeepSeekClient;
 import com.renti.agent.infrastructure.persistence.entity.PropertyChatMessageEntity;
@@ -40,6 +42,8 @@ public class PropertyChatService {
     private final UserInteractionService userInteractionService;
     private final com.renti.agent.modules.user.application.UserSettingsService userSettingsService;
     private final com.renti.agent.modules.user.application.LlmQuotaService llmQuotaService;
+    private final com.renti.agent.modules.platform.application.IntegrationSettingsService integrationSettings;
+    private final ObjectMapper objectMapper;
 
     @Transactional(readOnly = true)
     public Map<String, Object> sessionsPayload(Long userId, String listingId) {
@@ -116,7 +120,8 @@ public class PropertyChatService {
                 "assistant",
                 AgentPayloads.text(answerResult.get("content"), "抱歉，本次回答生成失败，请稍后重试。"),
                 AgentPayloads.mapList(answerResult.get("citations")),
-                AgentPayloads.mapList(answerResult.get("toolTrace")));
+                AgentPayloads.mapList(answerResult.get("toolTrace")),
+                AgentPayloads.mapValue(answerResult.get("render")));
 
         if (previousMessages.isEmpty()) {
             session.setTitle(chatTitle(question));
@@ -152,21 +157,24 @@ public class PropertyChatService {
                 "summary", "已清空 " + sessions.size() + " 个房源问答会话。");
     }
 
-    /** Python 服务 → DeepSeek 直连 → 规则文案 的三级降级；平台 LLM 受账号额度限制。 */
+    /** Python 服务 → 平台 LLM 直连 → 规则文案 的三级降级；平台 LLM 受账号额度限制。 */
     private Map<String, Object> generateAnswer(Map<String, Object> request, Map<String, Object> listing, String question) {
         var userId = request.get("userId") instanceof Number number ? number.longValue() : null;
-        var personalLlm = AgentPayloads.personalLlm(userId == null ? Map.of() : userSettingsService.getSettings(userId));
+        var userSettings = userId == null ? Map.<String, Object>of() : userSettingsService.getSettings(userId);
+        var llm = AgentPayloads.resolveLlm(integrationSettings, userSettings, "chatModel",
+                AgentPayloads.text(request.get("modelProfile"), "balanced"));
+        var personal = !AgentPayloads.personalLlm(userSettings).isEmpty();
         var quotaExhausted = false;
-        if (personalLlm.isEmpty() && !llmQuotaService.tryConsume(userId)) {
+        if (!personal && !llmQuotaService.tryConsume(userId)) {
             quotaExhausted = true;
         }
         try {
-            // 个人自备 LLM 只随出站请求发送，不写入被记录的 request
+            // LLM override 只随出站请求发送，不写入被记录的 request
             var outbound = new LinkedHashMap<>(request);
-            if (!personalLlm.isEmpty()) {
-                outbound.put("llm", personalLlm);
-            } else if (quotaExhausted) {
+            if (quotaExhausted) {
                 outbound.put("llmDisabled", true);
+            } else if (!llm.isEmpty()) {
+                outbound.put("llm", llm);
             }
             var result = agentServiceClient.propertyChat(outbound);
             if (Boolean.TRUE.equals(result.get("ok")) && !AgentPayloads.text(result.get("content")).isEmpty()) {
@@ -221,12 +229,119 @@ public class PropertyChatService {
                 Map.of("label", "数据来源", "value", AgentPayloads.text(listing.get("source"), "待补充")));
     }
 
+    /**
+     * 流式房源问答（SSE）：SseEmitter 逐个推送 Python 端流式 JSON 事件。
+     * 事件类型：thinking（思考过程）/ content（内容增量）/ final（最终结果含 citations/toolTrace）。
+     */
+    public SseEmitter sendMessageStream(Long userId, long sessionId, Map<String, Object> payload) {
+        var emitter = new SseEmitter(300_000L);
+        var session = sessionRepository.findByIdAndUserId(sessionId, userId).orElse(null);
+        if (session == null) {
+            emitter.completeWithError(new RuntimeException("会话不存在"));
+            return emitter;
+        }
+        var question = AgentPayloads.text(payload.get("message"), AgentPayloads.text(payload.get("question")));
+        if (question.isEmpty()) {
+            emitter.completeWithError(new RuntimeException("消息内容为空"));
+            return emitter;
+        }
+
+        var listingId = AgentPayloads.text(payload.get("listingId"), session.getListingId());
+        var listing = listingQueryService.findActive(listingId)
+                .map(AgentPayloads::listingMap)
+                .orElseGet(() -> new LinkedHashMap<>(session.getPropertySnapshot()));
+        var previousMessages = messageRepository.findTop120BySessionIdOrderByCreatedAtAscIdAsc(session.getId());
+        var history = previousMessages.stream()
+                .skip(Math.max(0, previousMessages.size() - 10))
+                .map(message -> Map.<String, Object>of("role", message.getRole(), "content", message.getContent()))
+                .toList();
+
+        // 保存用户消息
+        var userMessage = saveMessage(session, "user", question, List.of(), List.of());
+
+        Map<String, Object> request = new LinkedHashMap<>();
+        request.put("userId", userId);
+        request.put("listingId", listingId);
+        request.put("listing", listing);
+        request.put("history", history);
+        request.put("message", question);
+        request.put("modelProfile", AgentPayloads.text(payload.get("modelProfile"), session.getModelProfile()));
+        request.put("threadId", "chat-session-" + session.getId());
+        var favoriteListingIds = com.renti.agent.modules.search.application.SearchSupport.stringList(
+                payload.get("favoriteListingIds"));
+        if (!favoriteListingIds.isEmpty()) {
+            request.put("favoriteListingIds", favoriteListingIds.subList(0, Math.min(5, favoriteListingIds.size())));
+        }
+
+        // 平台 LLM 覆盖 + 额度
+        var userSettings = userSettingsService.getSettings(userId);
+        var llm = AgentPayloads.resolveLlm(integrationSettings, userSettings, "chatModel",
+                AgentPayloads.text(request.get("modelProfile"), "balanced"));
+        var personal = !AgentPayloads.personalLlm(userSettings).isEmpty();
+        if (!personal && !llmQuotaService.tryConsume(userId)) {
+            request.put("llmDisabled", true);
+        } else if (!llm.isEmpty()) {
+            request.put("llm", llm);
+        }
+
+        emitter.onCompletion(() -> log.info("流式问答完成 sessionId={}", sessionId));
+        emitter.onTimeout(emitter::complete);
+        emitter.onError(emitter::completeWithError);
+
+        var task = new Thread(() -> {
+            try {
+                agentServiceClient.propertyChatStream(request, line -> {
+                    try {
+                        var event = objectMapper.readValue(line, Map.class);
+                        emitter.send(SseEmitter.event().data(line));
+                        // 收到 final 事件时持久化助手消息
+                        if ("final".equals(String.valueOf(event.get("type")))) {
+                            saveMessage(
+                                    session,
+                                    "assistant",
+                                    AgentPayloads.text(event.get("content"), ""),
+                                    AgentPayloads.mapList(event.get("citations")),
+                                    AgentPayloads.mapList(event.get("toolTrace")),
+                                    AgentPayloads.mapValue(event.get("render")));
+                        }
+                    } catch (Exception e) {
+                        log.warn("流式事件转发失败: {}", e.getMessage());
+                    }
+                });
+                emitter.complete();
+            } catch (Exception e) {
+                log.warn("流式问答异常: {}", e.getMessage());
+                emitter.completeWithError(e);
+            } finally {
+                if (previousMessages.isEmpty()) {
+                    session.setTitle(chatTitle(question));
+                }
+                session.setUpdatedAt(OffsetDateTime.now());
+                sessionRepository.save(session);
+            }
+        }, "property-chat-stream-" + sessionId);
+        task.setDaemon(true);
+        task.start();
+
+        return emitter;
+    }
+
     private PropertyChatMessageEntity saveMessage(
             PropertyChatSessionEntity session,
             String role,
             String content,
             List<Map<String, Object>> citations,
             List<Map<String, Object>> toolTrace) {
+        return saveMessage(session, role, content, citations, toolTrace, null);
+    }
+
+    private PropertyChatMessageEntity saveMessage(
+            PropertyChatSessionEntity session,
+            String role,
+            String content,
+            List<Map<String, Object>> citations,
+            List<Map<String, Object>> toolTrace,
+            Map<String, Object> render) {
         var message = new PropertyChatMessageEntity();
         message.setSessionId(session.getId());
         message.setUserId(session.getUserId());
@@ -234,6 +349,7 @@ public class PropertyChatService {
         message.setContent(content.length() > 5000 ? content.substring(0, 5000) : content);
         message.setCitations(new ArrayList<>(citations));
         message.setToolTrace(new ArrayList<>(toolTrace));
+        message.setRender(render == null ? null : new LinkedHashMap<>(render));
         return messageRepository.save(message);
     }
 
@@ -261,6 +377,7 @@ public class PropertyChatService {
         payload.put("content", message.getContent());
         payload.put("citations", message.getCitations());
         payload.put("toolTrace", message.getToolTrace());
+        payload.put("render", message.getRender());
         payload.put("createdAt", message.getCreatedAt());
         return payload;
     }

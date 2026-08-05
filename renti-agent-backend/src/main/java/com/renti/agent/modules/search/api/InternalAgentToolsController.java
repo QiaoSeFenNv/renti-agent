@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.Map;
 
 import com.renti.agent.infrastructure.client.AmapClient;
+import com.renti.agent.infrastructure.client.MapProvider;
 import com.renti.agent.modules.graph.application.GraphQueryService;
 import com.renti.agent.modules.listing.application.ListingPayloadMapper;
 import com.renti.agent.modules.listing.application.ListingQueryService;
@@ -43,7 +44,7 @@ public class InternalAgentToolsController {
     private final GraphQueryService graphQueryService;
     private final ListingQueryService listingQueryService;
     private final ListingPayloadMapper listingPayloadMapper;
-    private final AmapClient amapClient;
+    private final MapProvider amapClient;
     private final com.renti.agent.modules.user.application.UserSavedPlaceService userSavedPlaceService;
     private final com.renti.agent.modules.user.application.UserWorkspaceService userWorkspaceService;
 

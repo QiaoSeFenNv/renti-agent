@@ -47,6 +47,11 @@ renti:
   amap:
     web-service-key: ${AMAP_WEB_SERVICE_KEY:69eb0aba98f26bf8d055ebcc45bf54de}
     base-url: https://restapi.amap.com
+  # 地图供应商：tianditu（默认，免费公益）/ amap；主选失败自动降级另一家
+  map-provider: ${MAP_PROVIDER:tianditu}
+  tianditu:
+    server-key: ${TIANDITU_SERVER_KEY:7416f40106cd3ea0e7dbc45ec1a38e96}
+    base-url: http://api.tianditu.gov.cn
   deepseek:
     api-key: ${DEEPSEEK_API_KEY:}
     base-url: ${DEEPSEEK_BASE_URL:https://api.deepseek.com}

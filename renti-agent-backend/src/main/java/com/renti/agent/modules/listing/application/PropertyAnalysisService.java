@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.Map;
 
 import com.renti.agent.infrastructure.client.AmapClient;
+import com.renti.agent.infrastructure.client.MapProvider;
 import com.renti.agent.infrastructure.persistence.entity.ListingEntity;
 import com.renti.agent.infrastructure.persistence.repository.ListingRepository;
 import lombok.RequiredArgsConstructor;
@@ -29,7 +30,8 @@ public class PropertyAnalysisService {
     private static final double DEFAULT_LAT = 31.2304;
 
     private final ListingRepository listingRepository;
-    private final AmapClient amapClient;
+    private final MapProvider amapClient;
+    private final com.renti.agent.modules.user.application.UserSavedPlaceService userSavedPlaceService;
 
     @Transactional
     public Map<String, Object> analyze(String listingId, Map<String, Object> payload) {
@@ -51,7 +53,7 @@ public class PropertyAnalysisService {
                     "summary", "已使用房源库中的通勤与周边分析缓存。");
         }
 
-        var analysis = buildAnalysis(entity, target);
+        var analysis = buildAnalysis(entity, target, userId(payload));
         cacheAnalysis(entity, analysis);
         listingRepository.save(entity);
 
@@ -66,7 +68,61 @@ public class PropertyAnalysisService {
 
     // ------------------------------------------------------------------ 分析构建
 
-    private Map<String, Object> buildAnalysis(ListingEntity entity, Map<String, Object> target) {
+    /** 从请求 payload 提取 userId（供锚点通勤查询） */
+    private Long userId(Map<String, Object> payload) {
+        var value = payload == null ? null : payload.get("userId");
+        if (value instanceof Number number) {
+            return number.longValue();
+        }
+        if (value instanceof String text) {
+            try {
+                return Long.parseLong(text);
+            } catch (NumberFormatException ignored) {
+            }
+        }
+        return null;
+    }
+
+    /** 计算到用户常用地点的公交/驾车通勤，写入 anchorCommutes */
+    private void attachAnchorCommutes(Map<String, Object> analysis, Long userId, Map<String, Object> property) {
+        if (userId == null || !hasPoint(property)) {
+            return;
+        }
+        var places = userSavedPlaceService.internalPlaces(userId);
+        if (places.isEmpty()) {
+            return;
+        }
+        var anchorCommutes = new ArrayList<Map<String, Object>>();
+        double plng = toDouble(property.get("longitude"));
+        double plat = toDouble(property.get("latitude"));
+        var city = str(analysis.get("city")).isBlank() ? "上海" : str(analysis.get("city"));
+        for (var place : places) {
+            var alng = optionalDouble(place.get("longitude"));
+            var alat = optionalDouble(place.get("latitude"));
+            if (alng == null || alat == null) {
+                continue;
+            }
+            var entry = new LinkedHashMap<String, Object>();
+            entry.put("anchor", str(place.get("label")));
+            entry.put("address", str(place.get("address")));
+            var transit = amapClient.transitRoute(plng, plat, alng, alat, city);
+            if (transit.isSuccess()) {
+                entry.put("transit", transit.dataMap());
+            }
+            var driving = amapClient.distance(plng, plat, alng, alat, "1");
+            if (driving.isSuccess()) {
+                entry.put("driving", driving.dataMap());
+            }
+            if (entry.get("transit") != null || entry.get("driving") != null) {
+                anchorCommutes.add(entry);
+            }
+        }
+        if (!anchorCommutes.isEmpty()) {
+            analysis.put("anchorCommutes", anchorCommutes);
+        }
+    }
+
+    private Map<String, Object> buildAnalysis(ListingEntity entity, Map<String, Object> target, Long userId) {
         var warnings = new ArrayList<String>();
         var toolTrace = new ArrayList<Map<String, Object>>();
 
@@ -148,6 +204,7 @@ public class PropertyAnalysisService {
         analysis.put("amenities", amenities);
         analysis.put("toolTrace", toolTrace);
         analysis.put("warnings", warnings);
+        attachAnchorCommutes(analysis, userId, property);
         return analysis;
     }
 
@@ -221,6 +278,9 @@ public class PropertyAnalysisService {
         patch.put("commute", commuteRows);
         patch.put("commuteMap", commuteMap);
         patch.put("analysisMeta", meta);
+        if (analysis.get("anchorCommutes") instanceof List<?> anchorCommutes && !anchorCommutes.isEmpty()) {
+            patch.put("anchorCommutes", anchorCommutes);
+        }
         return patch;
     }
 

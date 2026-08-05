@@ -15,11 +15,151 @@ function formatTime(value) {
   return date.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })
 }
 
+/** 去掉流式 JSON 结构噪声（键名/引号/花括号），只保留中文正文，模拟打字机观感 */
+function stripJsonNoise(text) {
+  return String(text || '')
+    .replace(/"([a-zA-Z_]+)"\s*:/g, '')
+    .replace(/[{}\[\]":,]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+/** 从文本中截取第一个完整的 JSON 对象并解析；失败返回 null */
+function extractJsonFromText(text) {
+  const s = String(text || '')
+  const start = s.indexOf('{')
+  const end = s.lastIndexOf('}')
+  if (start < 0 || end <= start) return null
+  const candidate = s.slice(start, end + 1)
+  try {
+    return JSON.parse(candidate)
+  } catch {
+    // 尝试从末尾逐个去掉不完整字符，容忍截断的 JSON
+    for (let trim = 1; trim < 30; trim += 1) {
+      const cut = candidate.slice(0, candidate.length - trim)
+      try {
+        return JSON.parse(cut)
+      } catch {
+        /* 继续缩短 */
+      }
+    }
+  }
+  return null
+}
+
+/** 宽松解析畸形 JSON：LLM 偶发把多个 section 挤进一个对象（重复 title/items），JSON.parse 会失败，用正则逐对提取 */
+function parseJsonLoose(content) {
+  const s = String(content || '')
+  const result = {}
+
+  const ans = s.match(/"answer"\s*:\s*"((?:[^"\\]|\\.)*)"/)
+  if (ans) {
+    result.answer = ans[1].replace(/\\"/g, '"').replace(/\\\\/g, '\\')
+  }
+
+  const sections = []
+  const titleRe = /"title"\s*:\s*"((?:[^"\\]|\\.)*)"/g
+  let m
+  while ((m = titleRe.exec(s)) !== null) {
+    const title = m[1].replace(/\\"/g, '"').replace(/\\\\/g, '\\')
+    const rest = s.slice(titleRe.lastIndex)
+    const itemsMatch = rest.match(/"items"\s*:\s*\[([\s\S]*?)\](?=,?\s*"(?:title|citations)"|\s*\]|\s*\})/)
+    const items = []
+    if (itemsMatch) {
+      const itemRe = /"((?:[^"\\]|\\.)*)"/g
+      let im
+      while ((im = itemRe.exec(itemsMatch[1])) !== null) {
+        const text = im[1].replace(/\\"/g, '"').replace(/\\\\/g, '\\').trim()
+        if (text) items.push(text.slice(0, 160))
+      }
+    }
+    if (title && items.length > 0) {
+      sections.push({ title: title.slice(0, 24), items: items.slice(0, 6) })
+    }
+  }
+  if (sections.length > 0) result.sections = sections
+
+  return Object.keys(result).length > 0 ? result : null
+}
+
+/**
+ * 解析聊天消息的可渲染结构：{summary, sections, citations}。
+ * 1. 优先从 content 动态截取 JSON（LLM 完整输出最可信，含干净 sections/answer）；
+ * 2. 其次用后端下发的 render；
+ * 3. 都无法解析返回 null（调用方回退纯文本）。
+ */
+function resolveChatRender(message) {
+  const content = String(message.content || '')
+
+  // 1) 动态截取 content 里的 JSON（content 形如 {"answer":..., "sections":[...]}）
+  const contentLooksJson = content.trim().startsWith('{') || content.includes('"answer"')
+  if (contentLooksJson) {
+    // 严格解析优先；LLM 输出畸形（重复 title/items）时用正则宽松解析兜底
+    const parsed = extractJsonFromText(content) || parseJsonLoose(content)
+    if (parsed && typeof parsed === 'object') {
+      let summary = parsed.answer || parsed.content || parsed.summary || ''
+      // answer 本身可能是嵌套的 JSON 字符串（LLM 双重输出），二次解析
+      if (typeof summary === 'string' && summary.trim().startsWith('{')) {
+        const inner = extractJsonFromText(summary) || parseJsonLoose(summary)
+        if (inner && typeof inner === 'object') {
+          summary = inner.answer || inner.content || inner.summary || summary
+        }
+      }
+      const sections = Array.isArray(parsed.sections)
+        ? parsed.sections.filter((s) => s && s.title && Array.isArray(s.items) && s.items.length > 0)
+        : []
+      if (sections.length > 0 || (typeof summary === 'string' && summary.trim())) {
+        return {
+          summary: stripJsonNoise(String(summary)),
+          sections,
+          citations: Array.isArray(parsed.citations) ? parsed.citations : [],
+        }
+      }
+    }
+  }
+
+  // 2) 后端 render 兜底（sections 有实质内容时）
+  const br = message.render
+  if (br && Array.isArray(br.sections)) {
+    const clean = br.sections.filter(
+      (s) => s && s.title && Array.isArray(s.items) && s.items.length > 0 && !/[\{\}\[\]"]/.test(s.title),
+    )
+    if (clean.length > 0) return { summary: br.summary || '', sections: clean, citations: br.citations || [] }
+  }
+
+  return null
+}
+
+/** AI 思考中指示器：三个跳动点 + 文案（流式生成时的过渡态） */
+function ThinkingIndicator({ text = 'AI 正在思考…' }) {
+  const [dots, setDots] = useState(0)
+  useEffect(() => {
+    const timer = setInterval(() => setDots((prev) => (prev + 1) % 4), 400)
+    return () => clearInterval(timer)
+  }, [])
+  return (
+    <div className="flex items-center gap-2 text-xs text-ink-400">
+      <span className="flex gap-1">
+        {[0, 1, 2].map((index) => (
+          <span
+            key={index}
+            className="inline-block h-1.5 w-1.5 animate-bounce rounded-full bg-brand-400"
+            style={{ animationDelay: `${index * 150}ms` }}
+          />
+        ))}
+      </span>
+      <span>{text}{'.'.repeat(dots)}</span>
+    </div>
+  )
+}
+
 /** 单条消息气泡：user 右蓝 / assistant 左白，citations 与 toolTrace 折叠展示 */
 function ChatMessage({ message }) {
   const isUser = message.role === 'user'
   const citations = Array.isArray(message.citations) ? message.citations : []
   const toolTrace = Array.isArray(message.toolTrace) ? message.toolTrace : []
+  const [traceOpen, setTraceOpen] = useState(false)
+  const structured = !isUser ? resolveChatRender(message) : null
 
   return (
     <div className={['flex', isUser ? 'justify-end' : 'justify-start'].join(' ')}>
@@ -29,7 +169,32 @@ function ChatMessage({ message }) {
           isUser ? 'bg-brand-600 text-white' : 'bg-white/[0.06] text-ink-800 ring-1 ring-white/10',
         ].join(' ')}
       >
-        <p className="whitespace-pre-wrap break-words">{message.content}</p>
+        {structured && structured.sections.length > 0 ? (
+          <div className="space-y-2">
+            {structured.summary && <p className="whitespace-pre-wrap break-words">{structured.summary}</p>}
+            {structured.sections.map((section, index) => (
+              <div key={index}>
+                {section.title && (
+                  <p className="text-xs font-semibold text-brand-300">{section.title}</p>
+                )}
+                {Array.isArray(section.items) && section.items.length > 0 && (
+                  <ul className="mt-1 space-y-1">
+                    {section.items.map((item, itemIndex) => (
+                      <li key={itemIndex} className="flex items-start gap-1.5 text-sm leading-6">
+                        <span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-brand-400" aria-hidden="true" />
+                        <span className="whitespace-pre-wrap break-words">{item}</span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            ))}
+          </div>
+        ) : structured && structured.summary ? (
+          <p className="whitespace-pre-wrap break-words">{structured.summary}</p>
+        ) : (
+          <p className="whitespace-pre-wrap break-words">{message.content}</p>
+        )}
         {citations.length > 0 && (
           <details className="mt-1.5">
             <summary
@@ -47,19 +212,42 @@ function ChatMessage({ message }) {
           </details>
         )}
         {toolTrace.length > 0 && (
-          <details className="mt-1">
-            <summary className={['cursor-pointer text-xs', isUser ? 'text-brand-100' : 'text-ink-400'].join(' ')}>
-              工具调用（{toolTrace.length}）
-            </summary>
-            <ul className={['mt-1 space-y-0.5 text-xs', isUser ? 'text-brand-50' : 'text-ink-500'].join(' ')}>
-              {toolTrace.map((trace, index) => (
-                <li key={`${trace.tool}-${index}`}>
-                  {trace.tool} · {trace.status}
-                  {trace.summary ? ` · ${trace.summary}` : ''}
-                </li>
-              ))}
-            </ul>
-          </details>
+          <div className="mt-1">
+            <button
+              type="button"
+              onClick={() => setTraceOpen((open) => !open)}
+              className="flex cursor-pointer items-center gap-1 text-xs text-ink-400 transition hover:text-ink-600"
+            >
+              <span className="inline-block h-1.5 w-1.5 rounded-full bg-emerald-400" />
+              AI 思考过程（{toolTrace.length} 步）
+              <svg
+                viewBox="0 0 20 20"
+                fill="currentColor"
+                className={`h-3 w-3 transition ${traceOpen ? 'rotate-180' : ''}`}
+                aria-hidden="true"
+              >
+                <path
+                  fillRule="evenodd"
+                  d="M5.22 8.22a.75.75 0 011.06 0L10 11.94l3.72-3.72a.75.75 0 111.06 1.06l-4.25 4.25a.75.75 0 01-1.06 0L5.22 9.28a.75.75 0 010-1.06z"
+                  clipRule="evenodd"
+                />
+              </svg>
+            </button>
+            {traceOpen && (
+              <ul className="mt-1.5 space-y-1 border-l-2 border-emerald-400/30 pl-3">
+                {toolTrace.map((trace, index) => (
+                  <li key={index} className="text-[11px] leading-4 text-ink-500">
+                    <span className="font-medium">{trace.tool}</span>
+                    <span className="mx-1 text-ink-300">·</span>
+                    <span className={trace.status === 'ok' ? 'text-emerald-500' : 'text-amber-500'}>
+                      {trace.status}
+                    </span>
+                    {trace.summary && <span className="ml-1 text-ink-400">{trace.summary}</span>}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
         )}
         {message.createdAt && (
           <p className={['mt-1 text-[10px]', isUser ? 'text-brand-200' : 'text-ink-300'].join(' ')}>
@@ -82,6 +270,8 @@ function ChatDrawer({ listingId, open, onClose, contextTitle, contextMeta }) {
   const [sending, setSending] = useState(false)
   const [sendError, setSendError] = useState('')
   const [pendingUserMessage, setPendingUserMessage] = useState('')
+  const [streamingContent, setStreamingContent] = useState('')
+  const [thinkingAction, setThinkingAction] = useState('')
   const [confirmClear, setConfirmClear] = useState(false)
   const [clearing, setClearing] = useState(false)
   const [favoritePickerOpen, setFavoritePickerOpen] = useState(false)
@@ -130,7 +320,7 @@ function ChatDrawer({ listingId, open, onClose, contextTitle, contextMeta }) {
   useEffect(() => {
     const element = messagesRef.current
     if (element) element.scrollTop = element.scrollHeight
-  }, [messages.length, pendingUserMessage, sending, open])
+  }, [messages.length, pendingUserMessage, sending, streamingContent, thinkingAction, open])
 
   const upsertSession = (session) => {
     if (!session?.id) return
@@ -162,6 +352,9 @@ function ChatDrawer({ listingId, open, onClose, contextTitle, contextMeta }) {
     setSendError('')
     setInput('')
     setPendingUserMessage(message)
+    setStreamingContent('')
+    setThinkingAction('')
+
     try {
       if (!sessionId) {
         const created = await agentService.createChatSession({ listingId })
@@ -169,17 +362,79 @@ function ChatDrawer({ listingId, open, onClose, contextTitle, contextMeta }) {
         upsertSession(created.session)
         sessionId = created.session.id
       }
-      const data = await agentService.sendChatMessage(sessionId, {
-        message,
-        ...(selectedFavoriteIds.length > 0 ? { favoriteListingIds: selectedFavoriteIds } : {}),
+
+      // 流式请求（HttpOnly Cookie 鉴权）
+      const response = await fetch(`/api/agent/property-chat/sessions/${sessionId}/messages-stream`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          message,
+          ...(selectedFavoriteIds.length > 0 ? { favoriteListingIds: selectedFavoriteIds } : {}),
+        }),
       })
-      if (data?.ok === false) throw new Error(data?.summary || '发送失败')
-      if (data?.session) {
-        upsertSession(data.session)
-      } else {
-        // 兜底：接口只回单条消息时本地拼装
-        const reply = readField(data || {}, 'reply', 'answer', 'content', 'message')
+
+      if (!response.ok) throw new Error('流式请求失败')
+
+      const reader = response.body.getReader()
+      const decoder = new TextDecoder()
+      let buffer = ''
+      let accumulatedContent = ''
+      let finalData = null
+
+      while (true) {
+        const { done, value } = await reader.read()
+        if (done) break
+
+        buffer += decoder.decode(value, { stream: true })
+        const lines = buffer.split('\n\n')
+        buffer = lines.pop() || ''
+
+        for (const line of lines) {
+          const trimmed = line.trim()
+          if (!trimmed) continue
+          // 兼容 Spring SseEmitter 的 "data:..."（无空格）与标准 "data: ..."
+          const dataPrefix = trimmed.startsWith('data:') ? 'data:'.length : -1
+          const jsonStr = (dataPrefix >= 0 ? trimmed.slice(dataPrefix).trim() : trimmed)
+          if (!jsonStr || jsonStr === 'DONE') continue
+
+          try {
+            const event = JSON.parse(jsonStr)
+            if (event.type === 'thinking') {
+              setThinkingAction(event.action || '')
+            } else if (event.type === 'content') {
+              if (event.delta) {
+                accumulatedContent += event.delta
+                setStreamingContent(stripJsonNoise(accumulatedContent))
+              }
+              if (event.done) {
+                setThinkingAction('')
+              }
+            } else if (event.type === 'final') {
+              finalData = event
+            } else if (event.type === 'error') {
+              throw new Error(event.summary || '处理失败')
+            }
+          } catch (parseErr) {
+            console.warn('Failed to parse SSE event:', jsonStr, parseErr)
+          }
+        }
+      }
+
+      // 流式完成，更新会话
+      if (finalData) {
         const now = new Date().toISOString()
+        const assistantMsg = {
+          id: `local-assistant-${Date.now()}`,
+          role: 'assistant',
+          content: finalData.content || accumulatedContent,
+          citations: finalData.citations || [],
+          toolTrace: finalData.toolTrace || [],
+          render: finalData.render || null,
+          createdAt: now,
+        }
         setSessions((prev) =>
           prev.map((session) =>
             session.id === sessionId
@@ -189,27 +444,22 @@ function ChatDrawer({ listingId, open, onClose, contextTitle, contextMeta }) {
                   messages: [
                     ...(session.messages || []),
                     { id: `local-user-${Date.now()}`, role: 'user', content: message, createdAt: now },
-                    ...(reply
-                      ? [
-                          {
-                            id: `local-assistant-${Date.now()}`,
-                            role: 'assistant',
-                            content: typeof reply === 'string' ? reply : reply?.content || '',
-                            createdAt: now,
-                          },
-                        ]
-                      : []),
+                    assistantMsg,
                   ],
                 }
               : session,
           ),
         )
       }
+
       setPendingUserMessage('')
+      setStreamingContent('')
+      setThinkingAction('')
     } catch (err) {
-      setPendingUserMessage('')
-      setInput(message)
       setSendError(err?.message || '发送失败，请稍后重试')
+      setPendingUserMessage('')
+      setStreamingContent('')
+      setThinkingAction('')
     } finally {
       setSending(false)
     }
@@ -358,15 +608,30 @@ function ChatDrawer({ listingId, open, onClose, contextTitle, contextMeta }) {
           )}
 
           {sending && (
-            <div className="flex justify-start" aria-label="AI 正在输入">
-              <div className="flex items-center gap-1.5 rounded-2xl bg-white/[0.06] px-4 py-3 ring-1 ring-white/10">
-                {[0, 1, 2].map((index) => (
-                  <span
-                    key={index}
-                    className="h-1.5 w-1.5 animate-bounce rounded-full bg-ink-300"
-                    style={{ animationDelay: `${index * 150}ms` }}
-                  />
-                ))}
+            <div className="flex justify-start" aria-label="AI 正在回答">
+              <div className="max-w-[85%] space-y-2">
+                {thinkingAction && (
+                  <div className="rounded-2xl bg-brand-600/10 px-4 py-2 ring-1 ring-brand-400/20">
+                    <div className="flex items-center gap-2 text-xs text-brand-300">
+                      <div className="flex gap-0.5">
+                        <span className="inline-block h-1 w-1 animate-bounce rounded-full bg-brand-400" style={{ animationDelay: '0ms' }} />
+                        <span className="inline-block h-1 w-1 animate-bounce rounded-full bg-brand-400" style={{ animationDelay: '150ms' }} />
+                        <span className="inline-block h-1 w-1 animate-bounce rounded-full bg-brand-400" style={{ animationDelay: '300ms' }} />
+                      </div>
+                      <span>{thinkingAction}</span>
+                    </div>
+                  </div>
+                )}
+                {streamingContent && (
+                  <div className="rounded-2xl bg-white/[0.06] px-4 py-3 ring-1 ring-white/10">
+                    <p className="whitespace-pre-wrap text-sm leading-relaxed text-ink-100">{streamingContent}</p>
+                  </div>
+                )}
+                {!streamingContent && !thinkingAction && (
+                  <div className="rounded-2xl bg-white/[0.06] px-4 py-3 ring-1 ring-white/10">
+                    <ThinkingIndicator />
+                  </div>
+                )}
               </div>
             </div>
           )}

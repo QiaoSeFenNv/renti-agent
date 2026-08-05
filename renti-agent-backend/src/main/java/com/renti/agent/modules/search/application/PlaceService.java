@@ -4,6 +4,7 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 
 import com.renti.agent.infrastructure.client.AmapClient;
+import com.renti.agent.infrastructure.client.MapProvider;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -23,7 +24,7 @@ import static com.renti.agent.modules.search.application.SearchSupport.str;
 @RequiredArgsConstructor
 public class PlaceService {
 
-    private final AmapClient amapClient;
+    private final MapProvider amapClient;
 
     /** POST /api/places/resolve：SelectedPlace（含 type → 建议半径） */
     public Map<String, Object> resolvePlacePayload(Map<String, Object> payload) {

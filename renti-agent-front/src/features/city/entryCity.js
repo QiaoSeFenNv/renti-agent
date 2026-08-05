@@ -10,9 +10,13 @@ const isEnabled = (city) => city?.enabled ?? city?.status === 'available'
 
 /**
  * 高德 IP 定位城市（AMap.CitySearch）：无需用户授权弹窗，毫秒级返回。
+ * 仅在前端地图供应商为高德时启用（天地图无等价服务，避免只为定位加载高德 JS）；
  * 超时或失败返回 null，不阻塞进入流程。
  */
 export function locateCityByIp(timeoutMs = 2000) {
+  if ((import.meta.env.VITE_MAP_PROVIDER || 'tianditu').toLowerCase() !== 'amap') {
+    return Promise.resolve(null)
+  }
   const locate = loadAmap().then(
     (AMap) =>
       new Promise((resolve) => {
@@ -75,11 +79,29 @@ export function rememberCity(name) {
 
 /** 工作台城市切换器用：已开通城市名列表 */
 export async function listEnabledCities() {
+  const cities = await loadCities()
+  return cities.filter(isEnabled).map((city) => city.name)
+}
+
+let cityListCache = null
+
+async function loadCities() {
+  if (cityListCache) return cityListCache
   try {
     const data = await cityService.getCities({ limit: 50 })
-    const cities = Array.isArray(data?.cities) ? data.cities : Array.isArray(data?.items) ? data.items : []
-    return cities.filter(isEnabled).map((city) => city.name)
+    cityListCache = Array.isArray(data?.cities) ? data.cities : Array.isArray(data?.items) ? data.items : []
   } catch {
+    cityListCache = null
     return []
   }
+  return cityListCache
+}
+
+/** 城市默认中心坐标（GCJ02 [lng, lat]），大地图切城定位用；未知城市返回 null */
+export async function getCityCenter(name) {
+  const cities = await loadCities()
+  const hit = cities.find((city) => city.name === name)
+  const lng = Number(hit?.defaultLongitude)
+  const lat = Number(hit?.defaultLatitude)
+  return Number.isFinite(lng) && Number.isFinite(lat) ? [lng, lat] : null
 }

@@ -74,6 +74,8 @@ public class ListingController {
                                               @CurrentUser UserPrincipal user,
                                               @RequestBody(required = false) Map<String, Object> payload) {
         log.info("listing detail-analysis userId={} listingId={}", user.id(), listingId);
-        return propertyAnalysisService.analyze(listingId, payload == null ? Map.of() : payload);
+        var enriched = new java.util.LinkedHashMap<String, Object>(payload == null ? Map.of() : payload);
+        enriched.put("userId", user.id());
+        return propertyAnalysisService.analyze(listingId, enriched);
     }
 }

@@ -16,6 +16,8 @@ public record RentiProperties(
         Security security,
         Agent agent,
         Amap amap,
+        Tianditu tianditu,
+        String mapProvider,
         Deepseek deepseek,
         Qdrant qdrant,
         Jina jina,
@@ -37,6 +39,9 @@ public record RentiProperties(
     }
 
     public record Amap(String webServiceKey, String baseUrl) {
+    }
+
+    public record Tianditu(String serverKey, String baseUrl) {
     }
 
     public record Deepseek(String apiKey, String baseUrl, String chatModel) {

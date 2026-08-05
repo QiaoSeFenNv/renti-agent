@@ -100,8 +100,40 @@ function CitySelectPage() {
   return (
     <SiteLayout>
       <div className="mx-auto max-w-7xl px-4 py-10 sm:px-6">
+        {/* 工作台模式选择：进入城市后仍可切换，选择将保存为默认偏好 */}
+        <section className="animate-fade-up" aria-label="工作台模式选择">
+          <h2 className="text-sm font-semibold text-ink-900">选择工作台模式</h2>
+          <p className="mt-1 text-xs text-ink-400">进入城市后仍可切换，选择将保存为默认偏好。</p>
+          <div className="mt-4 grid gap-3 sm:grid-cols-2 sm:max-w-2xl">
+            {modeOptions.map((option) => {
+              const active = mode === option.value
+              return (
+                <button
+                  key={option.value}
+                  type="button"
+                  onClick={() => handleSelectMode(option.value)}
+                  aria-pressed={active}
+                  aria-label={`选择模式：${option.label}`}
+                  className={[
+                    'rounded-2xl p-4 text-left ring-1 transition duration-300',
+                    active
+                      ? 'bg-brand-500/[0.08] ring-2 ring-brand-400/70 shadow-glow'
+                      : 'bg-white/[0.04] ring-white/[0.07] hover:bg-white/[0.07] hover:ring-brand-400/40',
+                  ].join(' ')}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-sm font-semibold text-ink-900">{option.label}</p>
+                    {active && <Badge tone="brand">当前</Badge>}
+                  </div>
+                  <p className="mt-1.5 text-xs leading-5 text-ink-500">{option.description}</p>
+                </button>
+              )
+            })}
+          </div>
+        </section>
+
         {/* 标题与说明 */}
-        <div className="animate-fade-up">
+        <div className="mt-10 animate-fade-up">
           <p className="font-mono text-xs uppercase tracking-[0.3em] text-brand-400">Workspace</p>
           <h1 className="mt-3 font-display text-3xl font-semibold tracking-tight text-ink-900">{title}</h1>
           <p className="mt-2 text-sm text-ink-500">{notice}</p>
@@ -216,38 +248,6 @@ function CitySelectPage() {
             </Button>
           </div>
         )}
-
-        {/* 模式选择 */}
-        <section className="mt-12" aria-label="工作台模式选择">
-          <h2 className="text-sm font-semibold text-ink-900">选择工作台模式</h2>
-          <p className="mt-1 text-xs text-ink-400">进入城市后仍可切换，选择将保存为默认偏好。</p>
-          <div className="mt-4 grid gap-3 sm:grid-cols-2 sm:max-w-2xl">
-            {modeOptions.map((option) => {
-              const active = mode === option.value
-              return (
-                <button
-                  key={option.value}
-                  type="button"
-                  onClick={() => handleSelectMode(option.value)}
-                  aria-pressed={active}
-                  aria-label={`选择模式：${option.label}`}
-                  className={[
-                    'rounded-2xl p-4 text-left ring-1 transition duration-300',
-                    active
-                      ? 'bg-brand-500/[0.08] ring-2 ring-brand-400/70 shadow-glow'
-                      : 'bg-white/[0.04] ring-white/[0.07] hover:bg-white/[0.07] hover:ring-brand-400/40',
-                  ].join(' ')}
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <p className="text-sm font-semibold text-ink-900">{option.label}</p>
-                    {active && <Badge tone="brand">当前</Badge>}
-                  </div>
-                  <p className="mt-1.5 text-xs leading-5 text-ink-500">{option.description}</p>
-                </button>
-              )
-            })}
-          </div>
-        </section>
       </div>
     </SiteLayout>
   )

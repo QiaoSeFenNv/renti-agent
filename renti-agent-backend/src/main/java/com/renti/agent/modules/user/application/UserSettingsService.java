@@ -29,6 +29,7 @@ public class UserSettingsService {
     private final UserSettingsRepository userSettingsRepository;
     private final WorkspaceConfigService workspaceConfigService;
     private final LlmQuotaService llmQuotaService;
+    private final com.renti.agent.modules.platform.application.IntegrationSettingsService integrationSettings;
 
     /** 归一化后的当前设置（无记录时返回默认值） */
     @Transactional(readOnly = true)
@@ -52,6 +53,7 @@ public class UserSettingsService {
         body.put("defaultListingPageSize", workspaceConfigService.defaultListingPageSize(config));
         body.put("usesPlatformDefault", true);
         body.put("llmQuota", llmQuotaService.quotaPayload(userId));
+        body.put("llmModelOptions", integrationSettings.llmAvailableModels());
         return body;
     }
 
@@ -106,7 +108,19 @@ public class UserSettingsService {
         settings.put("personalLlmApiKey", cleanSecret(source.get("personalLlmApiKey")));
         settings.put("personalLlmBaseUrl", cleanUrl(source.get("personalLlmBaseUrl")));
         settings.put("personalLlmModel", cleanShort(source.get("personalLlmModel")));
+        settings.put("personalLlmProvider",
+                "anthropic".equalsIgnoreCase(String.valueOf(source.getOrDefault("personalLlmProvider", ""))) ? "anthropic" : "openai");
+        // 平台模型按用途自选（空串 = 跟随平台默认/档位映射）；值需在平台开放模型列表内
+        var available = integrationSettings.llmAvailableModels();
+        settings.put("chatModel", modelChoice(source.get("chatModel"), available));
+        settings.put("searchModel", modelChoice(source.get("searchModel"), available));
+        settings.put("insightModel", modelChoice(source.get("insightModel"), available));
         return settings;
+    }
+
+    private static String modelChoice(Object value, java.util.List<String> available) {
+        var text = value == null ? "" : String.valueOf(value).strip();
+        return available.contains(text) ? text : "";
     }
 
     private static String cleanSecret(Object value) {

@@ -1,12 +1,19 @@
 package com.renti.agent.infrastructure.client;
 
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.time.Duration;
 import java.util.Map;
+import java.util.function.Consumer;
 
 import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.renti.agent.common.config.RentiProperties;
 import com.renti.agent.common.exception.BusinessException;
 
@@ -28,6 +35,7 @@ public class AgentServiceClient {
 
     private final RentiProperties properties;
     private final HttpClientFactory httpClientFactory;
+    private final ObjectMapper objectMapper;
 
     public Map<String, Object> health() {
         try {
@@ -48,6 +56,56 @@ public class AgentServiceClient {
 
     public Map<String, Object> propertyChat(Map<String, Object> payload) {
         return post("/agent/property-chat", payload);
+    }
+
+    /**
+     * 流式房源问答（SSE）：JDK HttpClient 阻塞读流，逐行回调（每行是去掉 "data: " 前缀的 JSON）。
+     * 阻塞在当前线程，由调用方决定线程模型。
+     *
+     * @param payload 请求体
+     * @param onLine  每收到一个 SSE data 行回调一次；onComplete/异常由调用方在方法返回后处理
+     */
+    public void propertyChatStream(Map<String, Object> payload, Consumer<String> onLine) {
+        streamLines("/agent/property-chat-stream", payload, onLine);
+    }
+
+    /**
+     * 流式房源洞察（SSE）：JDK HttpClient 阻塞读流，逐行回调（每行是去掉 "data: " 前缀的 JSON）。
+     */
+    public void propertyInsightStream(Map<String, Object> payload, Consumer<String> onLine) {
+        streamLines("/agent/property-insight-stream", payload, onLine);
+    }
+
+    private void streamLines(String path, Map<String, Object> payload, Consumer<String> onLine) {
+        var agent = properties.agent();
+        try {
+            var body = objectMapper.writeValueAsBytes(payload);
+            var request = HttpRequest.newBuilder()
+                    .uri(URI.create(agent.baseUrl().replaceAll("/+$", "") + path))
+                    .timeout(Duration.ofSeconds(Math.max(agent.timeoutSeconds(), 60)))
+                    .header("Content-Type", MediaType.APPLICATION_JSON_VALUE)
+                    .POST(HttpRequest.BodyPublishers.ofByteArray(body))
+                    .build();
+            var httpClient = HttpClient.newBuilder()
+                    .connectTimeout(Duration.ofSeconds(10))
+                    .build();
+            var response = httpClient.send(request, HttpResponse.BodyHandlers.ofLines());
+            if (response.statusCode() != 200) {
+                throw new IllegalStateException("Agent 流式端点返回 HTTP " + response.statusCode());
+            }
+            response.body().forEach(line -> {
+                var trimmed = line.trim();
+                if (trimmed.isEmpty()) {
+                    return;
+                }
+                var data = trimmed.startsWith("data: ") ? trimmed.substring(6) : trimmed;
+                if (!data.isBlank()) {
+                    onLine.accept(data);
+                }
+            });
+        } catch (Exception e) {
+            throw BusinessException.upstream("Agent 流式调用失败：" + e.getMessage());
+        }
     }
 
     private Map<String, Object> post(String path, Map<String, Object> payload) {

@@ -11,9 +11,10 @@ import logging
 from typing import Any
 
 from fastapi import FastAPI, Request
+from fastapi.responses import StreamingResponse
 
-from app.graphs.property_chat import run_property_chat
-from app.graphs.property_insight import run_property_insight
+from app.graphs.property_chat import run_property_chat, run_property_chat_stream
+from app.graphs.property_insight import run_property_insight, run_property_insight_stream
 from app.graphs.rental_search import run_rental_search
 
 logger = logging.getLogger("renti.agent")
@@ -47,6 +48,23 @@ async def property_insight(request: Request) -> dict[str, Any]:
         return _agent_error(exc)
 
 
+@app.post("/agent/property-insight-stream")
+async def property_insight_stream(request: Request):
+    """流式房源洞察，返回 SSE 格式。"""
+    payload = await _json_body(request)
+
+    async def event_generator():
+        try:
+            async for line in run_property_insight_stream(payload):
+                yield f"data: {line}\n"
+        except Exception as exc:
+            logger.exception("property-insight-stream failed")
+            import json
+            yield f"data: {json.dumps({'type': 'error', 'summary': f'{exc.__class__.__name__}: {str(exc)[:200]}'}, ensure_ascii=False)}\n\n"
+
+    return StreamingResponse(event_generator(), media_type="text/event-stream")
+
+
 @app.post("/agent/property-chat")
 async def property_chat(request: Request) -> dict[str, Any]:
     payload = await _json_body(request)
@@ -55,6 +73,23 @@ async def property_chat(request: Request) -> dict[str, Any]:
     except Exception as exc:
         logger.exception("property-chat failed")
         return _agent_error(exc)
+
+
+@app.post("/agent/property-chat-stream")
+async def property_chat_stream(request: Request):
+    """流式房源问答，返回 SSE 格式。"""
+    payload = await _json_body(request)
+
+    async def event_generator():
+        try:
+            async for line in run_property_chat_stream(payload):
+                yield f"data: {line}\n"
+        except Exception as exc:
+            logger.exception("property-chat-stream failed")
+            import json
+            yield f"data: {json.dumps({'type': 'error', 'summary': str(exc)[:200]}, ensure_ascii=False)}\n\n"
+
+    return StreamingResponse(event_generator(), media_type="text/event-stream")
 
 
 async def _json_body(request: Request) -> dict[str, Any]:

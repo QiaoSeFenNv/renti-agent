@@ -55,6 +55,10 @@ public class PropertyChatMessageEntity {
     @Column(name = "tool_trace", columnDefinition = "jsonb")
     private List<Map<String, Object>> toolTrace = new ArrayList<>();
 
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(columnDefinition = "jsonb")
+    private Map<String, Object> render;
+
     @Column(name = "created_at", nullable = false)
     private OffsetDateTime createdAt = OffsetDateTime.now();
 }

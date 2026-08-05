@@ -107,7 +107,7 @@ function FavoritesTab() {
                 <button
                   type="button"
                   className="text-left"
-                  onClick={() => navigate(`/property/${encodeURIComponent(item.listingId)}`)}
+                  onClick={() => navigate(`/property/${encodeURIComponent(item.listingId)}`, { state: { from: 'user-workspace' } })}
                   aria-label={`查看房源详情：${listing.title || item.listingId}`}
                 >
                   <div className="h-36 w-full bg-ink-100">
@@ -965,120 +965,6 @@ const ANALYSIS_FOCUS = [
   { value: 'amenities', label: '配套优先' },
 ]
 
-function SavedPlacesCard() {
-  const [places, setPlaces] = useState([])
-  const [loading, setLoading] = useState(true)
-  const [notice, setNotice] = useState('')
-  const [form, setForm] = useState({ label: '家', address: '' })
-  const [saving, setSaving] = useState(false)
-
-  const load = useCallback(async () => {
-    setLoading(true)
-    try {
-      const data = await userService.getSavedPlaces()
-      setPlaces(Array.isArray(data?.places) ? data.places : [])
-    } catch (err) {
-      setNotice(err?.message || '常用地点加载失败')
-    } finally {
-      setLoading(false)
-    }
-  }, [])
-
-  useEffect(() => {
-    load()
-  }, [load])
-
-  const handleAdd = async (event) => {
-    event.preventDefault()
-    if (saving) return
-    const label = form.label.trim()
-    const address = form.address.trim()
-    if (!label || !address) {
-      setNotice('请填写地点名称和地址。')
-      return
-    }
-    setSaving(true)
-    setNotice('')
-    try {
-      const data = await userService.saveSavedPlace({ label, address })
-      if (data?.ok === false) throw new Error(data?.summary || '保存失败')
-      setForm({ label: '', address: '' })
-      setNotice(data?.summary || '已保存。')
-      load()
-    } catch (err) {
-      setNotice(err?.message || '保存失败')
-    } finally {
-      setSaving(false)
-    }
-  }
-
-  const handleRemove = async (id) => {
-    try {
-      await userService.removeSavedPlace(id)
-      setPlaces((prev) => prev.filter((place) => place.id !== id))
-    } catch (err) {
-      setNotice(err?.message || '删除失败')
-    }
-  }
-
-  return (
-    <Card>
-      <CardHeader
-        title="常用地点"
-        description="保存家、公司等锚点后，房源问答可以直接回答“到公司通勤多久”；也可在房源详情地图上点选保存。"
-      />
-      <CardBody>
-        {loading && <LoadingBlock text="正在加载常用地点…" />}
-        {!loading && places.length === 0 && (
-          <p className="mb-3 text-sm text-ink-500">还没有常用地点。</p>
-        )}
-        {!loading && places.length > 0 && (
-          <ul className="mb-4 space-y-2">
-            {places.map((place) => (
-              <li
-                key={place.id}
-                className="flex items-center justify-between gap-2 rounded-xl bg-white/[0.04] px-3 py-2 ring-1 ring-white/10"
-              >
-                <div className="min-w-0">
-                  <p className="text-sm font-medium text-ink-800">{place.label}</p>
-                  <p className="truncate text-xs text-ink-400">{place.address}</p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => handleRemove(place.id)}
-                  className="shrink-0 rounded-full px-2 py-1 text-xs text-rose-500 transition hover:bg-rose-50"
-                >
-                  删除
-                </button>
-              </li>
-            ))}
-          </ul>
-        )}
-        <form onSubmit={handleAdd} className="grid gap-3 sm:grid-cols-[8rem_1fr_auto]">
-          <TextField
-            label="名称"
-            value={form.label}
-            placeholder="家 / 公司"
-            onChange={(event) => setForm((prev) => ({ ...prev, label: event.target.value }))}
-          />
-          <TextField
-            label="地址"
-            value={form.address}
-            placeholder="如：上海市浦东新区世纪大道 100 号"
-            onChange={(event) => setForm((prev) => ({ ...prev, address: event.target.value }))}
-          />
-          <div className="flex items-end">
-            <Button type="submit" size="sm" loading={saving}>
-              添加
-            </Button>
-          </div>
-        </form>
-        {notice && <p className="mt-2 text-xs text-ink-500">{notice}</p>}
-      </CardBody>
-    </Card>
-  )
-}
-
 function SettingsTab() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
@@ -1086,15 +972,12 @@ function SettingsTab() {
   const [modelOptions, setModelOptions] = useState([])
   const [pageSizeOptions, setPageSizeOptions] = useState([5, 10])
   const [llmQuota, setLlmQuota] = useState(null)
+  const [llmModelOptions, setLlmModelOptions] = useState([])
   const [saveState, setSaveState] = useState({ status: 'idle', message: '' })
 
   const [pwd, setPwd] = useState({ currentPassword: '', newPassword: '', confirmPassword: '' })
   const [pwdErrors, setPwdErrors] = useState({})
   const [pwdState, setPwdState] = useState({ status: 'idle', message: '' })
-
-  const [clearOpen, setClearOpen] = useState(false)
-  const [clearing, setClearing] = useState(false)
-  const [clearState, setClearState] = useState({ status: 'idle', message: '' })
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -1104,6 +987,7 @@ function SettingsTab() {
       setSettings(data?.settings || {})
       setModelOptions(Array.isArray(data?.modelOptions) ? data.modelOptions : [])
       setLlmQuota(data?.llmQuota || null)
+      setLlmModelOptions(Array.isArray(data?.llmModelOptions) ? data.llmModelOptions : [])
       if (Array.isArray(data?.listingPageSizeOptions) && data.listingPageSizeOptions.length > 0) {
         setPageSizeOptions(data.listingPageSizeOptions)
       }
@@ -1162,20 +1046,6 @@ function SettingsTab() {
     }
   }
 
-  const confirmClearPreferences = async () => {
-    setClearing(true)
-    try {
-      await userService.clearPreferences()
-      setClearState({ status: 'success', message: '偏好已清除。' })
-      setClearOpen(false)
-    } catch (err) {
-      setClearState({ status: 'error', message: err.message || '清除失败，请稍后重试。' })
-      setClearOpen(false)
-    } finally {
-      setClearing(false)
-    }
-  }
-
   if (loading) return <LoadingBlock text="正在加载设置…" />
   if (error) {
     return (
@@ -1190,23 +1060,12 @@ function SettingsTab() {
 
   return (
     <div className="space-y-6">
-      {/* 常用地点 */}
-      <SavedPlacesCard />
-
-      {/* 工作台偏好 */}
+      {/* 工作台偏好：地图与列表行为 */}
       <Card>
-        <CardHeader title="工作台偏好" description="影响城市工作台的默认搜索与展示行为。" />
+        <CardHeader title="工作台偏好" description="影响城市工作台的地图与列表默认行为。" />
         <CardBody>
           <form onSubmit={handleSave} className="space-y-4">
-            <div className="grid gap-4 sm:grid-cols-2">
-              <TextField
-                label="默认搜索半径（米）"
-                type="number"
-                min={100}
-                step={100}
-                value={settings?.defaultRadiusMeters ?? 300}
-                onChange={(event) => updateField('defaultRadiusMeters', Number(event.target.value))}
-              />
+            <div className="grid gap-4 sm:grid-cols-3">
               <SelectField
                 label="默认排序"
                 value={settings?.defaultSort ?? 'score_desc'}
@@ -1251,90 +1110,6 @@ function SettingsTab() {
                   </option>
                 ))}
               </SelectField>
-              <SelectField
-                label="模型档位"
-                value={settings?.modelProfile ?? 'balanced'}
-                onChange={(event) => updateField('modelProfile', event.target.value)}
-              >
-                {(modelOptions.length > 0
-                  ? modelOptions
-                  : [
-                      { value: 'fast', label: '快速' },
-                      { value: 'balanced', label: '均衡' },
-                      { value: 'deep', label: '深度' },
-                    ]
-                ).map((option) => (
-                  <option key={option.value} value={option.value} disabled={option.enabled === false}>
-                    {option.label}
-                  </option>
-                ))}
-              </SelectField>
-            </div>
-
-            {/* 个人自备 LLM */}
-            <div className="rounded-xl bg-white/[0.03] p-4 ring-1 ring-white/[0.08]">
-              <h3 className="text-sm font-medium text-ink-800">个人 LLM（可选）</h3>
-              {llmQuota && (
-                <div className="mt-2">
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="text-ink-500">平台 AI 用量</span>
-                    <span
-                      className={[
-                        'font-mono tabular-nums',
-                        !llmQuota.unlimited && llmQuota.remaining <= 0 ? 'text-rose-500' : 'text-ink-600',
-                      ].join(' ')}
-                    >
-                      {llmQuota.unlimited
-                        ? `已用 ${llmQuota.used} 次 · 当前不限量`
-                        : `已用 ${llmQuota.used} / ${llmQuota.total} 次（剩余 ${llmQuota.remaining}）`}
-                    </span>
-                  </div>
-                  {!llmQuota.unlimited && (
-                    <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-ink-100">
-                      <div
-                        className={['h-full rounded-full transition-all', llmQuota.remaining <= 0 ? 'bg-rose-500' : 'bg-brand-500'].join(' ')}
-                        style={{ width: `${Math.min(100, Math.round(((llmQuota.used || 0) / Math.max(1, llmQuota.total || 1)) * 100))}%` }}
-                      />
-                    </div>
-                  )}
-                  {!llmQuota.unlimited && llmQuota.remaining <= 0 && (
-                    <p className="mt-1.5 text-[11px] leading-4 text-rose-500">
-                      平台额度已用完：AI 搜索/评估/问答将降级为基础模式。填入你自己的 LLM Key 可恢复完整能力（不消耗平台额度），或联系管理员调整额度。
-                    </p>
-                  )}
-                </div>
-              )}
-              <p className="mt-1 text-xs leading-5 text-ink-400">
-                平台提供默认 AI 模型（DeepSeek），开箱即用。如果你希望使用效果更好的模型，
-                可以填入自己的 OpenAI 兼容接口（API Key / Base URL / 模型名），
-                <span className="text-amber-500">仅用于你本人</span>的搜索、评估与问答请求，且不消耗平台额度。
-              </p>
-              <div className="mt-3 grid gap-3 sm:grid-cols-3">
-                <TextField
-                  label="API Key"
-                  type="password"
-                  autoComplete="off"
-                  value={settings?.personalLlmApiKey ?? ''}
-                  placeholder="sk-…"
-                  onChange={(event) => updateField('personalLlmApiKey', event.target.value)}
-                />
-                <TextField
-                  label="Base URL"
-                  value={settings?.personalLlmBaseUrl ?? ''}
-                  placeholder="https://api.deepseek.com"
-                  onChange={(event) => updateField('personalLlmBaseUrl', event.target.value)}
-                />
-                <TextField
-                  label="模型名"
-                  value={settings?.personalLlmModel ?? ''}
-                  placeholder="deepseek-chat"
-                  onChange={(event) => updateField('personalLlmModel', event.target.value)}
-                />
-              </div>
-              <p className="mt-2 text-[11px] leading-4 text-amber-600/90">
-                安全提示：Key 仅保存在你的账户设置中并随你的请求发往模型服务商；请使用限额子 Key，
-                使用完毕后记得在服务商侧轮换或删除该 Key，并可随时清空此处配置。
-              </p>
             </div>
 
             <div className="flex flex-wrap gap-6">
@@ -1379,11 +1154,144 @@ function SettingsTab() {
         </CardBody>
       </Card>
 
+      {/* AI 模型：档位 + 平台模型按用途 + 个人 LLM */}
+      <Card>
+        <CardHeader title="AI 模型" description="选择平台提供的模型，或接入你自己的 LLM（不计平台额度）。" />
+        <CardBody className="space-y-5">
+          <div>
+            <h3 className="text-sm font-medium text-ink-800">模型档位</h3>
+            <p className="mt-1 text-xs leading-5 text-ink-400">
+              档位映射到不同模型：快速响应更快、深度更全面；平台模型可按用途单独覆盖。
+            </p>
+            <div className="mt-3 grid gap-3 sm:grid-cols-2">
+              <SelectField
+                label="模型档位"
+                value={settings?.modelProfile ?? 'balanced'}
+                onChange={(event) => updateField('modelProfile', event.target.value)}
+              >
+                {(modelOptions.length > 0
+                  ? modelOptions
+                  : [
+                      { value: 'fast', label: '快速' },
+                      { value: 'balanced', label: '均衡' },
+                      { value: 'deep', label: '深度' },
+                    ]
+                ).map((option) => (
+                  <option key={option.value} value={option.value} disabled={option.enabled === false}>
+                    {option.label}
+                  </option>
+                ))}
+              </SelectField>
+            </div>
+            {llmModelOptions.length > 0 && (
+              <div className="mt-4 grid gap-3 sm:grid-cols-3">
+                {[
+                  { key: 'chatModel', label: '房源问答模型' },
+                  { key: 'searchModel', label: '深度查询模型' },
+                  { key: 'insightModel', label: 'AI 评估模型' },
+                ].map((item) => (
+                  <SelectField
+                    key={item.key}
+                    label={item.label}
+                    value={settings?.[item.key] ?? ''}
+                    onChange={(event) => updateField(item.key, event.target.value)}
+                  >
+                    <option value="">跟随默认</option>
+                    {llmModelOptions.map((model) => (
+                      <option key={model} value={model}>
+                        {model}
+                      </option>
+                    ))}
+                  </SelectField>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* 个人 LLM */}
+          <div className="border-t border-ink-100 pt-5">
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-medium text-ink-800">个人 LLM（可选）</h3>
+                <p className="mt-1 text-xs leading-5 text-ink-400">
+                  平台提供默认模型（DeepSeek），开箱即用。接入你自己的 OpenAI 兼容接口可用更好的模型，
+                  <span className="text-amber-500">仅用于你本人</span>的搜索、评估与问答请求，且不消耗平台额度。
+                </p>
+              </div>
+              {llmQuota && (
+                <div className="min-w-[12rem] text-right">
+                  <div className="flex items-center justify-end gap-2 text-xs">
+                    <span className="text-ink-500">平台 AI 用量</span>
+                    <span
+                      className={[
+                        'font-mono tabular-nums',
+                        !llmQuota.unlimited && llmQuota.remaining <= 0 ? 'text-rose-500' : 'text-ink-600',
+                      ].join(' ')}
+                    >
+                      {llmQuota.unlimited
+                        ? `已用 ${llmQuota.used} 次 · 不限量`
+                        : `已用 ${llmQuota.used} / ${llmQuota.total} 次（剩 ${llmQuota.remaining}）`}
+                    </span>
+                  </div>
+                  {!llmQuota.unlimited && (
+                    <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-ink-100">
+                      <div
+                        className={['h-full rounded-full transition-all', llmQuota.remaining <= 0 ? 'bg-rose-500' : 'bg-brand-500'].join(' ')}
+                        style={{ width: `${Math.min(100, Math.round(((llmQuota.used || 0) / Math.max(1, llmQuota.total || 1)) * 100))}%` }}
+                      />
+                    </div>
+                  )}
+                  {!llmQuota.unlimited && llmQuota.remaining <= 0 && (
+                    <p className="mt-1.5 text-[11px] leading-4 text-rose-500">
+                      平台额度已用完：AI 将降级为基础模式。填入个人 LLM Key 可恢复完整能力，或联系管理员调整额度。
+                    </p>
+                  )}
+                </div>
+              )}
+            </div>
+            <div className="mt-3 grid gap-3 sm:grid-cols-4">
+              <SelectField
+                label="接口协议"
+                value={settings?.personalLlmProvider ?? 'openai'}
+                onChange={(event) => updateField('personalLlmProvider', event.target.value)}
+              >
+                <option value="openai">OpenAI 兼容</option>
+                <option value="anthropic">Anthropic</option>
+              </SelectField>
+              <TextField
+                label="API Key"
+                type="password"
+                autoComplete="off"
+                value={settings?.personalLlmApiKey ?? ''}
+                placeholder="sk-…"
+                onChange={(event) => updateField('personalLlmApiKey', event.target.value)}
+              />
+              <TextField
+                label="Base URL"
+                value={settings?.personalLlmBaseUrl ?? ''}
+                placeholder="https://api.deepseek.com"
+                onChange={(event) => updateField('personalLlmBaseUrl', event.target.value)}
+              />
+              <TextField
+                label="模型名"
+                value={settings?.personalLlmModel ?? ''}
+                placeholder="deepseek-chat"
+                onChange={(event) => updateField('personalLlmModel', event.target.value)}
+              />
+            </div>
+            <p className="mt-2 text-[11px] leading-4 text-amber-600/90">
+              安全提示：Key 仅保存在你的账户设置中并随你的请求发往模型服务商；请使用限额子 Key，
+              使用完毕后记得在服务商侧轮换或删除，并可随时清空此处配置。
+            </p>
+          </div>
+        </CardBody>
+      </Card>
+
       {/* 修改密码 */}
       <Card>
         <CardHeader title="修改密码" description="新密码至少 10 位，需包含字母和数字。" />
         <CardBody>
-          <form onSubmit={handleChangePassword} className="max-w-md space-y-4">
+          <form onSubmit={handleChangePassword} className="space-y-4">
             <TextField
               label="当前密码"
               type="password"
@@ -1391,23 +1299,26 @@ function SettingsTab() {
               value={pwd.currentPassword}
               onChange={(event) => setPwd((current) => ({ ...current, currentPassword: event.target.value }))}
               error={pwdErrors.currentPassword}
+              className="max-w-md"
             />
-            <TextField
-              label="新密码"
-              type="password"
-              autoComplete="new-password"
-              value={pwd.newPassword}
-              onChange={(event) => setPwd((current) => ({ ...current, newPassword: event.target.value }))}
-              error={pwdErrors.newPassword}
-            />
-            <TextField
-              label="确认新密码"
-              type="password"
-              autoComplete="new-password"
-              value={pwd.confirmPassword}
-              onChange={(event) => setPwd((current) => ({ ...current, confirmPassword: event.target.value }))}
-              error={pwdErrors.confirmPassword}
-            />
+            <div className="grid gap-4 sm:grid-cols-2 sm:max-w-lg">
+              <TextField
+                label="新密码"
+                type="password"
+                autoComplete="new-password"
+                value={pwd.newPassword}
+                onChange={(event) => setPwd((current) => ({ ...current, newPassword: event.target.value }))}
+                error={pwdErrors.newPassword}
+              />
+              <TextField
+                label="确认新密码"
+                type="password"
+                autoComplete="new-password"
+                value={pwd.confirmPassword}
+                onChange={(event) => setPwd((current) => ({ ...current, confirmPassword: event.target.value }))}
+                error={pwdErrors.confirmPassword}
+              />
+            </div>
             {pwdState.message && (
               <p
                 className={[
@@ -1427,51 +1338,6 @@ function SettingsTab() {
           </form>
         </CardBody>
       </Card>
-
-      {/* 清除偏好 */}
-      <Card>
-        <CardHeader
-          title="清除个性化偏好"
-          description="删除预算、通勤目标、常用区域等个性化偏好，不影响收藏与历史。"
-          actions={
-            <Button variant="secondary" size="sm" onClick={() => setClearOpen(true)}>
-              清除偏好
-            </Button>
-          }
-        />
-        {clearState.message && (
-          <CardBody className="pt-0">
-            <p
-              className={[
-                'text-sm',
-                clearState.status === 'success' ? 'text-emerald-600' : 'text-rose-600',
-              ].join(' ')}
-              role="status"
-            >
-              {clearState.message}
-            </p>
-          </CardBody>
-        )}
-      </Card>
-
-      <Modal
-        open={clearOpen}
-        onClose={() => setClearOpen(false)}
-        title="清除个性化偏好"
-        size="sm"
-        footer={
-          <>
-            <Button variant="secondary" onClick={() => setClearOpen(false)}>
-              取消
-            </Button>
-            <Button variant="danger" loading={clearing} onClick={confirmClearPreferences}>
-              确认清除
-            </Button>
-          </>
-        }
-      >
-        <p className="text-sm text-ink-600">将清除账号内保存的个性化偏好（预算 / 通勤目标 / 常用区域），操作不可恢复。</p>
-      </Modal>
     </div>
   )
 }

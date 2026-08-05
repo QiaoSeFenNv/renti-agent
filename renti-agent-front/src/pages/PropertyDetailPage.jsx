@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Link, useParams } from 'react-router-dom'
+import { Link, useLocation, useParams } from 'react-router-dom'
 
 import { BrandMark } from '../components/site/SiteHeader.jsx'
 import Badge from '../components/ui/Badge.jsx'
@@ -14,6 +14,63 @@ import { formatDate, mergeDetailPatch, normalizeDetail } from '../features/prope
 import { readField, verificationBadge } from '../features/workspace/utils.js'
 import { agentService, listingService } from '../services/searchService.js'
 import { userService } from '../services/userService.js'
+
+/** AI 思考中指示器：三个跳动点 + 文案 */
+function ThinkingIndicator({ text = 'AI 正在分析房源数据…' }) {
+  const [dots, setDots] = useState(0)
+  useEffect(() => {
+    const timer = setInterval(() => setDots((prev) => (prev + 1) % 4), 400)
+    return () => clearInterval(timer)
+  }, [])
+  return (
+    <div className="flex items-center gap-2 text-sm text-ink-500">
+      <span className="flex gap-1">
+        {[0, 1, 2].map((index) => (
+          <span
+            key={index}
+            className="inline-block h-1.5 w-1.5 animate-bounce rounded-full bg-brand-400"
+            style={{ animationDelay: `${index * 150}ms` }}
+          />
+        ))}
+      </span>
+      <span>
+        {text}
+        {'.'.repeat(dots)}
+      </span>
+    </div>
+  )
+}
+
+/** 打字机效果：给定文本按字符逐步 reveal，实现 "流式输出" 观感 */
+function useTypewriter(text, enabled = true, speed = 18) {  const [shown, setShown] = useState('')
+  const indexRef = useRef(0)
+
+  useEffect(() => {
+    if (!enabled) {
+      setShown(text || '')
+      return
+    }
+    indexRef.current = 0
+    setShown('')
+    const timer = setInterval(() => {
+      indexRef.current += 2
+      setShown((text || '').slice(0, indexRef.current))
+      if (indexRef.current >= (text || '').length) clearInterval(timer)
+    }, speed)
+    return () => clearInterval(timer)
+  }, [text, enabled, speed])
+
+  return shown
+}
+
+/** 去掉流式 JSON 结构噪声（键名/引号/花括号），只保留中文正文，模拟打字机观感 */
+function stripJsonNoise(text) {
+  return String(text || '')
+    .replace(/"([a-zA-Z_]+)"\s*:/g, '')
+    .replace(/[{}\[\]":,]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
 
 /** commute 条目 icon 字段（描述性文本）→ 简单 SVG 映射 */
 function CommuteIcon({ name }) {
@@ -63,6 +120,7 @@ function PropertyDetailPage() {
   const [detailState, setDetailState] = useState({ status: 'loading', error: '', listing: null, detail: null })
   const [analysis, setAnalysis] = useState({ status: 'idle', error: '', payload: null })
   const [insight, setInsight] = useState({ status: 'idle', error: '', payload: null })
+  const [streamInsightText, setStreamInsightText] = useState('')
   const [settings, setSettings] = useState(null)
   const [favorite, setFavorite] = useState(false)
   const [favoriteBusy, setFavoriteBusy] = useState(false)
@@ -70,9 +128,16 @@ function PropertyDetailPage() {
   const [chatOpen, setChatOpen] = useState(false)
   const seqRef = useRef(0)
 
+  const location = useLocation()
   const lastCity = typeof window !== 'undefined' ? localStorage.getItem('renti.lastCity') || '' : ''
   const workspaceMode = typeof window !== 'undefined' ? localStorage.getItem('renti.workspaceMode') || 'system_search' : 'system_search'
-  const backTo = lastCity ? `/city/${encodeURIComponent(lastCity)}?mode=${workspaceMode}` : '/cities'
+  // 从哪里点进来返回哪里：收藏/历史进入 → 我的工作台；地图进入 → 城市工作台
+  const fromUserWorkspace = location.state?.from === 'user-workspace'
+  const backTo = fromUserWorkspace
+    ? '/workspace'
+    : lastCity
+      ? `/city/${encodeURIComponent(lastCity)}?mode=${workspaceMode}`
+      : '/cities'
 
   /* ---------------- 详情加载 ---------------- */
 
@@ -142,6 +207,10 @@ function PropertyDetailPage() {
   const analysisWarnings = Array.isArray(analysisMeta?.warnings) ? analysisMeta.warnings.filter(Boolean) : []
   const evaluating = analysis.status === 'loading' || insight.status === 'loading'
 
+  // AI 评估打字机效果：insight 就绪时逐步 reveal 分析文本
+  const insightText = detail.insight || ''
+  const typedInsight = useTypewriter(insightText, insight.status === 'ready', 16)
+
   /* ---------------- AI 分析：进页自动运行（两条链路并行，后端均有缓存） ---------------- */
 
   const runAnalysis = useCallback(async () => {
@@ -162,15 +231,59 @@ function PropertyDetailPage() {
     async (refresh = false) => {
       const seq = seqRef.current
       setInsight({ status: 'loading', error: '', payload: null })
+      setStreamInsightText('')
       try {
         const focus = readField(settings || {}, 'analysisFocus', 'analysis_focus') || 'balanced'
-        const payload = await agentService.propertyInsight({ listingId, focus, refresh })
+        // 流式请求：AI 分析过程中逐字输出，前端实时展示打字机效果
+        const response = await fetch('/api/agent/property-insight-stream', {
+          method: 'POST',
+          credentials: 'include',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ listingId, focus, refresh }),
+        })
+        if (!response.ok) throw new Error('AI 评估流式请求失败')
+
+        const reader = response.body.getReader()
+        const decoder = new TextDecoder()
+        let buffer = ''
+        let accumulated = ''
+        let finalPayload = null
+
+        while (true) {
+          const { done, value } = await reader.read()
+          if (done) break
+          buffer += decoder.decode(value, { stream: true })
+          const lines = buffer.split('\n\n')
+          buffer = lines.pop() || ''
+          for (const line of lines) {
+            const trimmed = line.trim()
+            if (!trimmed || !trimmed.startsWith('data:')) continue
+            const jsonStr = trimmed.slice(5).trim()
+            if (!jsonStr) continue
+            try {
+              const event = JSON.parse(jsonStr)
+              if (event.type === 'content' && event.delta) {
+                accumulated += event.delta
+                setStreamInsightText(stripJsonNoise(accumulated))
+              } else if (event.type === 'final') {
+                finalPayload = event
+              } else if (event.type === 'error') {
+                throw new Error(event.summary || 'AI 评估失败')
+              }
+            } catch (parseErr) {
+              console.warn('AI 评估 SSE 解析失败:', jsonStr, parseErr)
+            }
+          }
+        }
+
         if (seq !== seqRef.current) return
-        if (payload?.ok === false) throw new Error(payload?.summary || 'AI 评估返回失败')
-        setInsight({ status: 'ready', error: '', payload })
+        if (!finalPayload || finalPayload?.ok === false) throw new Error(finalPayload?.summary || 'AI 评估返回失败')
+        setInsight({ status: 'ready', error: '', payload: finalPayload })
+        setStreamInsightText('')
       } catch (err) {
         if (seq !== seqRef.current) return
         setInsight({ status: 'error', error: err?.message || 'AI 评估请求失败', payload: null })
+        setStreamInsightText('')
       }
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -421,7 +534,28 @@ function PropertyDetailPage() {
             </ul>
           )}
 
-          {detail.insight && <p className="mt-4 text-sm leading-7 text-ink-700">{detail.insight}</p>}
+          {insight.status === 'loading' && (
+            <div className="mt-4 space-y-2">
+              <div className="rounded-xl bg-ink-50 px-4 py-3">
+                <ThinkingIndicator />
+              </div>
+              {streamInsightText && (
+                <div className="rounded-xl bg-ink-50 px-4 py-3">
+                  <p className="whitespace-pre-wrap text-sm leading-6 text-ink-600">
+                    {streamInsightText}
+                    <span className="inline-block h-4 w-0.5 animate-pulse bg-brand-400 align-text-bottom" />
+                  </p>
+                </div>
+              )}
+            </div>
+          )}
+
+          {detail.insight && insight.status === 'ready' && (
+            <p className="mt-4 whitespace-pre-wrap text-sm leading-7 text-ink-700">
+              {typedInsight}
+              {typedInsight.length < detail.insight.length && <span className="inline-block h-4 w-0.5 animate-pulse bg-brand-400 align-text-bottom" />}
+            </p>
+          )}
 
           {(detail.pros.length > 0 || detail.cons.length > 0) && (
             <div className="mt-4 grid gap-4 border-t border-ink-100 pt-4 sm:grid-cols-2">
@@ -603,7 +737,7 @@ function PageHeader({ backTo, lastCity }) {
                 clipRule="evenodd"
               />
             </svg>
-            返回{lastCity ? `${lastCity}工作台` : '城市选择'}
+            {backTo.startsWith('/workspace') ? '返回我的工作台' : `返回${lastCity ? `${lastCity}工作台` : '城市选择'}`}
           </Link>
           <span className="text-ink-300" aria-hidden="true">
             /

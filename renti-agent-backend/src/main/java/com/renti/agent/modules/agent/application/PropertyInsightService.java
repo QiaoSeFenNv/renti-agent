@@ -7,7 +7,9 @@ import java.util.Map;
 
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.renti.agent.infrastructure.client.AgentServiceClient;
 import com.renti.agent.infrastructure.client.DeepSeekClient;
 import com.renti.agent.infrastructure.persistence.entity.ListingEntity;
@@ -40,6 +42,8 @@ public class PropertyInsightService {
     private final UserInteractionService userInteractionService;
     private final com.renti.agent.modules.user.application.UserSettingsService userSettingsService;
     private final com.renti.agent.modules.user.application.LlmQuotaService llmQuotaService;
+    private final com.renti.agent.modules.platform.application.IntegrationSettingsService integrationSettings;
+    private final ObjectMapper objectMapper;
 
     @Transactional
     public Map<String, Object> insight(Long userId, Map<String, Object> payload) {
@@ -74,15 +78,21 @@ public class PropertyInsightService {
         String errorMessage = null;
         var quotaExhausted = false;
         try {
-            // 个人自备 LLM 只随出站请求发送，不写入被审计记录的 request；平台 LLM 先扣额度
+            // LLM override 只随出站请求发送，不写入被审计记录的 request；平台 LLM 先扣额度
             var outbound = new LinkedHashMap<>(request);
-            var personalLlm = AgentPayloads.personalLlm(userSettingsService.getSettings(userId));
-            if (!personalLlm.isEmpty()) {
-                outbound.put("llm", personalLlm);
-            } else if (!llmQuotaService.tryConsume(userId)) {
-                quotaExhausted = true;
-                outbound.put("llmDisabled", true);
-                log.info("llm quota exhausted, property-insight degraded userId={}", userId);
+            var userSettings = userSettingsService.getSettings(userId);
+            var llm = AgentPayloads.resolveLlm(integrationSettings, userSettings, "insightModel", "balanced");
+            var personal = !AgentPayloads.personalLlm(userSettings).isEmpty();
+            if (!llm.isEmpty() && personal) {
+                outbound.put("llm", llm);
+            } else if (!llm.isEmpty()) {
+                if (llmQuotaService.tryConsume(userId)) {
+                    outbound.put("llm", llm);
+                } else {
+                    quotaExhausted = true;
+                    outbound.put("llmDisabled", true);
+                    log.info("llm quota exhausted, property-insight degraded userId={}", userId);
+                }
             }
             result = agentServiceClient.propertyInsight(outbound);
             if (!Boolean.TRUE.equals(result.get("ok"))) {
@@ -102,6 +112,75 @@ public class PropertyInsightService {
             cacheInsight(entity, cacheKey, result);
         }
         return result;
+    }
+
+    /**
+     * 流式房源洞察（SSE）：Python 端 LLM 生成过程中逐字输出 content，SseEmitter 转发给前端。
+     */
+    public SseEmitter insightStream(Long userId, Map<String, Object> payload) {
+        var emitter = new SseEmitter(300_000L);
+        var listingId = AgentPayloads.text(payload.get("listingId"));
+        if (listingId.isEmpty()) {
+            emitter.completeWithError(new RuntimeException("缺少 listingId"));
+            return emitter;
+        }
+        var entity = listingQueryService.findActive(listingId).orElse(null);
+        if (entity == null) {
+            emitter.completeWithError(new RuntimeException("房源不存在或已下架"));
+            return emitter;
+        }
+        var listing = AgentPayloads.listingMap(entity);
+        var focus = AgentPayloads.text(payload.get("focus"), "balanced");
+
+        Map<String, Object> request = new LinkedHashMap<>();
+        request.put("userId", userId);
+        request.put("listingId", listingId);
+        request.put("listing", listing);
+        request.put("focus", focus);
+
+        var userSettings = userSettingsService.getSettings(userId);
+        var llm = AgentPayloads.resolveLlm(integrationSettings, userSettings, "insightModel", "balanced");
+        var personal = !AgentPayloads.personalLlm(userSettings).isEmpty();
+        if (!llm.isEmpty() && personal) {
+            request.put("llm", llm);
+        } else if (!llm.isEmpty()) {
+            if (llmQuotaService.tryConsume(userId)) {
+                request.put("llm", llm);
+            } else {
+                request.put("llmDisabled", true);
+                log.info("llm quota exhausted, property-insight stream degraded userId={}", userId);
+            }
+        }
+
+        emitter.onCompletion(() -> log.info("流式洞察完成 listingId={}", listingId));
+        emitter.onTimeout(emitter::complete);
+        emitter.onError(emitter::completeWithError);
+
+        var task = new Thread(() -> {
+            try {
+                agentServiceClient.propertyInsightStream(request, line -> {
+                    try {
+                        var event = objectMapper.readValue(line, Map.class);
+                        emitter.send(SseEmitter.event().data(line));
+                        // 收到 final 事件时写入缓存（供后续非流式命中）
+                        if ("final".equals(String.valueOf(event.get("type")))) {
+                            event.remove("type");
+                            cacheInsight(entity, focus + "|" + (userId == null ? 0 : userId), event);
+                        }
+                    } catch (Exception e) {
+                        log.warn("流式洞察事件转发失败: {}", e.getMessage());
+                    }
+                });
+                emitter.complete();
+            } catch (Exception e) {
+                log.warn("流式洞察异常: {}", e.getMessage());
+                emitter.completeWithError(e);
+            }
+        }, "property-insight-stream-" + listingId);
+        task.setDaemon(true);
+        task.start();
+
+        return emitter;
     }
 
     /** 缓存写入 listing raw（含 anchorCommutes，故按 focus+userId 分键，仅保留最近一份） */

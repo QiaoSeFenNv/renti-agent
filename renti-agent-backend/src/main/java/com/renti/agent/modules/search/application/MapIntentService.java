@@ -7,6 +7,7 @@ import java.util.Map;
 import java.util.regex.Pattern;
 
 import com.renti.agent.infrastructure.client.AmapClient;
+import com.renti.agent.infrastructure.client.MapProvider;
 import com.renti.agent.modules.user.application.UserSettingsService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -48,7 +49,7 @@ public class MapIntentService {
     private final RecommendationService recommendationService;
     private final ListingSearchService listingSearchService;
     private final PlaceService placeService;
-    private final AmapClient amapClient;
+    private final MapProvider amapClient;
     private final UserSettingsService userSettingsService;
 
     /** POST /api/search/map-intent：意图解析 + 周边推荐 + markers + toolTrace */
