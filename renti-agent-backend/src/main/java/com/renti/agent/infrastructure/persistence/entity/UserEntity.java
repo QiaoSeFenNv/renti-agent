@@ -53,6 +53,10 @@ public class UserEntity {
     @Column(name = "email_verified", nullable = false)
     private boolean emailVerified = false;
 
+    /** 游客账号：无密码，邮箱为 guest_{uuid}@guest.rentai.local 占位，始终视为已验证 */
+    @Column(name = "is_guest", nullable = false)
+    private boolean guest = false;
+
     // 用户找房偏好（DELETE /api/user/preferences 时清空）
     @Column(name = "budget_min")
     private Integer budgetMin;

@@ -205,6 +205,34 @@ public class AuthService {
         return new LoginOutcome(body, token);
     }
 
+    // ------------------------------------------------------- guest login
+
+    /**
+     * 游客登录：创建独立的游客账号（is_guest=true，email 占位、视为已验证），
+     * 建会话写 Cookie。游客之间数据隔离，清 Cookie / 换设备即新游客账号。
+     * 调用方需先校验后台开关（guestLoginEnabled）。
+     */
+    @Transactional
+    public LoginOutcome guestLogin(String clientId) {
+        var uuid = java.util.UUID.randomUUID().toString().replace("-", "").substring(0, 12);
+        var user = new UserEntity();
+        user.setEmail("guest_" + uuid + "@guest.rentai.local");
+        user.setNickname("游客_" + uuid.substring(0, 6));
+        user.setEmailVerified(true);
+        user.setGuest(true);
+        user.setPasswordHash(passwordService.hash(uuid + "A1"));
+        user.setPasswordAlgo(PasswordService.ALGO_BCRYPT);
+        user = userRepository.save(user);
+        ensureDefaultPreferences(user.getId());
+        var token = sessionService.createUserSession(user.getId(), truncate(clientId, 64));
+        var expiresAt = OffsetDateTime.now().plusSeconds(properties.security().sessionTtlSeconds());
+        var body = payload(
+                "ok", true,
+                "expiresAt", expiresAt.toEpochSecond(),
+                "user", publicUser(user));
+        return new LoginOutcome(body, token);
+    }
+
     // ---------------------------------------------------------------- session
 
     @Transactional(readOnly = true)
@@ -316,6 +344,7 @@ public class AuthService {
                 "email", user.getEmail(),
                 "displayName", displayName,
                 "emailVerified", user.isEmailVerified(),
+                "isGuest", user.isGuest(),
                 "preferences", payload(
                         "budget", budgetLabel(
                                 preference == null ? null : preference.getBudgetMin(),

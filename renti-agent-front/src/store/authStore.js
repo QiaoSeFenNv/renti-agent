@@ -36,6 +36,15 @@ export const useAuthStore = create((set, get) => ({
     return data
   },
 
+  /** 游客登录：后台开启时创建游客账号体验平台 */
+  guestLogin: async () => {
+    const data = await apiClient.post('/api/auth/guest-login')
+    if (data?.ok && data?.user) {
+      set({ status: 'authenticated', user: data.user })
+    }
+    return data
+  },
+
   register: async ({ email, password, nickname }) => {
     return apiClient.post('/api/auth/register', { email, password, nickname })
   },

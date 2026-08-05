@@ -58,7 +58,7 @@ public class SystemIntegrationsConfigService {
     @Transactional
     public Map<String, Object> mergeAndSave(Map<String, Object> incoming) {
         var result = normalize(integrationSettingsService.rawConfig());
-        for (var section : List.of("rag", "neo4j", "llm")) {
+        for (var section : List.of("rag", "neo4j", "llm", "auth")) {
             if (!(incoming.get(section) instanceof Map<?, ?>)) {
                 continue;
             }
@@ -149,6 +149,10 @@ public class SystemIntegrationsConfigService {
         result.put("rag", ragOut);
         result.put("neo4j", neo4jOut);
         result.put("llm", llmOut);
+        // 保留认证/邮件段（游客登录开关 + SMTP），避免 normalize 丢弃
+        if (source.get("auth") instanceof Map<?, ?> authMap) {
+            result.put("auth", asMap(authMap));
+        }
         return result;
     }
 
@@ -161,10 +165,23 @@ public class SystemIntegrationsConfigService {
         maskSecrets(rag, RAG_SECRETS);
         maskSecrets(neo4j, List.of("apiKey"));
         maskSecrets(llm, List.of("deepseekApiKey"));
+
+        // 认证/邮件段：smtp 密码脱敏为 passwordConfigured
+        var auth = asMap(safe.get("auth"));
+        if (auth.get("smtp") instanceof Map<?, ?> smtpMap) {
+            var smtp = asMap(smtpMap);
+            var pwd = smtp.get("password");
+            var configured = pwd != null && !String.valueOf(pwd).isBlank();
+            smtp.remove("password");
+            smtp.put("passwordConfigured", configured);
+            auth.put("smtp", smtp);
+        }
+
         var result = new LinkedHashMap<String, Object>();
         result.put("rag", rag);
         result.put("neo4j", neo4j);
         result.put("llm", llm);
+        result.put("auth", auth);
         return result;
     }
 

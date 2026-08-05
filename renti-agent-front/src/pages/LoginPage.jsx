@@ -17,12 +17,14 @@ function LoginPage() {
   const navigate = useNavigate()
   const location = useLocation()
   const login = useAuthStore((state) => state.login)
+  const guestLogin = useAuthStore((state) => state.guestLogin)
 
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [fieldErrors, setFieldErrors] = useState({})
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
+  const [guestLoading, setGuestLoading] = useState(false)
 
   const goVerify = (verifyEmail, devCode) => {
     navigate('/register', {
@@ -125,17 +127,23 @@ function LoginPage() {
 
 export default LoginPage
 
-/** 第三方登录入口：后端配置了 Linux.do OAuth 才显示；URL 上的 oauthError 用于回调失败提示 */
+/** 登录扩展区：游客登录（后台开关控制）+ 第三方登录；用 /api/auth/features 探测可用性 */
 function OAuthSection() {
-  const [linuxdoEnabled, setLinuxdoEnabled] = useState(false)
+  const navigate = useNavigate()
+  const guestLogin = useAuthStore((state) => state.guestLogin)
+  const [features, setFeatures] = useState({ guestLogin: false, linuxdo: false })
+  const [guestLoading, setGuestLoading] = useState(false)
+  const [guestError, setGuestError] = useState('')
   const oauthError = new URLSearchParams(window.location.search).get('oauthError') || ''
 
   useEffect(() => {
     let disposed = false
     apiClient
-      .get('/api/auth/oauth/providers')
+      .get('/api/auth/features')
       .then((data) => {
-        if (!disposed) setLinuxdoEnabled(Boolean(data?.linuxdo))
+        if (!disposed) {
+          setFeatures({ guestLogin: Boolean(data?.guestLogin), linuxdo: Boolean(data?.linuxdo) })
+        }
       })
       .catch(() => {})
     return () => {
@@ -143,7 +151,24 @@ function OAuthSection() {
     }
   }, [])
 
-  if (!linuxdoEnabled && !oauthError) return null
+  const handleGuest = async () => {
+    setGuestLoading(true)
+    setGuestError('')
+    try {
+      const data = await guestLogin()
+      if (data?.ok === false) {
+        setGuestError(data?.summary || data?.message || '游客登录失败')
+        return
+      }
+      navigate('/cities', { replace: true })
+    } catch (err) {
+      setGuestError(err?.message || '游客登录失败，请稍后重试')
+    } finally {
+      setGuestLoading(false)
+    }
+  }
+
+  if (!features.guestLogin && !features.linuxdo && !oauthError) return null
 
   return (
     <div className="mt-5">
@@ -152,7 +177,33 @@ function OAuthSection() {
           第三方登录失败：{oauthError}
         </p>
       )}
-      {linuxdoEnabled && (
+      {guestError && (
+        <p className="mb-3 rounded-xl bg-rose-50 px-3.5 py-2.5 text-sm text-rose-700 ring-1 ring-inset ring-rose-100" role="alert">
+          {guestError}
+        </p>
+      )}
+
+      {features.guestLogin && (
+        <>
+          <div className="flex items-center gap-3 text-xs text-ink-300">
+            <span className="h-px flex-1 bg-white/10" />
+            或
+            <span className="h-px flex-1 bg-white/10" />
+          </div>
+          <button
+            type="button"
+            onClick={handleGuest}
+            disabled={guestLoading}
+            className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl bg-white/[0.05] px-4 py-2.5 text-sm font-medium text-ink-700 ring-1 ring-inset ring-white/10 transition hover:ring-brand-400/50 disabled:opacity-50"
+          >
+            <span aria-hidden="true">👤</span>
+            {guestLoading ? '正在进入…' : '游客登录'}
+          </button>
+          <p className="mt-1.5 text-center text-[11px] text-ink-400">无需注册，立即体验平台找房功能</p>
+        </>
+      )}
+
+      {features.linuxdo && (
         <>
           <div className="flex items-center gap-3 text-xs text-ink-300">
             <span className="h-px flex-1 bg-white/10" />

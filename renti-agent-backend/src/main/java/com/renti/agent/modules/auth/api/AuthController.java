@@ -34,6 +34,34 @@ public class AuthController {
     private final SessionService sessionService;
     private final RentiProperties properties;
     private final com.renti.agent.modules.auth.application.LinuxDoOAuthService linuxDoOAuthService;
+    private final com.renti.agent.modules.platform.application.IntegrationSettingsService integrationSettings;
+
+    // ----------------------------------------------------------- 登录功能探测
+
+    /** 前端探测登录能力：游客登录开关 + 第三方登录可用性 */
+    @GetMapping("/api/auth/features")
+    public Map<String, Object> features() {
+        return Map.of(
+                "ok", true,
+                "guestLogin", integrationSettings.auth().guestLoginEnabled(),
+                "linuxdo", linuxDoOAuthService.configured());
+    }
+
+    /** 游客登录：后台开启时可用，创建独立游客账号并写会话 Cookie */
+    @PostMapping("/api/auth/guest-login")
+    public Map<String, Object> guestLogin(HttpServletRequest httpRequest, HttpServletResponse httpResponse) {
+        if (!integrationSettings.auth().guestLoginEnabled()) {
+            return Map.of("ok", false, "code", "guest_login_disabled",
+                    "summary", "游客登录已关闭，请注册或使用已有账号登录。");
+        }
+        var outcome = authService.guestLogin(clientId(httpRequest));
+        if (Boolean.TRUE.equals(outcome.body().get("ok")) && outcome.sessionToken() != null) {
+            sessionService.writeSessionCookie(httpResponse, SessionService.USER_COOKIE,
+                    outcome.sessionToken(), properties.security().sessionTtlSeconds());
+        }
+        log.info("guest login ok={}", outcome.body().get("ok"));
+        return outcome.body();
+    }
 
     // ---------------------------------------------------------- linux.do OAuth2
 

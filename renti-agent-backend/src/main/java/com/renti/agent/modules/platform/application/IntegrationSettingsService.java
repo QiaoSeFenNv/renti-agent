@@ -151,6 +151,33 @@ public class IntegrationSettingsService {
                 num(section, "timeoutSeconds", 15.0));
     }
 
+    /** SMTP 邮件配置 */
+    public record MailSettings(
+            boolean enabled, String host, int port, String username, String password,
+            String from, boolean ssl, double timeoutSeconds) {
+    }
+
+    /** 认证配置：游客登录开关 + SMTP */
+    public record AuthSettings(boolean guestLoginEnabled, MailSettings smtp) {
+    }
+
+    @SuppressWarnings("unchecked")
+    public AuthSettings auth() {
+        var section = section("auth");
+        var smtpRaw = section.get("smtp") instanceof Map<?, ?> map ? (Map<String, Object>) map : Map.<String, Object>of();
+        return new AuthSettings(
+                bool(section, "guestLoginEnabled", true),
+                new MailSettings(
+                        bool(smtpRaw, "enabled", false),
+                        str(smtpRaw, "host", ""),
+                        (int) Math.round(num(smtpRaw, "port", 465)),
+                        str(smtpRaw, "username", ""),
+                        str(smtpRaw, "password", ""),
+                        str(smtpRaw, "from", ""),
+                        bool(smtpRaw, "ssl", true),
+                        num(smtpRaw, "timeoutSeconds", 10.0)));
+    }
+
     @SuppressWarnings("unchecked")
     private Map<String, Object> section(String name) {
         var value = rawConfig().get(name);
