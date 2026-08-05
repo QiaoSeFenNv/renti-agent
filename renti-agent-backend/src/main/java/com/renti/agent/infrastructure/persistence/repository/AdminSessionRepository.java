@@ -11,4 +11,6 @@ public interface AdminSessionRepository extends JpaRepository<AdminSessionEntity
     Optional<AdminSessionEntity> findByTokenHash(String tokenHash);
 
     void deleteByTokenHash(String tokenHash);
+
+    void deleteByAdminId(Long adminId);
 }

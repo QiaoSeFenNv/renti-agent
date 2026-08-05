@@ -3,6 +3,7 @@ package com.renti.agent.modules.listing.application;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.net.ProxySelector;
+import java.net.Socket;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -20,7 +21,8 @@ import org.springframework.stereotype.Service;
  *
  * <p>仅允许公网 HTTP/HTTPS 地址（拒绝内网/环回/链路本地/组播 IP 与 localhost），
  * 响应体上限 4MB，校验 HTTP 2xx，非图片内容按魔数推断，主流租房 CDN 带 Referer 伪装。
- * 出站可经本地 HTTP 代理（默认 127.0.0.1:7897，与 Node 爬虫一致；设为 off/none/direct 关闭）。</p>
+ * 出站可经本地 HTTP 代理（默认 127.0.0.1:7897，与 Node 爬虫一致；设为 off/none/direct 关闭；
+ * 配置的代理连不上时自动回源直连，生产无代理也能正常展示）。</p>
  */
 @Slf4j
 @Service
@@ -57,6 +59,11 @@ public class ImageProxyService {
     public ImageProxyService(
             @Value("${renti.image-proxy:http://127.0.0.1:7897}") String imageProxy) {
         var proxyAddress = resolveProxyAddress(imageProxy);
+        if (proxyAddress != null && !proxyListening(proxyAddress)) {
+            log.warn("配置的图片出站代理 {} 不可达，本实例回源直连（生产无代理/本地关闭代理时正常）",
+                    proxyAddress.getHostString() + ":" + proxyAddress.getPort());
+            proxyAddress = null;
+        }
         var builder = HttpClient.newBuilder()
                 .followRedirects(HttpClient.Redirect.NEVER)
                 .connectTimeout(Duration.ofSeconds(10));
@@ -69,6 +76,17 @@ public class ImageProxyService {
             log.info("房源图片回源直连（未配置出站代理）");
         }
         this.httpClient = builder.build();
+    }
+
+    /** 探测代理进程是否真的在监听；连不上就回源直连，否则默认 127.0.0.1:7897 会连接拒绝 → 502 → 图片全裂。 */
+    private static boolean proxyListening(InetSocketAddress address) {
+        try (var socket = new Socket()) {
+            socket.connect(address, 1500);
+            return true;
+        } catch (IOException exception) {
+            log.debug("图片代理探测失败，回源直连：{} ({})", address, exception.getMessage());
+            return false;
+        }
     }
 
     /** 拉取远程图片，返回字节与 Content-Type；地址非法/内容非图片抛 400，网络/上游失败抛 502 */

@@ -31,6 +31,7 @@ const AdminLogsPage = lazy(() => import('./pages/admin/AdminLogsPage.jsx'))
 const AdminNotificationsPage = lazy(() => import('./pages/admin/AdminNotificationsPage.jsx'))
 const AdminIntegrationsPage = lazy(() => import('./pages/admin/AdminIntegrationsPage.jsx'))
 const AdminMapProvidersPage = lazy(() => import('./pages/admin/AdminMapProvidersPage.jsx'))
+const AdminSettingsPage = lazy(() => import('./pages/admin/AdminSettingsPage.jsx'))
 
 /**
  * 应用根组件：注册全局路由，并监听 401 事件统一跳转登录页。
@@ -116,6 +117,7 @@ function App() {
             <Route path="notifications" element={<AdminNotificationsPage />} />
             <Route path="integrations" element={<AdminIntegrationsPage />} />
             <Route path="map-providers" element={<AdminMapProvidersPage />} />
+            <Route path="settings" element={<AdminSettingsPage />} />
           </Route>
 
           <Route path="*" element={<NotFoundPage />} />

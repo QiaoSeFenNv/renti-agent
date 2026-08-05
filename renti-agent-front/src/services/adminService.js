@@ -15,6 +15,9 @@ export const adminService = {
     apiClient.post(`/api/admin/users/${userId}/password`, payload),
   deleteUser: (userId) => apiClient.delete(`/api/admin/users/${userId}`),
 
+  // 账号与安全
+  changeAdminPassword: (payload) => apiClient.post('/api/admin/change-password', payload),
+
   // 观测：日志 / trace / 交互 / 审计
   getLogs: (params) => apiClient.get('/api/admin/logs', { params }),
   getAgentTraces: (params) => apiClient.get('/api/admin/agent-traces', { params }),

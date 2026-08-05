@@ -2,7 +2,9 @@ package com.renti.agent.modules.admin.api;
 
 import java.util.Map;
 
+import com.renti.agent.common.annotation.CurrentAdmin;
 import com.renti.agent.modules.admin.application.AdminAuthService;
+import com.renti.agent.modules.auth.application.AdminPrincipal;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.RequiredArgsConstructor;
@@ -43,5 +45,17 @@ public class AdminAuthController {
     @PostMapping("/logout")
     public Map<String, Object> logout(HttpServletRequest request, HttpServletResponse response) {
         return adminAuthService.logout(request, response);
+    }
+
+    /** 修改当前管理员密码请求 */
+    public record ChangePasswordRequest(String currentPassword, String newPassword) {
+    }
+
+    @PostMapping("/change-password")
+    public Map<String, Object> changePassword(@CurrentAdmin AdminPrincipal admin,
+                                              @RequestBody(required = false) ChangePasswordRequest request) {
+        return adminAuthService.changePassword(admin,
+                request == null ? "" : request.currentPassword(),
+                request == null ? "" : request.newPassword());
     }
 }

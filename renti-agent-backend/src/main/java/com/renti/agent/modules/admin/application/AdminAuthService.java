@@ -8,6 +8,7 @@ import com.renti.agent.common.config.RentiProperties;
 import com.renti.agent.infrastructure.persistence.entity.AdminUserEntity;
 import com.renti.agent.infrastructure.persistence.repository.AdminSessionRepository;
 import com.renti.agent.infrastructure.persistence.repository.AdminUserRepository;
+import com.renti.agent.modules.auth.application.AdminPrincipal;
 import com.renti.agent.modules.auth.application.PasswordService;
 import com.renti.agent.modules.auth.application.SessionService;
 import jakarta.servlet.http.HttpServletRequest;
@@ -94,6 +95,44 @@ public class AdminAuthService {
         var body = new LinkedHashMap<String, Object>();
         body.put("ok", true);
         body.put("summary", "管理员已退出。");
+        return body;
+    }
+
+    /** POST /api/admin/change-password：校验当前密码后改密，并吊销该管理员的全部会话 */
+    @Transactional
+    public Map<String, Object> changePassword(AdminPrincipal admin, String currentPassword, String newPassword) {
+        var cleanCurrent = currentPassword == null ? "" : currentPassword;
+        var cleanNew = newPassword == null ? "" : newPassword;
+        var entity = adminUserRepository.findById(admin.id()).orElse(null);
+        if (entity == null) {
+            return error("not_found", "管理员账号不存在。");
+        }
+        if (!passwordService.verify(cleanCurrent, entity.getPasswordAlgo(),
+                entity.getPasswordHash(), entity.getPasswordSalt(), entity.getPasswordIterations())) {
+            return error("invalid_credentials", "当前密码不正确。");
+        }
+        var fieldError = PasswordService.policyError(cleanNew);
+        if (fieldError != null) {
+            var body = error("invalid_password", "请检查新密码。");
+            body.put("fieldErrors", Map.of("password", fieldError));
+            return body;
+        }
+        if (cleanNew.equals(cleanCurrent)) {
+            var body = error("invalid_password", "请检查新密码。");
+            body.put("fieldErrors", Map.of("password", "新密码不能与当前密码相同。"));
+            return body;
+        }
+        entity.setPasswordHash(passwordService.hash(cleanNew));
+        entity.setPasswordAlgo(PasswordService.ALGO_BCRYPT);
+        entity.setPasswordSalt(null);
+        entity.setPasswordIterations(null);
+        adminUserRepository.save(entity);
+        adminSessionRepository.deleteByAdminId(entity.getId());
+        log.info("Admin '{}' changed own password; all admin sessions revoked", admin.username());
+
+        var body = new LinkedHashMap<String, Object>();
+        body.put("ok", true);
+        body.put("summary", "密码已修改，所有管理会话已退出，请重新登录。");
         return body;
     }
 

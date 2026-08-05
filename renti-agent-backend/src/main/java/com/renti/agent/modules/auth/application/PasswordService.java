@@ -7,6 +7,7 @@ import java.security.SecureRandom;
 import java.security.spec.InvalidKeySpecException;
 import java.util.Base64;
 import java.util.HexFormat;
+import java.util.regex.Pattern;
 
 import javax.crypto.SecretKeyFactory;
 import javax.crypto.spec.PBEKeySpec;
@@ -28,8 +29,29 @@ public class PasswordService {
     public static final String ALGO_BCRYPT = "bcrypt";
     public static final String ALGO_PBKDF2 = "pbkdf2";
 
+    private static final Pattern POLICY_LETTER = Pattern.compile("[A-Za-z]");
+    private static final Pattern POLICY_DIGIT = Pattern.compile("\\d");
+    private static final Pattern POLICY_WHITESPACE = Pattern.compile("\\s");
+
     private final BCryptPasswordEncoder bcrypt = new BCryptPasswordEncoder();
     private final SecureRandom secureRandom = new SecureRandom();
+
+    /** 新密码策略（对齐旧 validate_password_policy）：>=10 位、<=128 位、含字母和数字、无空白；null 表示合规 */
+    public static String policyError(String password) {
+        if (password == null || password.length() < 10) {
+            return "密码至少需要 10 位。";
+        }
+        if (password.length() > 128) {
+            return "密码不能超过 128 位。";
+        }
+        if (!POLICY_LETTER.matcher(password).find() || !POLICY_DIGIT.matcher(password).find()) {
+            return "密码需要同时包含字母和数字。";
+        }
+        if (POLICY_WHITESPACE.matcher(password).find()) {
+            return "密码不能包含空白字符。";
+        }
+        return null;
+    }
 
     /** BCrypt 加密 */
     public String hash(String rawPassword) {

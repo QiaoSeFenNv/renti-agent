@@ -6,7 +6,6 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.regex.Pattern;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.renti.agent.infrastructure.persistence.entity.SearchHistoryEntity;
@@ -41,10 +40,6 @@ import static com.renti.agent.modules.admin.application.ObservabilitySupport.bou
 @Service
 @RequiredArgsConstructor
 public class AdminUserManageService {
-
-    private static final Pattern LETTER = Pattern.compile("[A-Za-z]");
-    private static final Pattern DIGIT = Pattern.compile("\\d");
-    private static final Pattern WHITESPACE = Pattern.compile("\\s");
 
     private final UserRepository userRepository;
     private final UserSettingsRepository userSettingsRepository;
@@ -316,21 +311,9 @@ public class AdminUserManageService {
         return value;
     }
 
-    /** 对齐旧 validate_password_policy：>=10 位、<=128 位、含字母和数字、无空白 */
+    /** 对齐旧 validate_password_policy（实现见 PasswordService.policyError） */
     private String passwordPolicyError(String password) {
-        if (password.length() < 10) {
-            return "密码至少需要 10 位。";
-        }
-        if (password.length() > 128) {
-            return "密码不能超过 128 位。";
-        }
-        if (!LETTER.matcher(password).find() || !DIGIT.matcher(password).find()) {
-            return "密码需要同时包含字母和数字。";
-        }
-        if (WHITESPACE.matcher(password).find()) {
-            return "密码不能包含空白字符。";
-        }
-        return null;
+        return PasswordService.policyError(password);
     }
 
     private List<Object> parseFavoriteAreas(String json) {
