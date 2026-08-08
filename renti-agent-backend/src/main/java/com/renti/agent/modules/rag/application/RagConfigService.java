@@ -183,12 +183,15 @@ public class RagConfigService {
                 SystemIntegrationsConfigService.DEFAULT_DEEPSEEK_BASE_URL));
         body.put("deepseekEmbeddingModel", text(rag.get("deepseekEmbeddingModel"), ""));
         body.put("deepseekApiKeyConfigured", !text(rag.get("deepseekApiKey"), "").isEmpty());
+        body.put("deepseekApiKey", text(rag.get("deepseekApiKey"), ""));
         body.put("embeddingBaseUrl", text(rag.get("embeddingBaseUrl"), ""));
         body.put("embeddingModel", text(rag.get("embeddingModel"), ""));
         body.put("embeddingApiKeyConfigured", !text(rag.get("embeddingApiKey"), "").isEmpty());
+        body.put("embeddingApiKey", text(rag.get("embeddingApiKey"), ""));
         body.put("jinaUrl", text(rag.get("jinaUrl"), SystemIntegrationsConfigService.DEFAULT_JINA_URL));
         body.put("jinaModel", text(rag.get("jinaModel"), SystemIntegrationsConfigService.DEFAULT_JINA_MODEL));
         body.put("jinaApiKeyConfigured", !text(rag.get("jinaApiKey"), "").isEmpty());
+        body.put("jinaApiKey", text(rag.get("jinaApiKey"), ""));
         body.put("localEmbeddingDimensions", boundedInt(rag.get("localEmbeddingDimensions"), 384, 32, 4096));
         body.put("mqeEnabled", Boolean.TRUE.equals(rag.get("mqeEnabled")));
         body.put("mqeQueryCount", boundedInt(rag.get("mqeQueryCount"), 3, 1, 8));
@@ -203,6 +206,7 @@ public class RagConfigService {
         body.put("qdrantCollection", text(rag.get("qdrantCollection"),
                 SystemIntegrationsConfigService.DEFAULT_QDRANT_COLLECTION));
         body.put("qdrantApiKeyConfigured", !text(rag.get("qdrantApiKey"), "").isEmpty());
+        body.put("qdrantApiKey", text(rag.get("qdrantApiKey"), ""));
         body.put("proxyUrl", text(rag.get("proxyUrl"), ""));
         body.put("qdrantConfigured", qdrantConfigured(rag));
         return body;

@@ -78,4 +78,28 @@ public class AdminRagController {
         log.info("Admin {} indexing listings into Qdrant, city={}, limit={}", admin.username(), city, limit);
         return listingIndexService.indexListings(city, query, limit);
     }
+
+    /** 全量重建（清空 + 重嵌，后台任务）：写 Qdrant + 本地备份表 */
+    @PostMapping("/qdrant/rebuild")
+    public Map<String, Object> rebuild(@CurrentAdmin AdminPrincipal admin) {
+        log.info("Admin {} started full Qdrant rebuild", admin.username());
+        return listingIndexService.startFullRebuild();
+    }
+
+    @GetMapping("/qdrant/rebuild-status")
+    public Map<String, Object> rebuildStatus(@CurrentAdmin AdminPrincipal admin) {
+        return listingIndexService.fullRebuildStatus();
+    }
+
+    /** 本地备份 → 云 Qdrant（第二步，可反复重跑） */
+    @PostMapping("/qdrant/local-to-qdrant")
+    public Map<String, Object> localToQdrant(@CurrentAdmin AdminPrincipal admin) {
+        log.info("Admin {} started local→Qdrant import", admin.username());
+        return listingIndexService.startLocalToQdrant();
+    }
+
+    @GetMapping("/qdrant/local-to-qdrant-status")
+    public Map<String, Object> localToQdrantStatus(@CurrentAdmin AdminPrincipal admin) {
+        return listingIndexService.localToQdrantStatus();
+    }
 }

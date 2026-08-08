@@ -4,7 +4,7 @@ import apiClient from './apiClient.js'
 export const adminService = {
   // 总览与用户
   getOverview: () => apiClient.get('/api/admin/overview'),
-  getUsers: (limit = 50) => apiClient.get('/api/admin/users', { params: { limit } }),
+  getUsers: (params = {}) => apiClient.get('/api/admin/users', { params }),
   getUserDetail: (userId) => apiClient.get(`/api/admin/users/${userId}`),
   updateUserSettings: (userId, payload) =>
     apiClient.put(`/api/admin/users/${userId}/settings`, payload),
@@ -53,16 +53,6 @@ export const adminService = {
     apiClient.put(`/api/admin/listing-ingestion/crawler-schedules/${pluginId}`, payload),
   runDueCrawlerSchedules: () =>
     apiClient.post('/api/admin/listing-ingestion/crawler-schedules/run-due'),
-  importListings: (payload) => apiClient.post('/api/admin/listing-ingestion/import', payload),
-  getCandidates: (params) => apiClient.get('/api/admin/listing-ingestion/candidates', { params }),
-  approveCandidate: (id) =>
-    apiClient.post(`/api/admin/listing-ingestion/candidates/${id}/approve`),
-  rejectCandidate: (id, payload = {}) =>
-    apiClient.post(`/api/admin/listing-ingestion/candidates/${id}/reject`, payload),
-  bulkApproveCandidates: (payload) =>
-    apiClient.post('/api/admin/listing-ingestion/candidates/bulk-approve', payload),
-  bulkRejectCandidates: (payload) =>
-    apiClient.post('/api/admin/listing-ingestion/candidates/bulk-reject', payload),
 
   // 房源管理
   getListings: (params) => apiClient.get('/api/admin/listings', { params }),
@@ -84,7 +74,8 @@ export const adminService = {
   // Neo4j 图谱
   getNeo4jConfig: () => apiClient.get('/api/admin/graph/neo4j/config'),
   updateNeo4jConfig: (payload) => apiClient.put('/api/admin/graph/neo4j/config', payload),
-  getNeo4jStatus: () => apiClient.get('/api/admin/graph/neo4j/status'),
+  getNeo4jStatus: (city) =>
+    apiClient.get(city ? `/api/admin/graph/neo4j/status?city=${encodeURIComponent(city)}` : '/api/admin/graph/neo4j/status'),
   queryNeo4j: (payload) => apiClient.post('/api/admin/graph/neo4j/query', payload),
   syncListingsToNeo4j: (payload) => apiClient.post('/api/admin/graph/neo4j/sync-listings', payload),
 }

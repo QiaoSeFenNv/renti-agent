@@ -138,6 +138,9 @@ public class SystemIntegrationsConfigService {
         neo4jOut.put("timeoutSeconds", boundedDouble(neo4j.get("timeoutSeconds"), 15.0, 1.0, 120.0));
         neo4jOut.put("auraInstanceId", text(neo4j.get("auraInstanceId"), ""));
         neo4jOut.put("auraInstanceName", text(neo4j.get("auraInstanceName"), ""));
+        if (neo4j.get("instances") instanceof Map<?, ?> instances) {
+            neo4jOut.put("instances", instances);
+        }
 
         var llmOut = new LinkedHashMap<String, Object>();
         llmOut.put("deepseekBaseUrl", text(llm.get("deepseekBaseUrl"), DEFAULT_DEEPSEEK_BASE_URL));
@@ -156,24 +159,21 @@ public class SystemIntegrationsConfigService {
         return result;
     }
 
-    /** 对齐旧 _public_system_integrations_config：apiKey → xxxConfigured 布尔 */
+    /** 对齐旧 _public_system_integrations_config：保留密钥原文，并附 xxxConfigured 布尔便于前端展示状态 */
     public Map<String, Object> publicView(Map<String, Object> config) {
         var safe = normalize(config);
         var rag = new LinkedHashMap<>(asMap(safe.get("rag")));
         var neo4j = new LinkedHashMap<>(asMap(safe.get("neo4j")));
         var llm = new LinkedHashMap<>(asMap(safe.get("llm")));
-        maskSecrets(rag, RAG_SECRETS);
-        maskSecrets(neo4j, List.of("apiKey"));
-        maskSecrets(llm, List.of("deepseekApiKey"));
+        addSecretFlags(rag, RAG_SECRETS);
+        addSecretFlags(neo4j, List.of("apiKey"));
+        addSecretFlags(llm, List.of("deepseekApiKey"));
 
-        // 认证/邮件段：smtp 密码脱敏为 passwordConfigured
+        // 认证/邮件段：smtp 密码保留原文 + passwordConfigured 标记
         var auth = asMap(safe.get("auth"));
         if (auth.get("smtp") instanceof Map<?, ?> smtpMap) {
             var smtp = asMap(smtpMap);
-            var pwd = smtp.get("password");
-            var configured = pwd != null && !String.valueOf(pwd).isBlank();
-            smtp.remove("password");
-            smtp.put("passwordConfigured", configured);
+            smtp.put("passwordConfigured", !String.valueOf(smtp.getOrDefault("password", "")).isBlank());
             auth.put("smtp", smtp);
         }
 
@@ -185,10 +185,10 @@ public class SystemIntegrationsConfigService {
         return result;
     }
 
-    private void maskSecrets(Map<String, Object> section, List<String> keys) {
+    /** 在保留密钥原文的同时附加 keyConfigured 布尔标记 */
+    private void addSecretFlags(Map<String, Object> section, List<String> keys) {
         for (var key : keys) {
             var configured = section.get(key) != null && !String.valueOf(section.get(key)).isBlank();
-            section.remove(key);
             section.put(key + "Configured", configured);
         }
     }

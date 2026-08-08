@@ -23,7 +23,7 @@ export function FilterInput({ label, className = 'w-44', ...rest }) {
     <label className={['block', className].join(' ')}>
       <span className="mb-1 block text-xs font-medium text-ink-500">{label}</span>
       <input
-        className="h-9 w-full rounded-xl border-0 bg-black/30 px-3 text-sm text-ink-900 ring-1 ring-inset ring-white/10 transition placeholder:text-ink-300 focus:bg-black/45 focus:ring-2 focus:ring-brand-500/80"
+        className="h-9 w-full rounded-xl border-0 bg-surface px-3 text-sm text-ink-900 ring-1 ring-inset ring-ink-200/70 transition placeholder:text-ink-300 focus:bg-surface focus:ring-2 focus:ring-brand-500/70"
         {...rest}
       />
     </label>
@@ -38,9 +38,9 @@ export function FilterSelect({ label, className = 'w-40', children, ...rest }) {
       <span className="relative block">
         <select
           className={[
-            'h-9 w-full cursor-pointer appearance-none truncate rounded-xl border-0 bg-black/30 pl-3 pr-8 text-sm text-ink-900',
-            'ring-1 ring-inset ring-white/10 transition hover:ring-white/25',
-            'focus:bg-black/45 focus:ring-2 focus:ring-brand-500/80',
+            'h-9 w-full cursor-pointer appearance-none truncate rounded-xl border-0 bg-surface pl-3 pr-8 text-sm text-ink-900',
+            'ring-1 ring-inset ring-ink-200/70 transition hover:ring-ink-300/80',
+            'focus:bg-surface focus:ring-2 focus:ring-brand-500/70',
           ].join(' ')}
           {...rest}
         >

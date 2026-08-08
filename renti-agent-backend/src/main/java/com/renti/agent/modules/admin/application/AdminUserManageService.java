@@ -54,13 +54,14 @@ public class AdminUserManageService {
     private final ObjectMapper objectMapper;
     private final EntityManager entityManager;
 
-    /** GET /api/admin/users?limit= */
+    /** GET /api/admin/users?page=&limit= */
     @Transactional(readOnly = true)
-    public Map<String, Object> usersPayload(Integer limit) {
-        int pageSize = boundedInt(limit, 50, 1, 200);
-        var users = userRepository
-                .findAll(PageRequest.of(0, pageSize, Sort.by(Sort.Direction.DESC, "createdAt")))
-                .getContent();
+    public Map<String, Object> usersPayload(Integer page, Integer pageSize) {
+        int safePage = Math.max(1, page == null ? 1 : page);
+        int safeSize = boundedInt(pageSize, 50, 1, 200);
+        var result = userRepository.findAll(PageRequest.of(
+                safePage - 1, safeSize, Sort.by(Sort.Direction.DESC, "createdAt")));
+        var users = result.getContent();
         var favoriteCounts = groupedCounts("SELECT f.userId, COUNT(f) FROM UserFavoriteEntity f GROUP BY f.userId");
         var historyCounts = groupedCounts("SELECT h.userId, COUNT(h) FROM SearchHistoryEntity h GROUP BY h.userId");
 
@@ -72,7 +73,10 @@ public class AdminUserManageService {
         var body = new LinkedHashMap<String, Object>();
         body.put("ok", true);
         body.put("users", rows);
-        body.put("total", rows.size());
+        body.put("total", result.getTotalElements());
+        body.put("page", safePage);
+        body.put("pageSize", safeSize);
+        body.put("totalPages", result.getTotalPages());
         return body;
     }
 

@@ -15,7 +15,6 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
-import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
@@ -35,40 +34,6 @@ public class AdminIngestionController {
     @GetMapping("/overview")
     public Map<String, Object> overview() {
         return ingestionService.overview();
-    }
-
-    @GetMapping("/candidates")
-    public Map<String, Object> candidates(@RequestParam(defaultValue = "pending") String status,
-                                          @RequestParam(required = false) Integer limit,
-                                          @RequestParam(required = false) Integer page) {
-        return ingestionService.candidatesPayload(status, limit, page);
-    }
-
-    @PostMapping("/candidates/{candidateId}/approve")
-    public Map<String, Object> approve(@PathVariable long candidateId) {
-        return ingestionService.approve(candidateId);
-    }
-
-    @PostMapping("/candidates/{candidateId}/reject")
-    public Map<String, Object> reject(@PathVariable long candidateId,
-                                      @RequestBody(required = false) Map<String, Object> payload) {
-        var note = payload == null || payload.get("note") == null ? "" : String.valueOf(payload.get("note"));
-        return ingestionService.reject(candidateId, note);
-    }
-
-    @PostMapping("/candidates/bulk-approve")
-    public Map<String, Object> bulkApprove(@RequestBody(required = false) Map<String, Object> payload) {
-        return ingestionService.bulkApprove(payload == null ? Map.of() : payload);
-    }
-
-    @PostMapping("/candidates/bulk-reject")
-    public Map<String, Object> bulkReject(@RequestBody(required = false) Map<String, Object> payload) {
-        return ingestionService.bulkReject(payload == null ? Map.of() : payload);
-    }
-
-    @PostMapping("/import")
-    public Map<String, Object> importListings(@RequestBody(required = false) Map<String, Object> payload) {
-        return ingestionService.importRows(payload == null ? Map.of() : payload);
     }
 
     /** 手动触发一批房源官方核验（异步核验器同款逻辑）。 */

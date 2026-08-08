@@ -31,8 +31,9 @@ public class AdminUserManageController {
 
     @GetMapping
     public Map<String, Object> users(@CurrentAdmin AdminPrincipal admin,
+                                     @RequestParam(required = false) Integer page,
                                      @RequestParam(required = false) Integer limit) {
-        return adminUserManageService.usersPayload(limit);
+        return adminUserManageService.usersPayload(page, limit);
     }
 
     @GetMapping("/{id}")

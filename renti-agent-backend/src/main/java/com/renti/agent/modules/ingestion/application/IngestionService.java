@@ -6,8 +6,6 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
-import java.util.Set;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.renti.agent.infrastructure.persistence.entity.IngestionJobEntity;
@@ -28,11 +26,11 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * 采集发布流水线：导入 → 候选去重 → 质量校验通过即自动发布到正式房源库，
- * 信息不全的候选留在 pending 队列（人工审核仅作为补充手段保留）。
+ * 采集发布流水线：导入 → 去重 → 质量校验通过即自动发布到正式房源库，不通过的直接丢弃。
+ * 已移除人工候选审核；候选表仅作为内部去重/坐标复用记录保留。
  *
  * <p>行为对齐旧 listing_ingestion.py（SqlListingIngestionStore）：dedupeKey 去重规则、
- * approved 状态保持、坐标回填、cleanupMissing 清理与概览统计。</p>
+ * 坐标回填、cleanupMissing 清理与概览统计。</p>
  */
 @Slf4j
 @Service
@@ -94,12 +92,17 @@ public class IngestionService {
         for (var row : rows) {
             var normalized = ListingNormalizer.normalize(row, context);
             var listing = normalized.listing();
+            seenListingIds.add(String.valueOf(listing.get("id")));
             if (backfillMissingCoordinates(listing)) {
                 coordinateBackfilled++;
             }
             var quality = ListingNormalizer.qualityReport(listing);
+            // 已移除候选审核：质量不通过的房源直接丢弃，不入库、不建候选
+            if (!Boolean.TRUE.equals(quality.get("publishable"))) {
+                rejected++;
+                continue;
+            }
             var result = upsertCandidate(job.getId(), listing, normalized.dedupeKey(), normalized.fingerprint());
-            seenListingIds.add(String.valueOf(listing.get("id")));
 
             // 跨源去重：新候选若命中其他来源的同物理指纹，则并入主记录、不重复入库/发布
             if (result.created() && "pending".equals(result.candidate().getStatus())
@@ -113,19 +116,9 @@ public class IngestionService {
             } else {
                 updated++;
             }
-            boolean publishable = Boolean.TRUE.equals(quality.get("publishable"));
-            if (!publishable) {
-                rejected++;
-            }
-            // 仅严格质量校验通过的候选自动发布；未通过的候选保留在 pending。
-            var candidateStatus = result.candidate().getStatus();
-            if (publishable && ("approved".equals(candidateStatus) || "pending".equals(candidateStatus))) {
-                publish(result.candidate());
-                if ("pending".equals(candidateStatus)) {
-                    markReviewed(result.candidate(), "approved", "通过严格质量校验，自动发布");
-                }
-                autoSynced++;
-            }
+            publish(result.candidate());
+            markReviewed(result.candidate(), "approved", "通过质量校验，自动发布");
+            autoSynced++;
         }
 
         var cleanup = cleanupMissingSourceItems(sourceName, provider, city, seenListingIds, job.getId(), cleanupMissing);
@@ -173,14 +166,11 @@ public class IngestionService {
         return jobRepository.save(job);
     }
 
-    // ---------- 概览与候选列表 ----------
+    // ---------- 概览 ----------
 
     @Transactional(readOnly = true)
     public Map<String, Object> overview() {
         var counts = new LinkedHashMap<String, Object>();
-        counts.put("pending", candidateRepository.countByStatus("pending"));
-        counts.put("approved", candidateRepository.countByStatus("approved"));
-        counts.put("rejected", candidateRepository.countByStatus("rejected"));
         counts.put("published", listingRepository.countByStatus("active"));
         counts.put("unavailable", listingRepository.countByStatus("unavailable"));
 
@@ -199,99 +189,6 @@ public class IngestionService {
         payload.put("recentJobs", recentJobs);
         payload.put("sources", sources);
         return payload;
-    }
-
-    @Transactional(readOnly = true)
-    public Map<String, Object> candidatesPayload(String status, Integer limit, Integer page) {
-        var allowedStatus = allowedCandidateStatus(status);
-        int pageSize = bounded(limit, 50, 1, 200);
-        int pageNumber = bounded(page, 1, 1, 100_000);
-        var pageable = PageRequest.of(pageNumber - 1, pageSize, UPDATED_DESC);
-        var result = "all".equals(allowedStatus)
-                ? candidateRepository.findAll(pageable)
-                : candidateRepository.findByStatus(allowedStatus, pageable);
-
-        var payload = new LinkedHashMap<String, Object>();
-        payload.put("ok", true);
-        payload.put("candidates", result.getContent().stream().map(this::candidatePayload).toList());
-        payload.put("total", result.getTotalElements());
-        payload.put("page", pageNumber);
-        payload.put("pageSize", pageSize);
-        payload.put("totalPages", totalPages(result.getTotalElements(), pageSize));
-        return payload;
-    }
-
-    // ---------- 审核 ----------
-
-    @Transactional
-    public Map<String, Object> approve(long candidateId) {
-        var candidate = candidateRepository.findById(candidateId).orElse(null);
-        if (candidate == null) {
-            return error("not_found", "候选房源不存在。");
-        }
-        var quality = ListingNormalizer.qualityReport(candidate.getPayload());
-        if (!Boolean.TRUE.equals(quality.get("publishable"))) {
-            return errorWithFields("not_publishable", "候选房源未通过严格质量校验，无法发布。",
-                    Map.of("quality", quality));
-        }
-        publish(candidate);
-        markReviewed(candidate, "approved", "");
-        log.info("Approved candidate {} -> listing {}", candidateId, candidate.getListingId());
-        return Map.of(
-                "ok", true,
-                "listing", candidate.getPayload(),
-                "summary", "候选房源已发布到正式房源库。");
-    }
-
-    @Transactional
-    public Map<String, Object> reject(long candidateId, String note) {
-        var candidate = candidateRepository.findById(candidateId).orElse(null);
-        if (candidate == null) {
-            return error("not_found", "候选房源不存在。");
-        }
-        markReviewed(candidate, "rejected", ListingNormalizer.cleanText(note, 240));
-        log.info("Rejected candidate {}", candidateId);
-        return Map.of("ok", true, "summary", "候选房源已驳回。");
-    }
-
-    @Transactional
-    public Map<String, Object> bulkApprove(Map<String, Object> payload) {
-        var candidates = candidatesForBulk(payload);
-        int approved = 0;
-        int skipped = 0;
-        for (var candidate : candidates) {
-            var quality = ListingNormalizer.qualityReport(candidate.getPayload());
-            if (!Boolean.TRUE.equals(quality.get("publishable"))) {
-                skipped++;
-                continue;
-            }
-            publish(candidate);
-            markReviewed(candidate, "approved", "");
-            approved++;
-        }
-        log.info("Bulk approve: {} approved, {} skipped", approved, skipped);
-        return Map.of(
-                "ok", true,
-                "approved", approved,
-                "skipped", skipped,
-                "summary", "一键发布完成：发布 " + approved + " 条，跳过 " + skipped + " 条不可发布候选。");
-    }
-
-    @Transactional
-    public Map<String, Object> bulkReject(Map<String, Object> payload) {
-        var note = ListingNormalizer.cleanText(orDefault(payload.get("note"), "后台批量驳回"), 240);
-        var candidates = candidatesForBulk(payload);
-        int rejected = 0;
-        for (var candidate : candidates) {
-            markReviewed(candidate, "rejected", note);
-            markListingsUnavailableByCandidate(candidate.getId(), note);
-            rejected++;
-        }
-        log.info("Bulk reject: {} candidates", rejected);
-        return Map.of(
-                "ok", true,
-                "rejected", rejected,
-                "summary", "一键驳回完成：处理 " + rejected + " 条候选。");
     }
 
     // ---------- 发布 ----------
@@ -335,22 +232,6 @@ public class IngestionService {
     }
 
     // ---------- 响应结构 ----------
-
-    /** 候选响应结构（旧 _candidate_from_row，quality 由 payload 实时计算） */
-    public Map<String, Object> candidatePayload(ListingCandidateEntity candidate) {
-        var payload = new LinkedHashMap<String, Object>();
-        payload.put("id", candidate.getId());
-        payload.put("jobId", candidate.getJobId());
-        payload.put("status", candidate.getStatus());
-        payload.put("dedupeKey", candidate.getDedupeKey());
-        payload.put("listing", candidate.getPayload());
-        payload.put("quality", ListingNormalizer.qualityReport(candidate.getPayload()));
-        payload.put("reviewNote", candidate.getReason() == null ? "" : candidate.getReason());
-        payload.put("createdAt", dateTimeText(candidate.getCreatedAt()));
-        payload.put("updatedAt", dateTimeText(candidate.getUpdatedAt()));
-        payload.put("reviewedAt", dateTimeText(candidate.getReviewedAt()));
-        return payload;
-    }
 
     private Map<String, Object> jobPayload(IngestionJobEntity job) {
         var payload = new LinkedHashMap<String, Object>();
@@ -508,35 +389,6 @@ public class IngestionService {
         candidate.setReviewedAt(OffsetDateTime.now());
         candidate.setUpdatedAt(OffsetDateTime.now());
         candidateRepository.save(candidate);
-    }
-
-    private void markListingsUnavailableByCandidate(Long candidateId, String note) {
-        Specification<ListingEntity> spec = (root, query, builder) -> builder.and(
-                builder.equal(root.get("candidateId"), candidateId),
-                builder.equal(root.get("status"), "active"));
-        for (var listing : listingRepository.findAll(spec)) {
-            listing.setStatus("unavailable");
-            listing.setUnavailableReason(note);
-            listing.setUpdatedAt(OffsetDateTime.now());
-            listingRepository.save(listing);
-        }
-    }
-
-    private List<ListingCandidateEntity> candidatesForBulk(Map<String, Object> payload) {
-        var ids = idList(payload.get("candidateIds") != null ? payload.get("candidateIds") : payload.get("ids"));
-        int limit = bounded(intOrNull(payload.get("limit")), 200, 1, 500);
-        if (!ids.isEmpty()) {
-            return ids.stream()
-                    .limit(limit)
-                    .map(candidateRepository::findById)
-                    .flatMap(Optional::stream)
-                    .toList();
-        }
-        var status = allowedCandidateStatus(String.valueOf(orDefault(payload.get("status"), "pending")));
-        var pageable = PageRequest.of(0, limit, UPDATED_DESC);
-        return "all".equals(status)
-                ? candidateRepository.findAll(pageable).getContent()
-                : candidateRepository.findByStatus(status, pageable).getContent();
     }
 
     /** 坐标回填：同小区已有候选/已发布房源的坐标复用（对齐旧 _backfill_missing_coordinates） */
@@ -699,36 +551,6 @@ public class IngestionService {
         return city.isEmpty() || city.equals(String.valueOf(knownCity == null ? "" : knownCity));
     }
 
-    private static String allowedCandidateStatus(String status) {
-        return Set.of("pending", "approved", "rejected", "all").contains(String.valueOf(status))
-                ? status : "pending";
-    }
-
-    private static List<Long> idList(Object value) {
-        var result = new ArrayList<Long>();
-        if (value instanceof List<?> list) {
-            for (var item : list) {
-                try {
-                    result.add(Long.parseLong(String.valueOf(item).trim()));
-                } catch (NumberFormatException ignored) {
-                    // 跳过非法 ID，对齐旧行为
-                }
-            }
-        }
-        return result;
-    }
-
-    private static Integer intOrNull(Object value) {
-        if (value instanceof Number number) {
-            return number.intValue();
-        }
-        try {
-            return value == null ? null : Integer.parseInt(String.valueOf(value).trim());
-        } catch (NumberFormatException exception) {
-            return null;
-        }
-    }
-
     private static Object orDefault(Object value, Object fallback) {
         return value == null || "".equals(value) ? fallback : value;
     }
@@ -736,10 +558,6 @@ public class IngestionService {
     private static int bounded(Integer value, int defaultValue, int minimum, int maximum) {
         int parsed = value == null ? defaultValue : value;
         return Math.max(minimum, Math.min(maximum, parsed));
-    }
-
-    private static long totalPages(long total, int pageSize) {
-        return total <= 0 ? 1 : (total + pageSize - 1) / pageSize;
     }
 
     private static String dateTimeText(OffsetDateTime value) {

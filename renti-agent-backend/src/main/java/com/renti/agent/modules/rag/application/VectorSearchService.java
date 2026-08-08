@@ -106,7 +106,7 @@ public class VectorSearchService {
                     .limit(resultLimit)
                     .toList();
             var listingIds = matches.stream().map(match -> String.valueOf(match.get("listingId"))).toList();
-            var graphContext = graphQueryService.related(listingIds);
+            var graphContext = graphQueryService.related(listingIds, city);
 
             var body = new LinkedHashMap<String, Object>();
             body.put("ok", true);

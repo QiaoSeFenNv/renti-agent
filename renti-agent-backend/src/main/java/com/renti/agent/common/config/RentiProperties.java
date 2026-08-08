@@ -59,7 +59,8 @@ public record RentiProperties(
             String password,
             String database,
             String proxyUrl,
-            boolean insecureSkipVerify
+            boolean insecureSkipVerify,
+            String instances
     ) {
     }
 }

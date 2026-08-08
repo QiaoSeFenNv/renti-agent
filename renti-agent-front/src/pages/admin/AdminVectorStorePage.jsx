@@ -5,6 +5,7 @@ import Button from '../../components/ui/Button.jsx'
 import { Card, CardBody, CardHeader } from '../../components/ui/Card.jsx'
 import { SelectField, TextField } from '../../components/ui/Input.jsx'
 import { EmptyState, LoadingBlock } from '../../components/ui/Feedback.jsx'
+import CitySelect from '../../features/admin/components/CitySelect.jsx'
 import { FilterInput, FilterSelect } from '../../features/admin/components/FilterBar.jsx'
 import JsonBlock from '../../features/admin/components/JsonBlock.jsx'
 import { ErrorBar, SuccessBar } from '../../features/admin/components/Notice.jsx'
@@ -86,13 +87,13 @@ function RagConfigSection({ onFlash }) {
       queryExpansionProvider: read(config, 'queryExpansionProvider', 'local'),
       llmRerankEnabled: Boolean(read(config, 'llmRerankEnabled')),
       llmRerankTopN: read(config, 'llmRerankTopN', 12),
-      qdrantApiKey: '',
+      qdrantApiKey: read(config, 'qdrantApiKey', ''),
       clearQdrantApiKey: false,
-      jinaApiKey: '',
+      jinaApiKey: read(config, 'jinaApiKey', ''),
       clearJinaApiKey: false,
-      embeddingApiKey: '',
+      embeddingApiKey: read(config, 'embeddingApiKey', ''),
       clearEmbeddingApiKey: false,
-      deepseekApiKey: '',
+      deepseekApiKey: read(config, 'deepseekApiKey', ''),
       clearDeepseekApiKey: false,
     })
   }
@@ -278,7 +279,7 @@ function IndexSection({ onFlash }) {
       <CardBody className="space-y-3">
         {error && <ErrorBar error={error} />}
         <div className="flex flex-wrap items-end gap-3">
-          <FilterInput label="城市" value={city} onChange={(e) => setCity(e.target.value)} className="w-36" />
+          <CitySelect value={city} onChange={setCity} className="w-36" />
           <FilterInput label="数量上限" type="number" min="1" max="1000" value={limit} onChange={(e) => setLimit(e.target.value)} className="w-32" />
           <Button size="sm" loading={busy} onClick={handleRun}>
             开始索引
@@ -331,7 +332,7 @@ function SearchSection() {
         {error && <ErrorBar error={error} />}
         <div className="flex flex-wrap items-end gap-3">
           <FilterInput label="查询文本" value={text} onChange={(e) => setText(e.target.value)} className="w-72" />
-          <FilterInput label="城市" value={city} onChange={(e) => setCity(e.target.value)} className="w-28" />
+          <CitySelect value={city} onChange={setCity} className="w-28" />
           <FilterInput label="返回数" type="number" min="1" max="50" value={limit} onChange={(e) => setLimit(e.target.value)} className="w-24" />
           <Button size="sm" loading={busy} onClick={handleSearch}>
             搜索
@@ -414,11 +415,10 @@ function PointsSection() {
       <CardHeader title="向量点浏览" description="按城市/状态浏览 Qdrant 中已写入的向量点" />
       <CardBody className="space-y-3">
         <div className="flex flex-wrap items-end gap-3">
-          <FilterInput
-            label="城市"
+          <CitySelect
             value={city}
-            onChange={(e) => {
-              setCity(e.target.value)
+            onChange={(next) => {
+              setCity(next)
               resetPaging()
             }}
             className="w-28"

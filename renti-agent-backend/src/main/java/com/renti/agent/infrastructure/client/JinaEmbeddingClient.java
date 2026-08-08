@@ -32,59 +32,127 @@ public class JinaEmbeddingClient {
     private final HttpClientFactory httpClientFactory;
     private final IntegrationSettingsService settings;
 
+    /** 浏览器 UA：第三方网关（router.tumuer.me 等）有 Cloudflare 风控，非浏览器 UA 会被 1010 拦截 */
+    private static final String BROWSER_UA =
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0 Safari/537.36";
+
     /** 查询向量（task=retrieval.query） */
     public List<Double> embedQuery(String text) {
-        return embed(text, "retrieval.query");
+        return embedSingle(text, "retrieval.query");
     }
 
     /** 文档向量（task=retrieval.passage） */
     public List<Double> embedDocument(String text) {
-        return embed(text, "retrieval.passage");
+        return embedSingle(text, "retrieval.passage");
     }
 
-    private List<Double> embed(String text, String task) {
-        var cleanText = String.join(" ", (text == null ? "" : text).strip().split("\\s+"));
-        if (cleanText.isEmpty()) {
+    /** 批量文档向量：一次请求嵌入多条（task=retrieval.passage），大幅提升全量索引吞吐 */
+    public List<List<Double>> embedDocuments(List<String> texts) {
+        return embedMany(texts, "retrieval.passage");
+    }
+
+    /** 严格批量嵌入：仅走远程嵌入，失败自动重试；多次失败抛错（全量重建专用，避免静默降级成 384 维 local_hash 与 collection 维度不匹配） */
+    public List<List<Double>> embedDocumentsStrict(List<String> texts) {
+        var clean = new ArrayList<String>();
+        for (var text : texts) {
+            var cleanText = String.join(" ", (text == null ? "" : text).strip().split("\\s+"));
+            if (!cleanText.isEmpty()) {
+                clean.add(cleanText);
+            }
+        }
+        if (clean.isEmpty()) {
+            throw new IllegalArgumentException("embedding text is empty");
+        }
+        var rag = settings.rag();
+        var jinaConfigured = !rag.jinaApiKey().isBlank() && !rag.jinaUrl().isBlank() && !rag.jinaModel().isBlank();
+        if (!jinaConfigured) {
+            throw new IllegalStateException("Jina 嵌入未配置，无法执行全量重建。");
+        }
+        Exception last = null;
+        for (int attempt = 0; attempt < 8; attempt++) {
+            try {
+                return remoteEmbedding(clean, "retrieval.passage", rag);
+            } catch (Exception exception) {
+                last = exception;
+                log.warn("批量嵌入失败（第 {} 次，退避后重试）：{}", attempt + 1, exception.getMessage());
+                try {
+                    Thread.sleep(4000L * (attempt + 1));
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    break;
+                }
+            }
+        }
+        var message = last == null ? "unknown" : last.getMessage();
+        throw new IllegalStateException("批量嵌入多次失败：" + message, last);
+    }
+
+    private List<Double> embedSingle(String text, String task) {
+        var results = embedMany(List.of(text), task);
+        return results.isEmpty() ? List.of() : results.get(0);
+    }
+
+    private List<List<Double>> embedMany(List<String> texts, String task) {
+        var clean = new ArrayList<String>();
+        for (var text : texts) {
+            var cleanText = String.join(" ", (text == null ? "" : text).strip().split("\\s+"));
+            if (!cleanText.isEmpty()) {
+                clean.add(cleanText);
+            }
+        }
+        if (clean.isEmpty()) {
             throw new IllegalArgumentException("embedding text is empty");
         }
         var rag = settings.rag();
         var jinaConfigured = !rag.jinaApiKey().isBlank() && !rag.jinaUrl().isBlank() && !rag.jinaModel().isBlank();
         if ("local_hash".equals(rag.embeddingProvider()) || !jinaConfigured) {
-            return localHashEmbedding(cleanText, rag.localEmbeddingDimensions());
+            return clean.stream().map(t -> localHashEmbedding(t, rag.localEmbeddingDimensions())).toList();
         }
         try {
-            return remoteEmbedding(cleanText, task, rag);
+            return remoteEmbedding(clean, task, rag);
         } catch (Exception exception) {
             log.warn("Jina embedding failed, falling back to local_hash: {}", exception.getMessage());
-            return localHashEmbedding(cleanText, rag.localEmbeddingDimensions());
+            return clean.stream().map(t -> localHashEmbedding(t, rag.localEmbeddingDimensions())).toList();
         }
     }
 
     @SuppressWarnings("unchecked")
-    private List<Double> remoteEmbedding(String text, String task, IntegrationSettingsService.RagSettings rag) {
+    private List<List<Double>> remoteEmbedding(List<String> texts, String task, IntegrationSettingsService.RagSettings rag) {
         var client = httpClientFactory.create(embeddingsUrl(rag.jinaUrl()), rag.proxyUrl(), rag.timeoutSeconds());
+        var inputs = new ArrayList<String>();
+        for (var text : texts) {
+            inputs.add(text.length() > 8000 ? text.substring(0, 8000) : text);
+        }
         var body = new LinkedHashMap<String, Object>();
         body.put("model", rag.jinaModel());
-        body.put("input", List.of(text.length() > 8000 ? text.substring(0, 8000) : text));
+        body.put("input", inputs);
         body.put("task", task);
 
         Map<String, Object> response = client.post()
                 .header("Authorization", "Bearer " + rag.jinaApiKey())
-                .header("User-Agent", "RentiAgent/1.0")
+                .header("User-Agent", BROWSER_UA)
                 .contentType(MediaType.APPLICATION_JSON)
                 .body(body)
                 .retrieve()
                 .body(Map.class);
         var data = response == null ? null : response.get("data");
-        var first = data instanceof List<?> list && !list.isEmpty() && list.getFirst() instanceof Map<?, ?> map
-                ? (Map<String, Object>) map : null;
-        var embedding = first == null ? null : first.get("embedding");
-        if (!(embedding instanceof List<?> vector) || vector.isEmpty()) {
-            throw new IllegalStateException("embedding response missing vector");
+        if (!(data instanceof List<?> rows) || rows.size() != inputs.size()) {
+            throw new IllegalStateException("embedding response missing vectors");
         }
-        var result = new ArrayList<Double>(vector.size());
-        for (var value : vector) {
-            result.add(((Number) value).doubleValue());
+        var result = new ArrayList<List<Double>>();
+        for (var row : rows) {
+            if (!(row instanceof Map<?, ?> map)) {
+                throw new IllegalStateException("embedding response malformed");
+            }
+            var embedding = map.get("embedding");
+            if (!(embedding instanceof List<?> vector) || vector.isEmpty()) {
+                throw new IllegalStateException("embedding response missing vector");
+            }
+            var vec = new ArrayList<Double>(vector.size());
+            for (var value : vector) {
+                vec.add(((Number) value).doubleValue());
+            }
+            result.add(vec);
         }
         return result;
     }

@@ -29,7 +29,7 @@ export function EmptyState({ icon = '🗂️', title = '暂无数据', descripti
   return (
     <div className={['flex flex-col items-center justify-center gap-3 text-center', className].join(' ')}>
       <div
-        className="flex h-14 w-14 items-center justify-center rounded-2xl bg-white/[0.04] text-2xl ring-1 ring-white/10"
+        className="flex h-14 w-14 items-center justify-center rounded-2xl bg-ink-100 text-2xl ring-1 ring-ink-200/60"
         aria-hidden="true"
       >
         {icon}

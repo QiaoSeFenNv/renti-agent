@@ -26,18 +26,17 @@ function Button({
 }) {
   const variants = {
     primary: [
-      'shine bg-brand-gradient text-white shadow-glow',
-      'hover:shadow-glow-lg hover:brightness-110 hover:-translate-y-px',
-      'active:translate-y-0 active:brightness-95',
+      'bg-brand-600 text-white shadow-sm',
+      'hover:bg-brand-500 hover:-translate-y-px active:translate-y-0 active:bg-brand-700',
     ].join(' '),
     secondary: [
-      'bg-white/[0.06] text-ink-800 ring-1 ring-inset ring-white/10 backdrop-blur',
-      'hover:bg-white/[0.1] hover:text-white hover:ring-white/25',
-      'active:bg-white/[0.08]',
+      'bg-surface text-ink-700 ring-1 ring-inset ring-ink-200/80',
+      'hover:bg-ink-100 hover:text-ink-900 hover:ring-ink-300/80',
+      'active:bg-ink-200/60',
     ].join(' '),
-    ghost: 'text-ink-500 hover:bg-white/[0.06] hover:text-ink-900',
+    ghost: 'text-ink-500 hover:bg-ink-100 hover:text-ink-800',
     danger: [
-      'bg-rose-600 text-white shadow-[0_0_20px_-6px_rgba(244,63,94,0.6)]',
+      'bg-rose-600 text-white shadow-sm',
       'hover:bg-rose-500 hover:-translate-y-px active:translate-y-0',
     ].join(' '),
     dark: 'bg-ink-950 text-surface-deep hover:bg-white active:bg-ink-800',

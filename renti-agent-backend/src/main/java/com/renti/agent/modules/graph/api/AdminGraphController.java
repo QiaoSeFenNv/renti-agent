@@ -10,10 +10,12 @@ import com.renti.agent.modules.graph.application.GraphSyncService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
@@ -42,8 +44,9 @@ public class AdminGraphController {
     }
 
     @GetMapping("/status")
-    public Map<String, Object> status(@CurrentAdmin AdminPrincipal admin) {
-        return graphQueryService.statusPayload();
+    public Map<String, Object> status(@CurrentAdmin AdminPrincipal admin,
+                                      @RequestParam(required = false) String city) {
+        return graphQueryService.statusPayload(city);
     }
 
     /** 只读 Cypher 查询 {query, params, limit} */
@@ -51,6 +54,33 @@ public class AdminGraphController {
     public Map<String, Object> query(@CurrentAdmin AdminPrincipal admin,
                                      @RequestBody(required = false) Map<String, Object> payload) {
         return graphQueryService.queryPayload(payload);
+    }
+
+    /** 清空图谱全部节点与关系（全量重建前调用），带 city 清指定实例 */
+    @PostMapping("/clear")
+    public Map<String, Object> clear(@CurrentAdmin AdminPrincipal admin,
+                                     @RequestParam(required = false) String city) {
+        log.info("Admin {} cleared Neo4j graph, city={}", admin.username(), city);
+        return graphSyncService.clearGraph(city);
+    }
+
+    /** 后台全量同步全部在架房源到图谱 */
+    @PostMapping("/sync-all")
+    public Map<String, Object> syncAll(@CurrentAdmin AdminPrincipal admin) {
+        log.info("Admin {} started full Neo4j graph sync", admin.username());
+        return graphSyncService.startFullGraphSync();
+    }
+
+    /** 单城市分库全量同步 */
+    @PostMapping("/sync-city/{city}")
+    public Map<String, Object> syncCity(@CurrentAdmin AdminPrincipal admin, @PathVariable String city) {
+        log.info("Admin {} started Neo4j graph sync for city={}", admin.username(), city);
+        return graphSyncService.startCityGraphSync(city);
+    }
+
+    @GetMapping("/sync-status")
+    public Map<String, Object> syncStatus(@CurrentAdmin AdminPrincipal admin) {
+        return graphSyncService.fullGraphSyncStatus();
     }
 
     /** 发布库 → 图谱同步 {city, query, limit} */

@@ -5,6 +5,7 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.renti.agent.common.config.RentiProperties;
 import com.renti.agent.infrastructure.persistence.entity.PlatformConfigEntity;
 import com.renti.agent.infrastructure.persistence.repository.PlatformConfigRepository;
@@ -28,6 +29,7 @@ public class IntegrationSettingsService {
 
     private final PlatformConfigRepository platformConfigRepository;
     private final RentiProperties properties;
+    private final ObjectMapper objectMapper;
 
     private final AtomicReference<Map<String, Object>> cache = new AtomicReference<>();
 
@@ -45,10 +47,11 @@ public class IntegrationSettingsService {
             String proxyUrl, double timeoutSeconds) {
     }
 
-    /** Neo4j 配置 */
+    /** Neo4j 配置：默认实例 + 按城市的独立实例（instances，键为城市名） */
     public record Neo4jSettings(
             String url, String username, String password, String database,
-            String transport, String proxyUrl, boolean insecureSkipVerify, double timeoutSeconds) {
+            String transport, String proxyUrl, boolean insecureSkipVerify, double timeoutSeconds,
+            Map<String, Neo4jSettings> instances) {
     }
 
     /** 原始配置文档（管理端展示/编辑用） */
@@ -148,7 +151,49 @@ public class IntegrationSettingsService {
                 str(section, "transport", "http"),
                 str(section, "proxyUrl", properties.neo4j().proxyUrl()),
                 bool(section, "insecureSkipVerify", properties.neo4j().insecureSkipVerify()),
-                num(section, "timeoutSeconds", 15.0));
+                num(section, "timeoutSeconds", 15.0),
+                neo4jInstances(section));
+    }
+
+    /** 合并 DB 段 instances 与 env NEO4J_INSTANCES（JSON），同城 env 优先覆盖 */
+    @SuppressWarnings("unchecked")
+    private Map<String, Neo4jSettings> neo4jInstances(Map<String, Object> section) {
+        var merged = new LinkedHashMap<String, Object>();
+        if (section.get("instances") instanceof Map<?, ?> dbInstances) {
+            merged.putAll((Map<String, Object>) dbInstances);
+        }
+        var envJson = properties.neo4j().instances();
+        if (envJson != null && !envJson.isBlank()) {
+            try {
+                Map<String, Object> envInstances = objectMapper.readValue(envJson,
+                        objectMapper.getTypeFactory().constructMapType(LinkedHashMap.class, String.class, Object.class));
+                if (envInstances != null) {
+                    merged.putAll(envInstances);
+                }
+            } catch (Exception exception) {
+                log.warn("NEO4J_INSTANCES JSON 解析失败: {}", exception.getMessage());
+            }
+        }
+        var result = new LinkedHashMap<String, Neo4jSettings>();
+        for (var entry : merged.entrySet()) {
+            if (entry.getValue() instanceof Map<?, ?> conn) {
+                result.put(entry.getKey(), fromNeo4jMap(conn));
+            }
+        }
+        return result;
+    }
+
+    private Neo4jSettings fromNeo4jMap(Map<?, ?> conn) {
+        return new Neo4jSettings(
+                str(conn.get("url"), ""),
+                str(conn.get("username"), "neo4j"),
+                firstNonBlank(str(conn.get("apiKey"), ""), str(conn.get("password"), "")),
+                str(conn.get("database"), "neo4j"),
+                str(conn.get("transport"), "http"),
+                str(conn.get("proxyUrl"), ""),
+                conn.get("insecureSkipVerify") instanceof Boolean flag ? flag : true,
+                conn.get("timeoutSeconds") instanceof Number number ? number.doubleValue() : 15.0,
+                Map.of());
     }
 
     /** SMTP 邮件配置 */
@@ -227,6 +272,13 @@ public class IntegrationSettingsService {
 
     private String str(Map<String, Object> section, String key, String fallback) {
         var value = section.get(key);
+        if (value instanceof String text && !text.isBlank()) {
+            return text.trim();
+        }
+        return fallback == null ? "" : fallback;
+    }
+
+    private String str(Object value, String fallback) {
         if (value instanceof String text && !text.isBlank()) {
             return text.trim();
         }

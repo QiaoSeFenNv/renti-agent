@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 
-import { useThemePreference } from '../hooks/useTheme.js'
+import { useThemePreference, THEME_STORAGE_KEY, applyTheme } from '../hooks/useTheme.js'
 import { useAdminAuthStore } from '../store/adminAuthStore.js'
 
 function NavIcon({ d }) {
@@ -161,6 +161,13 @@ function AdminLayout() {
     setDrawerOpen(false)
   }, [location.pathname])
 
+  // 管理后台首次进入默认商业浅色；用户显式选择过主题后尊重选择
+  useEffect(() => {
+    if (typeof window !== 'undefined' && window.localStorage.getItem(THEME_STORAGE_KEY) == null) {
+      applyTheme('light')
+    }
+  }, [])
+
   return (
     <div className="flex min-h-screen bg-ink-50">
       {/* 桌面侧边栏 */}
@@ -182,8 +189,8 @@ function AdminLayout() {
         {/* 顶部面包屑条：暗色下融入深底，亮色下用暖白玻璃避免生硬灰带 */}
         <header
           className={[
-            'sticky top-0 z-20 flex h-12 items-center justify-between gap-3 border-b px-4 backdrop-blur-xl sm:px-6',
-            isDark ? 'border-white/[0.06] bg-surface-deep/70' : 'border-ink-900/[0.08] bg-white/75 shadow-[0_1px_12px_rgb(15_23_42/0.04)]',
+            'sticky top-0 z-20 flex h-14 items-center justify-between gap-3 border-b px-4 backdrop-blur-xl sm:px-6',
+            isDark ? 'border-white/[0.06] bg-surface-deep/70' : 'border-ink-200/70 bg-white/90 shadow-sm',
           ].join(' ')}
         >
           <div className="flex items-center gap-2 text-sm">
@@ -246,7 +253,7 @@ function AdminLayout() {
         </header>
 
         {/* key 变化触发子页面整体重挂载，实现「刷新」 */}
-        <main className="min-w-0 flex-1 px-4 py-6 sm:px-6" key={refreshKey}>
+        <main className="min-w-0 flex-1 px-4 py-8 sm:px-8" key={refreshKey}>
           <Outlet />
         </main>
       </div>

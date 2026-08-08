@@ -12,7 +12,7 @@ import { useState } from 'react'
  * @param {(checked: boolean) => void} [props.onClearChange]
  */
 function SecretField({ label, value, onChange, configured, clearChecked, onClearChange, placeholder }) {
-  const [visible, setVisible] = useState(false)
+  const [visible, setVisible] = useState(true)
 
   return (
     <div>
@@ -49,7 +49,10 @@ function SecretField({ label, value, onChange, configured, clearChecked, onClear
             type="checkbox"
             className="h-3.5 w-3.5 rounded accent-rose-500"
             checked={Boolean(clearChecked)}
-            onChange={(event) => onClearChange(event.target.checked)}
+            onChange={(event) => {
+              if (event.target.checked) onChange('')
+              onClearChange(event.target.checked)
+            }}
           />
           清除已保存的密钥
         </label>

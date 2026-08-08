@@ -1446,6 +1446,7 @@ function CityWorkspacePage() {
                       total={totalCount}
                       onChange={changePage}
                       pageSize={pageSize}
+                      pageSizeOptions={[5, 20, 50, 100]}
                       onPageSizeChange={(size) => {
                         setPageSizeOverride(size)
                         setPage(1)

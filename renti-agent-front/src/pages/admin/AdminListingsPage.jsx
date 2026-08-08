@@ -8,6 +8,7 @@ import { LoadingBlock } from '../../components/ui/Feedback.jsx'
 import DataTable from '../../features/admin/components/DataTable.jsx'
 import Drawer from '../../features/admin/components/Drawer.jsx'
 import FilterBar, { FilterInput, FilterSelect } from '../../features/admin/components/FilterBar.jsx'
+import CitySelect from '../../features/admin/components/CitySelect.jsx'
 import JsonBlock from '../../features/admin/components/JsonBlock.jsx'
 import { ErrorBar, SuccessBar } from '../../features/admin/components/Notice.jsx'
 import Pagination from '../../features/admin/components/Pagination.jsx'
@@ -431,7 +432,7 @@ function AdminListingsPage() {
           <option value="unavailable">已下架</option>
           <option value="all">全部</option>
         </FilterSelect>
-        <FilterInput label="城市" placeholder="如：上海" value={cityInput} onChange={(e) => setCityInput(e.target.value)} className="w-36" />
+        <CitySelect allowEmpty value={cityInput} onChange={setCityInput} className="w-32" />
         <FilterInput label="搜索" placeholder="标题 / 小区 / 区域 / 来源链接" value={queryInput} onChange={(e) => setQueryInput(e.target.value)} className="w-64" />
         <button type="submit" className="h-9 rounded-full bg-brand-600 px-4 text-sm font-medium text-white transition hover:bg-brand-700">
           查询

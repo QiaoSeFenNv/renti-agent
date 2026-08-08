@@ -113,7 +113,8 @@ public class InternalAgentToolsController {
         var source = orEmpty(payload);
         var body = new LinkedHashMap<String, Object>();
         try {
-            var result = graphQueryService.related(stringList(source.get("listingIds")));
+            var result = graphQueryService.related(stringList(source.get("listingIds")),
+                    cleanText(source.get("city"), 40));
             body.put("related", result.get("items") instanceof List<?> items ? items : List.of());
             body.put("summary", str(result.get("summary")));
         } catch (Exception exception) {

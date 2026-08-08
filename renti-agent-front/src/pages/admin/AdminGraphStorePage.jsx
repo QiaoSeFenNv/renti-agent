@@ -6,6 +6,7 @@ import { Card, CardBody, CardHeader } from '../../components/ui/Card.jsx'
 import { SelectField, TextField } from '../../components/ui/Input.jsx'
 import { EmptyState, LoadingBlock } from '../../components/ui/Feedback.jsx'
 import { FilterInput } from '../../features/admin/components/FilterBar.jsx'
+import CitySelect from '../../features/admin/components/CitySelect.jsx'
 import JsonBlock from '../../features/admin/components/JsonBlock.jsx'
 import { ErrorBar, SuccessBar } from '../../features/admin/components/Notice.jsx'
 import SecretField from '../../features/admin/components/SecretField.jsx'
@@ -17,7 +18,8 @@ import { adminService } from '../../services/adminService.js'
 /* ---------------- 状态卡 ---------------- */
 
 function StatusSection() {
-  const { loading, error, data, reload } = useAsyncData(() => adminService.getNeo4jStatus(), [])
+  const [city, setCity] = useState('')
+  const { loading, error, data, reload } = useAsyncData(() => adminService.getNeo4jStatus(city || undefined), [city])
 
   if (loading) return <LoadingBlock text="正在检查 Neo4j 状态…" className="py-8" />
   if (error) return <ErrorBar error={error} onRetry={reload} />
@@ -25,18 +27,31 @@ function StatusSection() {
   const configured = read(data, 'configured')
   const labels = read(data, 'labels') ?? []
   const relTypes = read(data, 'relationshipTypes') ?? []
+  const cities = read(data, 'cities') ?? []
 
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-2">
+        <CitySelect value={city} onChange={setCity} allowEmpty label="实例城市" className="w-36" />
         {configured ? (
           read(data, 'ok') !== false ? <Badge tone="success">连接健康</Badge> : <Badge tone="danger">连接异常</Badge>
         ) : (
           <Badge tone="danger">未配置</Badge>
         )}
-        {read(data, 'transport') && <Badge tone="brand">transport: {read(data, 'transport')}</Badge>}
+        {read(data, 'city') && <Badge tone="brand">城市: {read(data, 'city')}</Badge>}
+        {read(data, 'transport') && <Badge tone="neutral">transport: {read(data, 'transport')}</Badge>}
         {read(data, 'summary') && <span className="text-xs text-ink-400">{read(data, 'summary')}</span>}
       </div>
+      {cities.length > 0 && !city && (
+        <div className="flex flex-wrap items-center gap-1.5 text-xs text-ink-500">
+          <span>已配置实例：</span>
+          {cities.map((item) => (
+            <Badge key={item.city} tone={item.configured ? 'success' : 'neutral'}>
+              {item.city}{item.configured ? '' : '（未配置）'}
+            </Badge>
+          ))}
+        </div>
+      )}
       <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
         <StatCard label="Database" value={read(data, 'database') ?? '—'} />
         <StatCard label="节点数" value={read(data, 'nodeCount')?.toLocaleString?.() ?? read(data, 'nodeCount') ?? '—'} tone="brand" />
@@ -77,7 +92,7 @@ function ConfigSection({ onFlash }) {
       httpUrl: read(config, 'httpUrl', ''),
       proxyUrl: read(config, 'proxyUrl', ''),
       insecureSkipVerify: Boolean(read(config, 'insecureSkipVerify')),
-      apiKey: '',
+      apiKey: read(config, 'apiKey', ''),
       clearApiKey: false,
     })
   }
@@ -197,7 +212,7 @@ function SyncSection({ onFlash }) {
       <CardBody className="space-y-3">
         {error && <ErrorBar error={error} />}
         <div className="flex flex-wrap items-end gap-3">
-          <FilterInput label="城市" value={city} onChange={(e) => setCity(e.target.value)} className="w-36" />
+          <CitySelect value={city} onChange={setCity} className="w-36" />
           <FilterInput label="数量上限" type="number" min="1" max="1000" value={limit} onChange={(e) => setLimit(e.target.value)} className="w-32" />
           <Button size="sm" loading={busy} onClick={handleSync}>
             开始同步
@@ -222,6 +237,7 @@ const DEFAULT_CYPHER = 'MATCH (l:Listing)-[:IN_CITY]->(c:City) RETURN l.title AS
 
 function CypherSection() {
   const [query, setQuery] = useState(DEFAULT_CYPHER)
+  const [city, setCity] = useState('')
   const [limit, setLimit] = useState(20)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(null)
@@ -232,7 +248,7 @@ function CypherSection() {
     setBusy(true)
     setError(null)
     try {
-      const response = await adminService.queryNeo4j({ query: query.trim(), limit: Number(limit) || 20 })
+      const response = await adminService.queryNeo4j({ query: query.trim(), city: city || undefined, limit: Number(limit) || 20 })
       if (response?.ok === false) {
         setError(new Error(response?.summary || '查询失败'))
         setResult(null)
@@ -273,6 +289,7 @@ function CypherSection() {
           spellCheck="false"
         />
         <div className="flex flex-wrap items-end gap-3">
+          <CitySelect value={city} onChange={setCity} allowEmpty label="实例城市" className="w-36" />
           <FilterInput label="行数上限" type="number" min="1" max="200" value={limit} onChange={(e) => setLimit(e.target.value)} className="w-28" />
           <Button size="sm" loading={busy} onClick={handleRun}>
             执行查询

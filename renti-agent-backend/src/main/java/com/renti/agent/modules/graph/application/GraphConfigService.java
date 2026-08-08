@@ -53,6 +53,9 @@ public class GraphConfigService {
         neo4j.put("timeoutSeconds", boundedDouble(source.get("timeoutSeconds"), 15.0, 1.0, 120.0));
         neo4j.put("auraInstanceId", text(source.get("auraInstanceId"), ""));
         neo4j.put("auraInstanceName", text(source.get("auraInstanceName"), ""));
+        if (source.get("instances") instanceof Map<?, ?> updatedInstances) {
+            neo4j.put("instances", updatedInstances);
+        }
         var apiKey = text(source.get("apiKey"), "");
         if (Boolean.TRUE.equals(source.get("clearApiKey"))) {
             neo4j.put("apiKey", "");
@@ -84,6 +87,25 @@ public class GraphConfigService {
         return !text(neo4j.get("url"), "").isEmpty() && !text(neo4j.get("apiKey"), "").isEmpty();
     }
 
+    /** 全部城市实例（城市名 → 连接），来自 DB 段与 env NEO4J_INSTANCES 合并 */
+    public Map<String, IntegrationSettingsService.Neo4jSettings> instances() {
+        return integrationSettingsService.neo4j().instances();
+    }
+
+    /** 指定城市实例连接；城市空/未配置返回 null */
+    public IntegrationSettingsService.Neo4jSettings instanceFor(String city) {
+        if (city == null || city.isBlank()) {
+            return null;
+        }
+        return instances().get(city.strip());
+    }
+
+    /** 城市实例连接，缺省回退默认实例（现有单库配置） */
+    public IntegrationSettingsService.Neo4jSettings resolveInstance(String city) {
+        var instance = instanceFor(city);
+        return instance != null ? instance : integrationSettingsService.neo4j();
+    }
+
     /** 对齐旧 neo4j_config_public_payload（不含 summary） */
     LinkedHashMap<String, Object> publicPayload() {
         var neo4j = effectiveNeo4j();
@@ -92,6 +114,7 @@ public class GraphConfigService {
         body.put("configured", configured(neo4j));
         body.put("urlConfigured", !text(neo4j.get("url"), "").isEmpty());
         body.put("apiKeyConfigured", !text(neo4j.get("apiKey"), "").isEmpty());
+        body.put("apiKey", text(neo4j.get("apiKey"), ""));
         body.put("username", text(neo4j.get("username"), "neo4j"));
         body.put("database", text(neo4j.get("database"), "neo4j"));
         body.put("auraConfigured", !text(neo4j.get("auraInstanceId"), "").isEmpty()
@@ -100,8 +123,26 @@ public class GraphConfigService {
         body.put("proxyConfigured", !text(neo4j.get("proxyUrl"), "").isEmpty());
         body.put("caBundleConfigured", !text(neo4j.get("caBundle"), "").isEmpty());
         body.put("transport", text(neo4j.get("transport"), "auto"));
+        body.put("instances", instancesView());
         body.put("warnings", List.of());
         return body;
+    }
+
+    /** 城市实例只读视图（密钥不回显，仅 apiKeyConfigured 标记） */
+    private Map<String, Object> instancesView() {
+        var view = new LinkedHashMap<String, Object>();
+        for (var entry : instances().entrySet()) {
+            var conn = entry.getValue();
+            var m = new LinkedHashMap<String, Object>();
+            m.put("url", conn.url());
+            m.put("username", conn.username());
+            m.put("database", conn.database());
+            m.put("proxyUrl", conn.proxyUrl());
+            m.put("apiKeyConfigured", !conn.password().isBlank());
+            m.put("insecureSkipVerify", conn.insecureSkipVerify());
+            view.put(entry.getKey(), m);
+        }
+        return view;
     }
 
     private void fallback(Map<String, Object> section, String key, String value) {

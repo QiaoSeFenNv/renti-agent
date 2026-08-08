@@ -6,6 +6,7 @@ import { TextField } from '../../components/ui/Input.jsx'
 import Modal from '../../components/ui/Modal.jsx'
 import { LoadingBlock } from '../../components/ui/Feedback.jsx'
 import DataTable from '../../features/admin/components/DataTable.jsx'
+import Pagination from '../../features/admin/components/Pagination.jsx'
 import Drawer from '../../features/admin/components/Drawer.jsx'
 import { ErrorBar, SuccessBar } from '../../features/admin/components/Notice.jsx'
 import { useAsyncData, useFlash } from '../../features/admin/hooks.js'
@@ -281,10 +282,17 @@ function UserDrawer({ userId, onClose, onChanged }) {
  * 用户管理：列表 + 详情抽屉。
  */
 function AdminUsersPage() {
-  const { loading, error, data, reload } = useAsyncData(() => adminService.getUsers(200), [])
+  const [page, setPage] = useState(1)
+  const [pageSize, setPageSize] = useState(20)
+  const { loading, error, data, reload } = useAsyncData(
+    () => adminService.getUsers({ page, limit: pageSize }),
+    [page, pageSize],
+  )
   const [selectedId, setSelectedId] = useState(null)
 
   const users = extractItems(data)
+  const total = pick(data, 'total')
+  const totalPages = pick(data, 'totalPages', 'total_pages')
 
   const columns = [
     { key: 'id', label: 'ID', className: 'w-16 tabular-nums text-ink-400' },
@@ -376,6 +384,20 @@ function AdminUsersPage() {
         rowKey={(row) => read(row, 'id')}
         onRowClick={(row) => setSelectedId(read(row, 'id'))}
         emptyText="暂无用户"
+      />
+
+      <Pagination
+        page={page}
+        totalPages={totalPages}
+        total={total}
+        hasMore={users.length === pageSize}
+        onChange={setPage}
+        pageSize={pageSize}
+        pageSizeOptions={[10, 20, 50]}
+        onPageSizeChange={(size) => {
+          setPageSize(size)
+          setPage(1)
+        }}
       />
 
       {selectedId != null && (

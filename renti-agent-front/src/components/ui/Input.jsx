@@ -24,9 +24,9 @@ export function TextField({
       <input
         id={id}
         className={[
-          'h-11 w-full rounded-xl border-0 bg-black/30 px-3.5 text-sm text-ink-900 ring-1 ring-inset transition duration-200',
-          'placeholder:text-ink-300 focus:bg-black/45 focus:shadow-glow focus:ring-2',
-          error ? 'ring-rose-500/50 focus:ring-rose-500' : 'ring-white/10 focus:ring-brand-500/80',
+          'h-11 w-full rounded-xl border-0 bg-surface px-3.5 text-sm text-ink-900 ring-1 ring-inset transition duration-200',
+          'placeholder:text-ink-300 focus:bg-surface focus:ring-2',
+          error ? 'ring-rose-500/50 focus:ring-rose-500' : 'ring-ink-200/70 focus:ring-brand-500/70',
           inputClassName,
         ].join(' ')}
         aria-invalid={Boolean(error)}
@@ -77,9 +77,9 @@ export function SelectField({ label, error, className = '', id: idProp, children
         <select
           id={id}
           className={[
-            'h-11 w-full cursor-pointer appearance-none truncate rounded-xl border-0 bg-black/30 pl-3.5 pr-9 text-sm text-ink-900',
-            'ring-1 ring-inset transition duration-200 focus:bg-black/45 focus:shadow-glow focus:ring-2',
-            error ? 'ring-rose-500/50' : 'ring-white/10 hover:ring-white/20 focus:ring-brand-500/80',
+            'h-11 w-full cursor-pointer appearance-none truncate rounded-xl border-0 bg-surface pl-3.5 pr-9 text-sm text-ink-900',
+            'ring-1 ring-inset transition duration-200 focus:bg-surface focus:ring-2',
+            error ? 'ring-rose-500/50' : 'ring-ink-200/70 hover:ring-ink-300/80 focus:ring-brand-500/70',
           ].join(' ')}
           {...rest}
         >

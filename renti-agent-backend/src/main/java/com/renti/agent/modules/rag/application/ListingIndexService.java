@@ -5,15 +5,23 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicReference;
 
 import com.renti.agent.infrastructure.client.JinaEmbeddingClient;
 import com.renti.agent.infrastructure.client.QdrantClient;
 import com.renti.agent.infrastructure.persistence.entity.ListingEntity;
+import com.renti.agent.infrastructure.persistence.entity.ListingVectorEntity;
 import com.renti.agent.infrastructure.persistence.repository.ListingRepository;
+import com.renti.agent.infrastructure.persistence.repository.ListingVectorRepository;
+import jakarta.annotation.PreDestroy;
 import jakarta.persistence.criteria.Predicate;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -36,8 +44,36 @@ public class ListingIndexService {
 
     /** uuid5 的 NAMESPACE_URL（与 Python uuid.NAMESPACE_URL 一致） */
     private static final UUID NAMESPACE_URL = UUID.fromString("6ba7b811-9dad-11d1-80b4-00c04fd430c8");
+    private static final int REBUILD_BATCH = 50;
+
+    private final ExecutorService rebuildPool = Executors.newSingleThreadExecutor(runnable -> {
+        var thread = new Thread(runnable, "listing-vector-rebuild");
+        thread.setDaemon(true);
+        return thread;
+    });
+
+    /** 全量重建任务状态（内存态，进程重启后可从备份表续跑） */
+    public record RebuildState(boolean running, long startedAtMillis, int total, int processed, int indexed, String message) {
+    }
+
+    private final AtomicReference<RebuildState> rebuildState =
+            new AtomicReference<>(new RebuildState(false, 0, 0, 0, 0, ""));
+
+    /** 本地备份 → Qdrant 任务状态 */
+    public record LocalToQdrantState(boolean running, long startedAtMillis, int total, int processed, int indexed, String message) {
+    }
+
+    private final ExecutorService localToQdrantPool = Executors.newSingleThreadExecutor(runnable -> {
+        var thread = new Thread(runnable, "local-to-qdrant");
+        thread.setDaemon(true);
+        return thread;
+    });
+
+    private final AtomicReference<LocalToQdrantState> localToQdrantState =
+            new AtomicReference<>(new LocalToQdrantState(false, 0, 0, 0, 0, ""));
 
     private final ListingRepository listingRepository;
+    private final ListingVectorRepository listingVectorRepository;
     private final JinaEmbeddingClient jinaEmbeddingClient;
     private final QdrantClient qdrantClient;
     private final RagConfigService ragConfigService;
@@ -233,6 +269,219 @@ public class ListingIndexService {
         payload.put("provider", !nz(listing.getProvider()).isEmpty()
                 ? listing.getProvider() : nz(listing.getSource()));
         return payload;
+    }
+
+    // ---------- 全量重建（清空 + 重嵌，写 Qdrant + 本地备份表，可续跑） ----------
+
+    /** POST /api/admin/rag/qdrant/rebuild：清空并全量重建（后台任务） */
+    public Map<String, Object> startFullRebuild() {
+        var rag = ragConfigService.effectiveRag();
+        if (!ragConfigService.qdrantConfigured(rag)) {
+            return error("not_configured", "Qdrant 或 embedding 配置不完整，无法重建索引。");
+        }
+        if (rebuildState.get().running()) {
+            return error("rebuild_running", "全量重建已在运行中，请等待完成后再操作。");
+        }
+        rebuildState.set(new RebuildState(true, System.currentTimeMillis(), 0, 0, 0, "正在清空并准备…"));
+        rebuildPool.submit(this::runFullRebuild);
+        var body = new LinkedHashMap<String, Object>();
+        body.put("ok", true);
+        body.put("summary", "全量重建已启动（后台执行，写 Qdrant + 本地备份表），可刷新查看进度。");
+        return body;
+    }
+
+    /** GET /api/admin/rag/qdrant/rebuild-status */
+    public Map<String, Object> fullRebuildStatus() {
+        var state = rebuildState.get();
+        var body = new LinkedHashMap<String, Object>();
+        body.put("ok", true);
+        body.put("running", state.running());
+        body.put("startedAt", state.startedAtMillis());
+        body.put("total", state.total());
+        body.put("processed", state.processed());
+        body.put("indexed", state.indexed());
+        body.put("message", state.message());
+        return body;
+    }
+
+    private void runFullRebuild() {
+        try {
+            int total = (int) listingRepository.countByStatus("active");
+            setProgress(total, 0, 0, "开始向量化到本地备份表…");
+            int processed = 0;
+            for (int page = 0; ; page++) {
+                var batch = listingRepository.findByStatus("active",
+                        PageRequest.of(page, REBUILD_BATCH, Sort.by(Sort.Direction.ASC, "listingId")));
+                if (batch.isEmpty()) {
+                    break;
+                }
+                var listings = batch.getContent();
+                var listingIds = listings.stream().map(ListingEntity::getListingId).toList();
+                var backedUpIds = new HashSet<String>();
+                for (var row : listingVectorRepository.findAllByListingIdIn(listingIds)) {
+                    backedUpIds.add(row.getListingId());
+                }
+                var toEmbed = listings.stream()
+                        .filter(l -> !backedUpIds.contains(l.getListingId()))
+                        .toList();
+                if (!toEmbed.isEmpty()) {
+                    var docs = toEmbed.stream().map(this::listingToDocument).toList();
+                    var vectors = jinaEmbeddingClient.embedDocumentsStrict(docs);
+                    var backups = new ArrayList<ListingVectorEntity>();
+                    for (int i = 0; i < toEmbed.size(); i++) {
+                        var listing = toEmbed.get(i);
+                        var backup = new ListingVectorEntity();
+                        backup.setListingId(listing.getListingId());
+                        backup.setVector(vectors.get(i));
+                        backup.setPayload(listingPayload(listing));
+                        backups.add(backup);
+                    }
+                    listingVectorRepository.saveAll(backups);
+                }
+                processed += listings.size();
+                setProgress(total, processed, processed, "已向量化到本地 %d/%d 条".formatted(processed, total));
+                if (batch.getNumberOfElements() < REBUILD_BATCH) {
+                    break;
+                }
+            }
+            var done = rebuildState.get();
+            rebuildState.set(new RebuildState(false, done.startedAtMillis(), total, processed, processed,
+                    "本地向量化完成：共 %d 条。".formatted(processed)));
+        } catch (Exception exception) {
+            log.warn("本地向量化失败: {}", exception.getMessage());
+            var current = rebuildState.get();
+            rebuildState.set(new RebuildState(false, current.startedAtMillis(), current.total(),
+                    current.processed(), current.indexed(),
+                    "本地向量化失败（已 %d 条，可重新触发续跑）：%s".formatted(current.processed(), exception.getMessage())));
+        }
+    }
+
+    private void setProgress(int total, int processed, int indexed, String message) {
+        var current = rebuildState.get();
+        rebuildState.set(new RebuildState(current.running(), current.startedAtMillis(), total, processed, indexed, message));
+    }
+
+    /** 写 Qdrant（ensure + upsert）：云 Qdrant 瞬时错误（如 octet-stream/限流）退避重试，避免整批失败 */
+    private void upsertPointsWithRetry(List<Map<String, Object>> points) {
+        for (int attempt = 0; ; attempt++) {
+            try {
+                qdrantClient.ensureCollection(vectorSizeOf(points));
+                qdrantClient.upsertPoints(points);
+                return;
+            } catch (Exception exception) {
+                if (attempt >= 4) {
+                    throw exception;
+                }
+                log.warn("Qdrant 写入失败（第 {} 次，退避后重试）：{}", attempt + 1, exception.getMessage());
+                try {
+                    Thread.sleep(5000L * (attempt + 1));
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    throw new IllegalStateException("Qdrant 写入被中断", interrupted);
+                }
+            }
+        }
+    }
+
+    private Map<String, Object> buildPoint(ListingEntity listing, String id, List<Double> vector, String document) {
+        var point = new LinkedHashMap<String, Object>();
+        point.put("id", id);
+        point.put("vector", vector);
+        var payload = listingPayload(listing);
+        if (document != null) {
+            payload.put("document", document);
+        }
+        point.put("payload", payload);
+        return point;
+    }
+
+    private static int vectorSizeOf(List<Map<String, Object>> points) {
+        for (var point : points) {
+            if (point.get("vector") instanceof List<?> vector && !vector.isEmpty()) {
+                return vector.size();
+            }
+        }
+        return 0;
+    }
+
+    /** POST /api/admin/rag/qdrant/local-to-qdrant：本地备份 → 云 Qdrant（可反复重跑，写入带重试） */
+    public Map<String, Object> startLocalToQdrant() {
+        if (localToQdrantState.get().running()) {
+            return error("run_running", "本地→Qdrant 导入已在运行中。");
+        }
+        localToQdrantState.set(new LocalToQdrantState(true, System.currentTimeMillis(), 0, 0, 0, "开始…"));
+        localToQdrantPool.submit(this::runLocalToQdrant);
+        var body = new LinkedHashMap<String, Object>();
+        body.put("ok", true);
+        body.put("summary", "本地→Qdrant 导入已启动（后台执行），可刷新查看进度。");
+        return body;
+    }
+
+    /** GET /api/admin/rag/qdrant/local-to-qdrant-status */
+    public Map<String, Object> localToQdrantStatus() {
+        var state = localToQdrantState.get();
+        var body = new LinkedHashMap<String, Object>();
+        body.put("ok", true);
+        body.put("running", state.running());
+        body.put("startedAt", state.startedAtMillis());
+        body.put("total", state.total());
+        body.put("processed", state.processed());
+        body.put("indexed", state.indexed());
+        body.put("message", state.message());
+        return body;
+    }
+
+    private void runLocalToQdrant() {
+        try {
+            qdrantClient.deleteAllPoints();
+            int total = (int) listingVectorRepository.count();
+            setLqProgress(total, 0, 0, "已清空 Qdrant，开始从本地备份写入…");
+            int processed = 0;
+            for (int page = 0; ; page++) {
+                var rows = listingVectorRepository.findAll(PageRequest.of(
+                        page, REBUILD_BATCH, Sort.by(Sort.Direction.ASC, "listingId")));
+                if (rows.isEmpty()) {
+                    break;
+                }
+                var points = new ArrayList<Map<String, Object>>();
+                for (var row : rows) {
+                    var payload = new LinkedHashMap<String, Object>(row.getPayload() == null ? Map.of() : row.getPayload());
+                    var point = new LinkedHashMap<String, Object>();
+                    point.put("id", pointId(row.getListingId()));
+                    point.put("vector", row.getVector());
+                    point.put("payload", payload);
+                    points.add(point);
+                }
+                if (!points.isEmpty()) {
+                    upsertPointsWithRetry(points);
+                }
+                processed += rows.getNumberOfElements();
+                setLqProgress(total, processed, processed, "已写入 Qdrant %d/%d 条".formatted(processed, total));
+                if (rows.getNumberOfElements() < REBUILD_BATCH) {
+                    break;
+                }
+            }
+            var lqDone = localToQdrantState.get();
+            localToQdrantState.set(new LocalToQdrantState(false, lqDone.startedAtMillis(), total, processed, processed,
+                    "本地→Qdrant 完成：共 %d 条。".formatted(processed)));
+        } catch (Exception exception) {
+            log.warn("本地→Qdrant 失败: {}", exception.getMessage());
+            var current = localToQdrantState.get();
+            localToQdrantState.set(new LocalToQdrantState(false, current.startedAtMillis(), current.total(),
+                    current.processed(), current.indexed(),
+                    "本地→Qdrant 失败（已写 %d 条，可重新触发续跑）：%s".formatted(current.processed(), exception.getMessage())));
+        }
+    }
+
+    private void setLqProgress(int total, int processed, int indexed, String message) {
+        var current = localToQdrantState.get();
+        localToQdrantState.set(new LocalToQdrantState(current.running(), current.startedAtMillis(), total, processed, indexed, message));
+    }
+
+    @PreDestroy
+    void shutdown() {
+        rebuildPool.shutdownNow();
+        localToQdrantPool.shutdownNow();
     }
 
     /** 发布库加载（city 默认上海，query 模糊匹配标题/小区/区域） */

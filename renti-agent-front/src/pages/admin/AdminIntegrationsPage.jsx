@@ -55,7 +55,7 @@ function IntegrationsSection() {
         baseUrl: read(llm, 'baseUrl') ?? read(llm, 'deepseekBaseUrl') ?? '',
         chatModel: read(llm, 'chatModel') ?? read(llm, 'deepseekChatModel') ?? 'deepseek-chat',
         timeoutSeconds: read(llm, 'timeoutSeconds') ?? read(llm, 'deepseekTimeoutSeconds') ?? 60,
-        apiKey: '',
+        apiKey: read(llm, 'deepseekApiKey', ''),
         clearApiKey: false,
       },
       rag: {
@@ -72,9 +72,9 @@ function IntegrationsSection() {
         queryExpansionProvider: read(rag, 'queryExpansionProvider', 'local'),
         proxyUrl: read(rag, 'proxyUrl', ''),
         timeoutSeconds: read(rag, 'timeoutSeconds', 30),
-        qdrantApiKey: '',
+        qdrantApiKey: read(rag, 'qdrantApiKey', ''),
         clearQdrantApiKey: false,
-        jinaApiKey: '',
+        jinaApiKey: read(rag, 'jinaApiKey', ''),
         clearJinaApiKey: false,
       },
       neo4j: {
@@ -85,7 +85,7 @@ function IntegrationsSection() {
         proxyUrl: read(neo4j, 'proxyUrl', ''),
         insecureSkipVerify: Boolean(read(neo4j, 'insecureSkipVerify')),
         timeoutSeconds: read(neo4j, 'timeoutSeconds', 15),
-        apiKey: '',
+        apiKey: read(neo4j, 'apiKey', ''),
         clearApiKey: false,
       },
       auth: {

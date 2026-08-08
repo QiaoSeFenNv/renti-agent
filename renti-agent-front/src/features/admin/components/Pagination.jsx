@@ -62,16 +62,16 @@ function Pagination({
     [
       'inline-flex h-8 items-center rounded-full px-3 text-xs font-medium ring-1 ring-inset transition',
       enabled
-        ? 'bg-white/[0.06] text-ink-700 ring-white/10 hover:bg-white/[0.1] hover:text-white'
-        : 'cursor-not-allowed bg-white/[0.02] text-ink-300 ring-white/[0.06]',
+        ? 'bg-surface text-ink-700 ring-ink-200/70 hover:bg-ink-100 hover:text-ink-900'
+        : 'cursor-not-allowed bg-ink-50 text-ink-400 ring-ink-200/60',
     ].join(' ')
 
   const numCls = (active) =>
     [
       'inline-flex h-8 min-w-8 items-center justify-center rounded-full px-2 text-xs font-medium ring-1 ring-inset transition',
       active
-        ? 'bg-white/[0.14] text-white ring-white/20'
-        : 'bg-white/[0.04] text-ink-600 ring-white/[0.08] hover:bg-white/[0.1] hover:text-white',
+        ? 'bg-brand-600 text-white ring-brand-600'
+        : 'bg-surface text-ink-600 ring-ink-200/70 hover:bg-ink-100 hover:text-ink-900',
     ].join(' ')
 
   return (
@@ -93,7 +93,7 @@ function Pagination({
             <select
               value={pageSize}
               onChange={(event) => onPageSizeChange(Number(event.target.value))}
-              className="h-7 rounded-full border-0 bg-white/[0.06] px-2 text-xs text-ink-600 ring-1 ring-inset ring-white/10 focus:ring-brand-500/60"
+              className="h-7 rounded-full border-0 bg-surface px-2 text-xs text-ink-600 ring-1 ring-inset ring-ink-200/70 focus:ring-brand-500/60"
               aria-label="每页条数"
             >
               {pageSizeOptions.map((size) => (
@@ -153,7 +153,7 @@ function Pagination({
               }}
               placeholder="页码"
               aria-label="跳转到指定页"
-              className="h-8 w-16 rounded-full bg-black/30 px-3 text-center text-xs text-ink-800 outline-none ring-1 ring-inset ring-white/[0.08] placeholder:text-ink-300 focus:ring-white/20"
+              className="h-8 w-16 rounded-full bg-surface px-3 text-center text-xs text-ink-800 outline-none ring-1 ring-inset ring-ink-200/70 placeholder:text-ink-300 focus:ring-brand-500/60"
             />
             <button type="button" className={btnCls(jump !== '')} disabled={jump === ''} onClick={submitJump}>
               跳转

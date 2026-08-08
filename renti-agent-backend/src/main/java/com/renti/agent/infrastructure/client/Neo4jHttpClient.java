@@ -54,16 +54,28 @@ public class Neo4jHttpClient {
      * @throws IllegalStateException 未配置或上游失败
      */
     public List<Map<String, Object>> execute(String statement, Map<String, Object> parameters) {
-        var neo4j = settings.neo4j();
-        if (!isConfigured()) {
+        return execute(settings.neo4j(), true, statement, parameters);
+    }
+
+    /** 按指定连接执行（多城市实例路由用）；allowHttpUrlOverride 仅默认实例路径才回退 httpUrl 配置 */
+    public List<Map<String, Object>> execute(IntegrationSettingsService.Neo4jSettings conn,
+                                             String statement, Map<String, Object> parameters) {
+        return execute(conn, false, statement, parameters);
+    }
+
+    private List<Map<String, Object>> execute(IntegrationSettingsService.Neo4jSettings conn,
+                                              boolean allowHttpUrlOverride,
+                                              String statement, Map<String, Object> parameters) {
+        if (!isConfigured(conn)) {
             throw new IllegalStateException("Neo4j URL 或 API key 未配置。");
         }
-        var endpoint = queryApiUrl(effectiveBaseUrl(neo4j), neo4j.database());
-        var proxyPlan = neo4j.proxyUrl().isBlank() ? new boolean[]{false, false} : new boolean[]{true, true, false};
+        var base = allowHttpUrlOverride ? effectiveBaseUrl(conn) : baseUrl(conn);
+        var endpoint = queryApiUrl(base, conn.database());
+        var proxyPlan = conn.proxyUrl().isBlank() ? new boolean[]{false, false} : new boolean[]{true, true, false};
         Exception lastFailure = null;
         for (int attempt = 0; attempt < proxyPlan.length; attempt++) {
             try {
-                return executeOnce(neo4j, endpoint, statement, parameters, proxyPlan[attempt]);
+                return executeOnce(conn, endpoint, statement, parameters, proxyPlan[attempt]);
             } catch (IllegalStateException exception) {
                 throw exception;
             } catch (Exception exception) {
@@ -71,13 +83,17 @@ public class Neo4jHttpClient {
                 if (attempt < proxyPlan.length - 1) {
                     log.warn("Neo4j 请求失败（第 {} 次，via {}），自动重试：{}", attempt + 1,
                             proxyPlan[attempt] ? "proxy" : "direct",
-                            mask(String.valueOf(exception.getMessage()), neo4j.password()));
+                            mask(String.valueOf(exception.getMessage()), conn.password()));
                 }
             }
         }
         throw new IllegalStateException(
-                mask(String.valueOf(lastFailure == null ? "unknown" : lastFailure.getMessage()), neo4j.password()),
+                mask(String.valueOf(lastFailure == null ? "unknown" : lastFailure.getMessage()), conn.password()),
                 lastFailure);
+    }
+
+    private boolean isConfigured(IntegrationSettingsService.Neo4jSettings conn) {
+        return conn != null && !conn.url().isBlank() && !conn.password().isBlank();
     }
 
     private List<Map<String, Object>> executeOnce(IntegrationSettingsService.Neo4jSettings neo4j, String endpoint,

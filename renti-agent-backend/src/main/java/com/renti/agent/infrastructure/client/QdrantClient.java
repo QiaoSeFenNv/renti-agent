@@ -104,6 +104,18 @@ public class QdrantClient {
         return points.size();
     }
 
+    /** 清空全部向量点（空过滤条件匹配所有），用于全量重建 */
+    public void deleteAllPoints() {
+        var body = new LinkedHashMap<String, Object>();
+        body.put("filter", Map.of());
+        var response = request(HttpMethod.POST,
+                "/collections/" + encodedCollection() + "/points/delete?wait=true", body);
+        var status = String.valueOf(response.get("status"));
+        if (!"ok".equals(status) && !"accepted".equals(status)) {
+            throw new IllegalStateException("qdrant clear failed: " + status);
+        }
+    }
+
     /** POST /points/search：向量 + 过滤检索 */
     public List<Map<String, Object>> search(List<Double> vector, int limit, Map<String, Object> filters) {
         var payload = new LinkedHashMap<String, Object>();

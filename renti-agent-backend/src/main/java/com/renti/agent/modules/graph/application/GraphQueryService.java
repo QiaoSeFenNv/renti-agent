@@ -7,6 +7,7 @@ import java.util.Map;
 import java.util.Set;
 
 import com.renti.agent.infrastructure.client.Neo4jHttpClient;
+import com.renti.agent.modules.platform.application.IntegrationSettingsService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -53,20 +54,19 @@ public class GraphQueryService {
     private final Neo4jHttpClient neo4jHttpClient;
     private final GraphConfigService graphConfigService;
 
-    /** GET /api/admin/graph/neo4j/status */
-    public Map<String, Object> statusPayload() {
-        var neo4j = graphConfigService.effectiveNeo4j();
+    /** GET /api/admin/graph/neo4j/status：带 city 查单城实例；不带返回默认实例 + 已配置城市列表 */
+    public Map<String, Object> statusPayload(String city) {
+        var conn = graphConfigService.resolveInstance(city);
+        var configured = conn != null && !conn.url().isBlank() && !conn.password().isBlank();
         var status = new LinkedHashMap<String, Object>();
         status.put("ok", false);
-        status.put("configured", graphConfigService.configured(neo4j));
-        status.put("urlConfigured", !text(neo4j.get("url"), "").isEmpty());
-        status.put("apiKeyConfigured", !text(neo4j.get("apiKey"), "").isEmpty());
-        status.put("username", text(neo4j.get("username"), "neo4j"));
-        status.put("database", text(neo4j.get("database"), "neo4j"));
-        status.put("auraConfigured", !text(neo4j.get("auraInstanceId"), "").isEmpty()
-                || !text(neo4j.get("auraInstanceName"), "").isEmpty());
-        status.put("transport", text(neo4j.get("transport"), "auto"));
-        status.put("caBundleConfigured", !text(neo4j.get("caBundle"), "").isEmpty());
+        status.put("configured", configured);
+        status.put("urlConfigured", conn != null && !conn.url().isBlank());
+        status.put("apiKeyConfigured", conn != null && !conn.password().isBlank());
+        status.put("username", conn == null ? "" : conn.username());
+        status.put("database", conn == null ? "" : conn.database());
+        status.put("transport", conn == null ? "auto" : conn.transport());
+        status.put("caBundleConfigured", false);
         status.put("nodeCount", 0);
         status.put("relationshipCount", 0);
         status.put("labels", List.of());
@@ -74,15 +74,20 @@ public class GraphQueryService {
         status.put("diagnostic", "");
         status.put("warnings", List.of());
         status.put("summary", "");
-        if (!graphConfigService.configured(neo4j)) {
+        if (city == null || city.isBlank()) {
+            status.put("cities", citySummaries());
+        } else {
+            status.put("city", city);
+        }
+        if (!configured) {
             status.put("summary", "Neo4j URL 或 API key 未配置。");
             return status;
         }
         try {
-            status.put("nodeCount", scalar("MATCH (n) RETURN count(n) AS value"));
-            status.put("relationshipCount", scalar("MATCH ()-[r]->() RETURN count(r) AS value"));
-            status.put("labels", values("CALL db.labels() YIELD label RETURN label AS value ORDER BY label LIMIT 50"));
-            status.put("relationshipTypes", values(
+            status.put("nodeCount", scalar(conn, "MATCH (n) RETURN count(n) AS value"));
+            status.put("relationshipCount", scalar(conn, "MATCH ()-[r]->() RETURN count(r) AS value"));
+            status.put("labels", values(conn, "CALL db.labels() YIELD label RETURN label AS value ORDER BY label LIMIT 50"));
+            status.put("relationshipTypes", values(conn,
                     "CALL db.relationshipTypes() YIELD relationshipType "
                             + "RETURN relationshipType AS value ORDER BY relationshipType LIMIT 50"));
             status.put("ok", true);
@@ -98,13 +103,28 @@ public class GraphQueryService {
         }
     }
 
-    /** POST /api/admin/graph/neo4j/query {query, params, limit}：只读 Cypher */
+    /** 已配置的城市实例摘要（不带节点数，避免多实例轮询变慢） */
+    private List<Map<String, Object>> citySummaries() {
+        var list = new ArrayList<Map<String, Object>>();
+        for (var entry : graphConfigService.instances().entrySet()) {
+            var conn = entry.getValue();
+            var m = new LinkedHashMap<String, Object>();
+            m.put("city", entry.getKey());
+            m.put("configured", conn != null && !conn.url().isBlank() && !conn.password().isBlank());
+            m.put("url", conn == null ? "" : conn.url());
+            list.add(m);
+        }
+        return list;
+    }
+
+    /** POST /api/admin/graph/neo4j/query {city, query, params, limit}：只读 Cypher，按 city 路由实例 */
     public Map<String, Object> queryPayload(Map<String, Object> payload) {
-        var neo4j = graphConfigService.effectiveNeo4j();
-        if (!graphConfigService.configured(neo4j)) {
+        var source = payload == null ? Map.<String, Object>of() : payload;
+        var city = text(source.get("city"), "");
+        var conn = graphConfigService.resolveInstance(city);
+        if (conn == null || conn.url().isBlank() || conn.password().isBlank()) {
             return error("not_configured", "Neo4j URL 或 API key 未配置，无法执行查询。");
         }
-        var source = payload == null ? Map.<String, Object>of() : payload;
         var query = cleanQuery(String.valueOf(source.get("query") == null ? "" : source.get("query")));
         if (!isReadonlyCypher(query)) {
             return error("invalid_query", "只允许执行只读 Cypher 查询。");
@@ -112,7 +132,7 @@ public class GraphQueryService {
         var params = source.get("params") instanceof Map<?, ?> map ? asMap(map) : Map.<String, Object>of();
         int limit = boundedInt(source.get("limit"), 50, 1, 200);
         try {
-            var rows = neo4jHttpClient.execute(query, params);
+            var rows = neo4jHttpClient.execute(conn, query, params);
             var limited = rows.subList(0, Math.min(rows.size(), limit));
             var body = new LinkedHashMap<String, Object>();
             body.put("ok", true);
@@ -131,7 +151,7 @@ public class GraphQueryService {
      *
      * @return {ok, items[{listingId, neighbors, relatedListings}], summary} 或 {ok:false, code, summary}
      */
-    public Map<String, Object> related(List<String> listingIds) {
+    public Map<String, Object> related(List<String> listingIds, String city) {
         var cleanIds = new ArrayList<String>();
         for (var id : listingIds == null ? List.<String>of() : listingIds) {
             var clean = id == null ? "" : id.strip();
@@ -146,12 +166,12 @@ public class GraphQueryService {
             body.put("summary", "没有需要查询关系图谱的房源。");
             return body;
         }
-        var neo4j = graphConfigService.effectiveNeo4j();
-        if (!graphConfigService.configured(neo4j)) {
+        var conn = graphConfigService.resolveInstance(city);
+        if (conn == null || conn.url().isBlank() || conn.password().isBlank()) {
             return error("not_configured", "Neo4j 未配置，已跳过关系图谱增强。");
         }
         try {
-            var rows = neo4jHttpClient.execute(cleanQuery(LISTING_GRAPH_CONTEXT_CYPHER),
+            var rows = neo4jHttpClient.execute(conn, cleanQuery(LISTING_GRAPH_CONTEXT_CYPHER),
                     Map.of("listingIds", cleanIds.subList(0, Math.min(cleanIds.size(), 50))));
             var items = rows.stream().limit(50).map(this::normalizeContextRow).toList();
             var body = new LinkedHashMap<String, Object>();
@@ -187,8 +207,8 @@ public class GraphQueryService {
 
     // ------------------------------------------------------------------ helpers
 
-    private int scalar(String query) {
-        var rows = neo4jHttpClient.execute(query, Map.of());
+    private int scalar(IntegrationSettingsService.Neo4jSettings conn, String query) {
+        var rows = neo4jHttpClient.execute(conn, query, Map.of());
         if (rows.isEmpty()) {
             return 0;
         }
@@ -196,9 +216,9 @@ public class GraphQueryService {
         return value instanceof Number number ? number.intValue() : 0;
     }
 
-    private List<String> values(String query) {
+    private List<String> values(IntegrationSettingsService.Neo4jSettings conn, String query) {
         var result = new ArrayList<String>();
-        for (var row : neo4jHttpClient.execute(query, Map.of())) {
+        for (var row : neo4jHttpClient.execute(conn, query, Map.of())) {
             var value = row.get("value");
             if (value != null && !String.valueOf(value).isEmpty()) {
                 result.add(String.valueOf(value));

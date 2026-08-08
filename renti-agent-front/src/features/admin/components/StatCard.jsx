@@ -4,7 +4,7 @@
 function StatCard({ label, value, hint, icon, tone = 'default', className = '' }) {
   const tones = {
     default: 'text-ink-900',
-    brand: 'text-brand-300',
+    brand: 'text-brand-600',
     success: 'text-emerald-700',
     warning: 'text-amber-700',
     danger: 'text-rose-700',
@@ -12,7 +12,7 @@ function StatCard({ label, value, hint, icon, tone = 'default', className = '' }
   return (
     <div
       className={[
-        'rounded-2xl bg-surface px-5 py-4 shadow-card ring-1 ring-white/[0.06] transition duration-300 hover:ring-white/[0.12]',
+        'rounded-2xl bg-surface px-5 py-4 shadow-card ring-1 ring-ink-200/70 transition duration-300 hover:ring-ink-300/80',
         className,
       ].join(' ')}
     >

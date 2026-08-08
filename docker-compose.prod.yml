@@ -94,6 +94,7 @@ services:
       RENTI_NEO4J_DATABASE: ${NEO4J_DATABASE}
       RENTI_NEO4J_PROXY_URL: ${NEO4J_PROXY_URL:-}
       RENTI_NEO4J_INSECURE_SKIP_VERIFY: ${NEO4J_INSECURE_SKIP_VERIFY:-true}
+      RENTI_NEO4J_INSTANCES: ${NEO4J_INSTANCES:-}
     depends_on:
       postgres:
         condition: service_healthy
