@@ -17,7 +17,7 @@ if ($LASTEXITCODE -ne 0) {
 # 2. Spring Boot 后端 (8080)
 Write-Host "[2/4] 启动 Spring Boot 后端 (端口 8080)..."
 Start-Process -WindowStyle Minimized powershell -ArgumentList "-Command", `
-    "cd '$root\renti-agent-backend'; & '$mvn' -s '$mvnSettings' spring-boot:run *>&1 | Tee-Object '$root\renti-agent-backend\backend.log'"
+    "cd '$root\renti-agent-backend'; `$env:RENTI_CURL_HELPER_URL='http://127.0.0.1:8001'; & '$mvn' -s '$mvnSettings' spring-boot:run *>&1 | Tee-Object '$root\renti-agent-backend\backend.log'"
 
 # 3. Python Agent 服务 (8001)
 Write-Host "[3/4] 启动 Python Agent 服务 (端口 8001)..."

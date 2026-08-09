@@ -24,6 +24,7 @@ public class RerankClient {
 
     private final HttpClientFactory httpClientFactory;
     private final IntegrationSettingsService settings;
+    private final CurlHelperRelay relay;
 
     /** 是否已配置重排序服务 */
     public boolean configured() {
@@ -75,19 +76,25 @@ public class RerankClient {
                                            String query, List<String> documents, int topN) {
         try {
             var rag = settings.rag();
-            var client = httpClientFactory.create(rerankUrl(url), rag.proxyUrl(), rag.timeoutSeconds());
             var body = new LinkedHashMap<String, Object>();
             body.put("model", model);
             body.put("query", query);
             body.put("documents", documents);
             body.put("top_n", Math.max(1, topN));
-            Map<String, Object> response = client.post()
-                    .header("Authorization", "Bearer " + apiKey)
-                    .header("User-Agent", BROWSER_UA)
-                    .contentType(MediaType.APPLICATION_JSON)
-                    .body(body)
-                    .retrieve()
-                    .body(Map.class);
+            Map<String, Object> response;
+            if (relay.enabled()) {
+                // 中继用 Chrome TLS 指纹访问 Cloudflare 保护的网关，绕过 JVM JA3 拦截
+                response = relay.forward("rerank", rerankUrl(url), apiKey, body, rag.timeoutSeconds());
+            } else {
+                var client = httpClientFactory.create(rerankUrl(url), rag.proxyUrl(), rag.timeoutSeconds());
+                response = client.post()
+                        .header("Authorization", "Bearer " + apiKey)
+                        .header("User-Agent", BROWSER_UA)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .body(body)
+                        .retrieve()
+                        .body(Map.class);
+            }
             return response == null ? Map.of() : response;
         } catch (Exception exception) {
             log.warn("Rerank API failed: {}", exception.getMessage());

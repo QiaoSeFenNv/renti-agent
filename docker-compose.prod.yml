@@ -70,6 +70,8 @@ services:
       SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD}
       # 覆盖 application.yml 中的开发期写死值
       RENTI_AGENT_BASE_URL: http://agent-service:8001
+      # 嵌入/重排经 agent-service 的 curl_cffi 中继（Chrome TLS 指纹）访问 Cloudflare 保护的网关
+      RENTI_CURL_HELPER_URL: http://agent-service:8001
       RENTI_SECURITY_INTERNAL_TOKEN: ${RENTI_INTERNAL_TOKEN}
       RENTI_SECURITY_COOKIE_SECURE: "false"
       RENTI_AMAP_WEB_SERVICE_KEY: ${AMAP_WEB_SERVICE_KEY}

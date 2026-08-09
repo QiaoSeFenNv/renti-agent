@@ -71,6 +71,8 @@ renti:
     database: ${NEO4J_DATABASE:neo4j}
     proxy-url: ${NEO4J_PROXY_URL:}
     insecure-skip-verify: ${NEO4J_INSECURE_SKIP_VERIFY:false}
+  # curl_cffi 转发中继（agent-service 的 /internal/embedding|rerank，Chrome TLS 指纹绕 Cloudflare JA3）；空=禁用，Java 直连上游
+  curl-helper-url: ${RENTI_CURL_HELPER_URL:}
   # 房源图片磁盘缓存目录（相对 CWD 或绝对路径）
   image-cache-dir: ${RENTI_IMAGE_CACHE_DIR:data/listing-images}
   # 图片回源出站代理；off/none/direct 关闭。默认本机 7897，与 Node 爬虫一致

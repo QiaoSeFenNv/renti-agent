@@ -15,6 +15,7 @@ dependencies = [
     "psycopg[binary]>=3.2",
     "langchain-anthropic>=0.3",
     "python-dotenv>=1.0",
+    "curl-cffi>=0.7",
 ]
 
 [tool.uv]

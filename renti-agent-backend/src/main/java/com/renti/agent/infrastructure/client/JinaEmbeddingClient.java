@@ -31,6 +31,7 @@ public class JinaEmbeddingClient {
 
     private final HttpClientFactory httpClientFactory;
     private final IntegrationSettingsService settings;
+    private final CurlHelperRelay relay;
 
     /** 浏览器 UA：第三方网关（router.tumuer.me 等）有 Cloudflare 风控，非浏览器 UA 会被 1010 拦截 */
     private static final String BROWSER_UA =
@@ -191,7 +192,6 @@ public class JinaEmbeddingClient {
     private List<List<Double>> remoteEmbedding(List<String> texts, String task,
                                                String url, String apiKey, String model, boolean sendTask) {
         var rag = settings.rag();
-        var client = httpClientFactory.create(embeddingsUrl(url), rag.proxyUrl(), rag.timeoutSeconds());
         var inputs = new ArrayList<String>();
         for (var text : texts) {
             inputs.add(text.length() > 8000 ? text.substring(0, 8000) : text);
@@ -203,13 +203,20 @@ public class JinaEmbeddingClient {
             body.put("task", task);
         }
 
-        Map<String, Object> response = client.post()
-                .header("Authorization", "Bearer " + apiKey)
-                .header("User-Agent", BROWSER_UA)
-                .contentType(MediaType.APPLICATION_JSON)
-                .body(body)
-                .retrieve()
-                .body(Map.class);
+        Map<String, Object> response;
+        if (relay.enabled()) {
+            // 中继用 Chrome TLS 指纹访问 Cloudflare 保护的网关，绕过 JVM JA3 拦截
+            response = relay.forward("embedding", embeddingsUrl(url), apiKey, body, rag.timeoutSeconds());
+        } else {
+            var client = httpClientFactory.create(embeddingsUrl(url), rag.proxyUrl(), rag.timeoutSeconds());
+            response = client.post()
+                    .header("Authorization", "Bearer " + apiKey)
+                    .header("User-Agent", BROWSER_UA)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .body(body)
+                    .retrieve()
+                    .body(Map.class);
+        }
         var data = response == null ? null : response.get("data");
         if (!(data instanceof List<?> rows) || rows.size() != inputs.size()) {
             throw new IllegalStateException("embedding response missing vectors");
@@ -300,12 +307,18 @@ public class JinaEmbeddingClient {
         }
     }
 
-    /** 对齐旧 _embeddings_url：base 未以 /embeddings 结尾时追加 */
+    /** 对齐旧 _embeddings_url：base 已含 /v1 则追加 /embeddings，否则追加 /v1/embeddings（兼容 router.tumuer.me 这类 OpenAI 兼容网关） */
     static String embeddingsUrl(String baseUrl) {
         var clean = (baseUrl == null ? "" : baseUrl).strip();
         while (clean.endsWith("/")) {
             clean = clean.substring(0, clean.length() - 1);
         }
-        return clean.endsWith("/embeddings") ? clean : clean + "/embeddings";
+        if (clean.endsWith("/embeddings")) {
+            return clean;
+        }
+        if (clean.endsWith("/v1")) {
+            return clean + "/embeddings";
+        }
+        return clean + "/v1/embeddings";
     }
 }

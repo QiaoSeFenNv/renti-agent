@@ -21,7 +21,8 @@ public record RentiProperties(
         Deepseek deepseek,
         Qdrant qdrant,
         Jina jina,
-        Neo4j neo4j
+        Neo4j neo4j,
+        String curlHelperUrl
 ) {
 
     public record Cors(List<String> allowedOrigins) {

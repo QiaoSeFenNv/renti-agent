@@ -35,7 +35,8 @@ RUN pip install --no-cache-dir \
       "langchain>=0.3" \
       "langchain-openai>=0.2" \
       "langgraph>=0.2" \
-      "python-dotenv>=1.0"
+      "python-dotenv>=1.0" \
+      "curl_cffi>=0.7"
 
 COPY app ./app
 

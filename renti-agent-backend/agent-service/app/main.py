@@ -16,11 +16,15 @@ from fastapi.responses import StreamingResponse
 from app.graphs.property_chat import run_property_chat, run_property_chat_stream
 from app.graphs.property_insight import run_property_insight, run_property_insight_stream
 from app.graphs.rental_search import run_rental_search
+from app.relay import router as relay_router
 
 logger = logging.getLogger("renti.agent")
 logging.basicConfig(level=logging.INFO)
 
 app = FastAPI(title="Renti Agent Service", version="2.0.0")
+
+# curl_cffi 转发中继：Java 后端经此以 Chrome TLS 指纹访问 Cloudflare 保护的网关
+app.include_router(relay_router)
 
 
 @app.get("/health")
