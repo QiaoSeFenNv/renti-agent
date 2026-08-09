@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import Button from '../../components/ui/Button.jsx'
 import { EmptyState, LoadingBlock } from '../../components/ui/Feedback.jsx'
 import Modal from '../../components/ui/Modal.jsx'
+import { AnimatePresence, motion, useReducedMotion } from 'framer-motion'
 import { agentService } from '../../services/searchService.js'
 import { userService } from '../../services/userService.js'
 import { readField } from '../workspace/utils.js'
@@ -165,8 +166,8 @@ function ChatMessage({ message }) {
     <div className={['flex', isUser ? 'justify-end' : 'justify-start'].join(' ')}>
       <div
         className={[
-          'max-w-[85%] rounded-2xl px-3.5 py-2.5 text-sm leading-6',
-          isUser ? 'bg-brand-600 text-white' : 'bg-white/[0.06] text-ink-800 ring-1 ring-white/10',
+          'max-w-[85%] rounded-2xl px-3.5 py-2.5 text-sm leading-6 shadow-sm',
+          isUser ? 'bg-brand-gradient text-white shadow-glow' : 'bg-surface-raised text-ink-800 ring-1 ring-ink-200/60',
         ].join(' ')}
       >
         {structured && structured.sections.length > 0 ? (
@@ -263,6 +264,7 @@ function ChatMessage({ message }) {
  * 房源问答抽屉：恢复最近会话、发送消息、清空会话（二次确认）。
  */
 function ChatDrawer({ listingId, open, onClose, contextTitle, contextMeta }) {
+  const reduce = useReducedMotion()
   const [loadState, setLoadState] = useState({ status: 'idle', error: '' })
   const [sessions, setSessions] = useState([])
   const [activeId, setActiveId] = useState('')
@@ -513,20 +515,49 @@ function ChatDrawer({ listingId, open, onClose, contextTitle, contextMeta }) {
     }
   }
 
-  if (!open) return null
-
   return (
-    <div className="fixed inset-0 z-50 flex justify-end" role="dialog" aria-modal="true" aria-label="房源问答">
-      <div className="absolute inset-0 bg-black/60 backdrop-blur-sm animate-fade-in" onClick={onClose} />
-      <section className="relative flex h-full w-full max-w-md flex-col bg-ink-50 shadow-float animate-fade-in">
+    <AnimatePresence>
+        {open && (
+          <motion.div
+            className="fixed inset-0 z-50 flex items-center justify-center p-4"
+            role="dialog"
+            aria-modal="true"
+            aria-label="房源问答"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: reduce ? 0.15 : 0.2, ease: [0.22, 1, 0.36, 1] }}
+          >
+            <motion.div
+              className="absolute inset-0 bg-black/60 backdrop-blur-sm"
+              onClick={onClose}
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+            />
+            <motion.section
+              className="relative flex h-[min(84vh,760px)] w-full max-w-3xl flex-col overflow-hidden rounded-3xl bg-ink-50 shadow-float ring-1 ring-white/10"
+              initial={{ opacity: 0, scale: reduce ? 1 : 0.94, y: reduce ? 0 : 10 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: reduce ? 1 : 0.96, y: reduce ? 0 : 6 }}
+              transition={{ duration: reduce ? 0.15 : 0.45, ease: [0.22, 1, 0.36, 1] }}
+            >
         {/* 头部 */}
-        <header className="flex items-start justify-between gap-2 border-b border-white/[0.06] bg-surface-raised px-4 py-3.5">
-          <div className="min-w-0">
-            <h2 className="text-sm font-semibold text-ink-900">房源问答</h2>
-            <p className="mt-0.5 truncate text-xs text-ink-400">
-              {contextTitle}
-              {contextMeta ? ` · ${contextMeta}` : ''}
-            </p>
+        <header className="flex items-center justify-between gap-3 border-b border-white/[0.06] bg-surface-raised px-5 py-4">
+          <div className="flex min-w-0 items-center gap-3">
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-brand-gradient text-white shadow-glow" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" className="h-4 w-4">
+                <path strokeLinecap="round" strokeLinejoin="round" d="M8.625 12a.375.375 0 1 1-.75 0 .375.375 0 0 1 .75 0Zm0 0H8.25m4.125 0a.375.375 0 1 1-.75 0 .375.375 0 0 1 .75 0Zm0 0H12m4.125 0a.375.375 0 1 1-.75 0 .375.375 0 0 1 .75 0Zm0 0h-.375M21 12c0 4.556-4.03 8.25-9 8.25a9.764 9.764 0 0 1-2.555-.337A5.972 5.972 0 0 1 5.41 20.97a5.969 5.969 0 0 1-.474-.065 4.48 4.48 0 0 0 .978-2.025c.09-.457-.133-.901-.467-1.226C3.93 16.178 3 14.189 3 12c0-4.556 4.03-8.25 9-8.25s9 3.694 9 8.25Z" />
+              </svg>
+            </span>
+            <div className="min-w-0">
+              <h2 className="text-sm font-semibold text-ink-900">房源问答</h2>
+              <p className="mt-0.5 truncate text-xs text-ink-400">
+                {contextTitle}
+                {contextMeta ? ` · ${contextMeta}` : ''}
+              </p>
+            </div>
           </div>
           <div className="flex shrink-0 items-center gap-1">
             {sessions.length > 0 && (
@@ -589,9 +620,10 @@ function ChatDrawer({ listingId, open, onClose, contextTitle, contextMeta }) {
                     setInput(question)
                     inputRef.current?.focus()
                   }}
-                  className="block w-full rounded-xl bg-white/[0.05] px-3 py-2 text-left text-xs text-ink-600 ring-1 ring-white/10 transition hover:text-ink-900 hover:ring-brand-400/40"
+                  className="flex w-full items-center gap-2 rounded-xl bg-white/[0.05] px-3 py-2.5 text-left text-xs text-ink-600 ring-1 ring-white/10 transition duration-200 hover:-translate-y-0.5 hover:bg-white/[0.08] hover:text-ink-900 hover:ring-brand-400/40"
                 >
-                  {question}
+                  <span className="shrink-0 text-brand-400" aria-hidden="true">✦</span>
+                  <span className="min-w-0 flex-1 truncate">{question}</span>
                 </button>
               ))}
             </div>
@@ -686,7 +718,7 @@ function ChatDrawer({ listingId, open, onClose, contextTitle, contextMeta }) {
             </Button>
           </div>
         </div>
-      </section>
+      </motion.section>
 
       {/* 收藏选择 */}
       <Modal
@@ -755,7 +787,9 @@ function ChatDrawer({ listingId, open, onClose, contextTitle, contextMeta }) {
       >
         <p className="text-sm leading-6 text-ink-600">将删除这套房源下的全部问答会话，删除后不可恢复。确定继续吗？</p>
       </Modal>
-    </div>
+      </motion.div>
+      )}
+    </AnimatePresence>
   )
 }
 

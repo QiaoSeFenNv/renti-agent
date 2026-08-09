@@ -1,5 +1,6 @@
 package com.renti.agent.modules.graph.api;
 
+import java.util.List;
 import java.util.Map;
 
 import com.renti.agent.common.annotation.CurrentAdmin;
@@ -9,6 +10,7 @@ import com.renti.agent.modules.graph.application.GraphQueryService;
 import com.renti.agent.modules.graph.application.GraphSyncService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -41,6 +43,72 @@ public class AdminGraphController {
                                             @RequestBody(required = false) Map<String, Object> payload) {
         log.info("Admin {} updated Neo4j config", admin.username());
         return graphConfigService.updatePayload(payload);
+    }
+
+    /** 新建 / 更新单个城市实例（其余实例保留） */
+    @PutMapping("/instances/{city}")
+    public Map<String, Object> updateInstance(@CurrentAdmin AdminPrincipal admin,
+                                              @PathVariable String city,
+                                              @RequestBody(required = false) Map<String, Object> payload) {
+        log.info("Admin {} updated Neo4j instance {}", admin.username(), city);
+        return graphConfigService.updateInstance(city, payload);
+    }
+
+    /** 删除单个城市实例 */
+    @DeleteMapping("/instances/{city}")
+    public Map<String, Object> deleteInstance(@CurrentAdmin AdminPrincipal admin,
+                                              @PathVariable String city) {
+        log.info("Admin {} deleted Neo4j instance {}", admin.username(), city);
+        return graphConfigService.deleteInstance(city);
+    }
+
+    /** 节点数据增删改查（按 city 路由实例） */
+
+    @GetMapping("/nodes")
+    public Map<String, Object> nodes(@CurrentAdmin AdminPrincipal admin,
+                                     @RequestParam(required = false) String city,
+                                     @RequestParam(required = false) String label,
+                                     @RequestParam(required = false) String query,
+                                     @RequestParam(required = false) Integer limit,
+                                     @RequestParam(required = false) Integer skip) {
+        return graphQueryService.nodesPayload(city, label, query, limit, skip);
+    }
+
+    @GetMapping("/nodes/{nodeId}")
+    public Map<String, Object> nodeDetail(@CurrentAdmin AdminPrincipal admin,
+                                          @PathVariable long nodeId,
+                                          @RequestParam(required = false) String city) {
+        return graphQueryService.nodeDetail(city, nodeId);
+    }
+
+    @PostMapping("/nodes")
+    public Map<String, Object> createNode(@CurrentAdmin AdminPrincipal admin,
+                                          @RequestBody(required = false) Map<String, Object> payload) {
+        var source = payload == null ? Map.<String, Object>of() : payload;
+        var city = String.valueOf(source.get("city") == null ? "" : source.get("city"));
+        var label = String.valueOf(source.get("label") == null ? "" : source.get("label"));
+        var props = source.get("props") instanceof Map<?, ?> map ? (Map<String, Object>) map : Map.<String, Object>of();
+        log.info("Admin {} created Neo4j node {} in {}", admin.username(), label, city);
+        return graphQueryService.createNode(city, label, props);
+    }
+
+    @PutMapping("/nodes/{nodeId}")
+    public Map<String, Object> updateNode(@CurrentAdmin AdminPrincipal admin,
+                                          @PathVariable long nodeId,
+                                          @RequestBody(required = false) Map<String, Object> payload) {
+        var source = payload == null ? Map.<String, Object>of() : payload;
+        var city = String.valueOf(source.get("city") == null ? "" : source.get("city"));
+        var props = source.get("props") instanceof Map<?, ?> map ? (Map<String, Object>) map : Map.<String, Object>of();
+        log.info("Admin {} updated Neo4j node {}", admin.username(), nodeId);
+        return graphQueryService.updateNode(city, nodeId, props);
+    }
+
+    @DeleteMapping("/nodes/{nodeId}")
+    public Map<String, Object> deleteNode(@CurrentAdmin AdminPrincipal admin,
+                                          @PathVariable long nodeId,
+                                          @RequestParam(required = false) String city) {
+        log.info("Admin {} deleted Neo4j node {}", admin.username(), nodeId);
+        return graphQueryService.deleteNode(city, nodeId);
     }
 
     @GetMapping("/status")
@@ -91,7 +159,10 @@ public class AdminGraphController {
         var city = String.valueOf(source.get("city") == null ? "" : source.get("city"));
         var query = String.valueOf(source.get("query") == null ? "" : source.get("query"));
         var limit = source.get("limit") instanceof Number number ? number.intValue() : null;
-        log.info("Admin {} syncing listings into Neo4j, city={}, limit={}", admin.username(), city, limit);
-        return graphSyncService.syncListings(city, query, limit);
+        var ids = source.get("listingIds") instanceof List<?> list
+                ? list.stream().map(String::valueOf).toList()
+                : List.<String>of();
+        log.info("Admin {} syncing {} listings into Neo4j instance {}", admin.username(), ids.size(), city);
+        return graphSyncService.syncListings(city, query, limit, ids);
     }
 }

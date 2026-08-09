@@ -75,7 +75,7 @@ public class QdrantClient {
         ensurePayloadIndexes();
     }
 
-    /** city/status/provider/user_id keyword 索引（已存在时忽略） */
+    /** city/status/provider/user_id keyword 索引 + document 文本索引（已存在时忽略） */
     public void ensurePayloadIndexes() {
         for (var field : INDEX_FIELDS) {
             try {
@@ -86,6 +86,16 @@ public class QdrantClient {
                 if (!message.contains("already exists") && !message.contains("wrong input")) {
                     throw exception;
                 }
+            }
+        }
+        // 全文索引：支撑数据浏览的关键字查询（full_text_match on document）
+        try {
+            request(HttpMethod.PUT, "/collections/" + encodedCollection() + "/index?wait=true",
+                    Map.of("field_name", "document", "field_schema", "text"));
+        } catch (RuntimeException exception) {
+            var message = String.valueOf(exception.getMessage()).toLowerCase();
+            if (!message.contains("already exists") && !message.contains("wrong input")) {
+                throw exception;
             }
         }
     }
@@ -113,6 +123,37 @@ public class QdrantClient {
         var status = String.valueOf(response.get("status"));
         if (!"ok".equals(status) && !"accepted".equals(status)) {
             throw new IllegalStateException("qdrant clear failed: " + status);
+        }
+    }
+
+    /** GET /points/{id} → 单个点的 {id, payload, vector}（不存在返回空 map） */
+    public Map<String, Object> getPoint(String id) {
+        if (id == null || id.isBlank()) {
+            return Map.of();
+        }
+        try {
+            var response = request(HttpMethod.GET,
+                    "/collections/" + encodedCollection() + "/points/" + URLEncoder.encode(id, StandardCharsets.UTF_8), null);
+            var result = response.get("result");
+            return result instanceof Map<?, ?> map ? asMap(map) : Map.of();
+        } catch (RuntimeException exception) {
+            log.warn("Qdrant getPoint failed: {}", exception.getMessage());
+            return Map.of();
+        }
+    }
+
+    /** POST /points/delete?wait=true 删除单个点 */
+    public void deletePoint(String id) {
+        if (id == null || id.isBlank()) {
+            return;
+        }
+        var body = new LinkedHashMap<String, Object>();
+        body.put("points", List.of(id));
+        var response = request(HttpMethod.POST,
+                "/collections/" + encodedCollection() + "/points/delete?wait=true", body);
+        var status = String.valueOf(response.get("status"));
+        if (!"ok".equals(status) && !"accepted".equals(status)) {
+            throw new IllegalStateException("qdrant delete failed: " + status);
         }
     }
 
@@ -194,7 +235,7 @@ public class QdrantClient {
         }
     }
 
-    /** 对齐旧 _qdrant_filter：city/status/provider/user_id 精确 match */
+    /** 对齐旧 _qdrant_filter：city/status/provider/user_id 精确 match；query 走 document 全文匹配 */
     static Map<String, Object> qdrantFilter(Map<String, Object> filters) {
         var must = new ArrayList<Map<String, Object>>();
         var source = filters == null ? Map.<String, Object>of() : filters;
@@ -204,6 +245,10 @@ public class QdrantClient {
                 continue;
             }
             must.add(Map.of("key", key, "match", Map.of("value", value)));
+        }
+        var query = source.get("query");
+        if (query != null && !String.valueOf(query).isBlank()) {
+            must.add(Map.of("key", "document", "match", Map.of("text", String.valueOf(query).strip())));
         }
         return must.isEmpty() ? Map.of() : Map.of("must", must);
     }

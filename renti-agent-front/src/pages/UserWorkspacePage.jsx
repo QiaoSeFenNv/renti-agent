@@ -8,6 +8,7 @@ import { EmptyState, LoadingBlock } from '../components/ui/Feedback.jsx'
 import TextField, { SelectField } from '../components/ui/Input.jsx'
 import Modal from '../components/ui/Modal.jsx'
 import SiteLayout from '../layouts/SiteLayout.jsx'
+import { listEnabledCities } from '../features/city/entryCity.js'
 import { listingService, searchService } from '../services/searchService.js'
 import { userService } from '../services/userService.js'
 
@@ -296,7 +297,7 @@ function HistoryTab() {
 
 function ImportsTab() {
   const [city, setCity] = useState(localStorage.getItem('renti.lastCity') || '上海')
-  const [cityInput, setCityInput] = useState(localStorage.getItem('renti.lastCity') || '上海')
+  const [cityOptions, setCityOptions] = useState([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [listings, setListings] = useState([])
@@ -324,6 +325,19 @@ function ImportsTab() {
   const [clearing, setClearing] = useState(false)
   const [clearError, setClearError] = useState('')
 
+  /** 城市下拉框选项：全部已开通城市（导入自有房源无限制） */
+  useEffect(() => {
+    let cancelled = false
+    listEnabledCities()
+      .then((names) => {
+        if (!cancelled) setCityOptions(Array.isArray(names) ? names : [])
+      })
+      .catch(() => {})
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
   /** URL → AI 抽取房源草稿并预填表单，剩余字段由用户核对补充 */
   const handleParseUrl = async () => {
     const url = parseUrl.trim()
@@ -345,9 +359,6 @@ function ImportsTab() {
         community: String(draft.community || prev.community || ''),
         image: String(draft.image || prev.image || ''),
       }))
-      if (draft.city && String(draft.city) !== city) {
-        setCityInput(String(draft.city))
-      }
       const confidence = Number(draft.confidence)
       setParseState({
         status: 'success',
@@ -522,20 +533,19 @@ function ImportsTab() {
       {/* 城市选择 */}
       <Card>
         <CardBody className="flex flex-wrap items-end gap-3">
-          <TextField
+          <SelectField
             label="城市"
-            value={cityInput}
-            onChange={(event) => setCityInput(event.target.value)}
-            placeholder="如：上海"
+            value={city}
+            onChange={(event) => setCity(event.target.value)}
             className="w-48"
-          />
-          <Button
-            variant="secondary"
-            onClick={() => setCity(cityInput.trim() || '上海')}
-            aria-label="切换城市"
           >
-            切换城市
-          </Button>
+            {cityOptions.length === 0 && <option value={city}>{city}</option>}
+            {cityOptions.map((name) => (
+              <option key={name} value={name}>
+                {name}
+              </option>
+            ))}
+          </SelectField>
           <p className="text-xs text-ink-400">导入的房源按城市隔离，当前查看：{city}</p>
         </CardBody>
       </Card>

@@ -1,8 +1,10 @@
 import { useEffect } from 'react'
 import { createPortal } from 'react-dom'
+import { AnimatePresence, motion, useReducedMotion } from 'framer-motion'
 
 /**
  * 模态框：暗色浮层卡片 + 深遮罩，Esc/点击遮罩关闭。
+ * 进入/离场由 framer-motion 驱动（scale + opacity，离场不再瞬移）。
  *
  * @param {object} props
  * @param {boolean} props.open
@@ -11,6 +13,8 @@ import { createPortal } from 'react-dom'
  * @param {'sm'|'md'|'lg'|'xl'} [props.size]
  */
 function Modal({ open, onClose, title, size = 'md', children, footer }) {
+  const reduce = useReducedMotion()
+
   useEffect(() => {
     if (!open) return undefined
     const handleKey = (event) => {
@@ -24,8 +28,6 @@ function Modal({ open, onClose, title, size = 'md', children, footer }) {
     }
   }, [open, onClose])
 
-  if (!open) return null
-
   const sizes = {
     sm: 'max-w-sm',
     md: 'max-w-lg',
@@ -33,20 +35,41 @@ function Modal({ open, onClose, title, size = 'md', children, footer }) {
     xl: 'max-w-4xl',
   }
 
+  const transition = { duration: 0.25, ease: [0.22, 1, 0.36, 1] }
+  // 减弱动效：保留淡入淡出（帮助理解），去掉位移/缩放
+  const closedScale = reduce ? 1 : 0.96
+
   return createPortal(
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4"
-      role="dialog"
-      aria-modal="true"
-      aria-label={title}
-    >
-      <div className="absolute inset-0 bg-black/70 backdrop-blur-sm animate-fade-in" onClick={onClose} />
-      <div
-        className={[
-          'relative w-full rounded-2xl bg-surface-raised shadow-float ring-1 ring-ink-200/60 animate-fade-up',
-          sizes[size] ?? sizes.md,
-        ].join(' ')}
-      >
+    <AnimatePresence>
+      {open && (
+        <motion.div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label={title}
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={{ duration: reduce ? 0.15 : 0.2, ease: [0.22, 1, 0.36, 1] }}
+        >
+          <motion.div
+            className="absolute inset-0 bg-black/70 backdrop-blur-sm"
+            onClick={onClose}
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={transition}
+          />
+          <motion.div
+            className={[
+              'relative w-full rounded-2xl bg-surface-raised shadow-float ring-1 ring-ink-200/60',
+              sizes[size] ?? sizes.md,
+            ].join(' ')}
+            initial={{ opacity: 0, scale: closedScale }}
+            animate={{ opacity: 1, scale: 1 }}
+            exit={{ opacity: 0, scale: closedScale }}
+            transition={transition}
+          >
         <div className="flex items-center justify-between border-b border-ink-100 px-5 py-4">
           <h3 className="text-base font-semibold text-ink-900">{title}</h3>
           <button
@@ -62,8 +85,10 @@ function Modal({ open, onClose, title, size = 'md', children, footer }) {
         </div>
         <div className="max-h-[70vh] overflow-y-auto px-5 py-4 scrollbar-thin">{children}</div>
         {footer && <div className="flex justify-end gap-2 border-t border-ink-100 px-5 py-3.5">{footer}</div>}
-      </div>
-    </div>,
+          </motion.div>
+        </motion.div>
+      )}
+    </AnimatePresence>,
     document.body,
   )
 }

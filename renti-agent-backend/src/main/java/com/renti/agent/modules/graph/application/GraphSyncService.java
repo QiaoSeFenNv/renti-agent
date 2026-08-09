@@ -370,15 +370,20 @@ public class GraphSyncService {
         graphSyncCoordinator.shutdownNow();
     }
 
-    /** POST /api/admin/graph/neo4j/sync-listings {city, query, limit}，对齐旧 sync_published_listings_to_neo4j_payload */
+    /** POST /api/admin/graph/neo4j/sync-listings {city, query, limit, listingIds}，对齐旧 sync_published_listings_to_neo4j_payload */
     @Transactional(readOnly = true)
-    public Map<String, Object> syncListings(String city, String query, Integer limit) {
+    public Map<String, Object> syncListings(String city, String query, Integer limit, List<String> listingIds) {
         var conn = graphConfigService.resolveInstance(city);
         if (conn == null || conn.url().isBlank() || conn.password().isBlank()) {
             return error("not_configured", "Neo4j URL 或 API key 未配置，无法同步房源图谱。");
         }
-        int selectedLimit = Math.max(1, Math.min(limit == null ? 200 : limit, 1000));
-        var listings = listingIndexService.loadPublishedListings(city, query, selectedLimit);
+        List<ListingEntity> listings;
+        if (listingIds != null && !listingIds.isEmpty()) {
+            listings = listingIndexService.loadListingsByIds(listingIds);
+        } else {
+            int selectedLimit = Math.max(1, Math.min(limit == null ? 200 : limit, 1000));
+            listings = listingIndexService.loadPublishedListings(city, query, selectedLimit);
+        }
         if (listings.isEmpty()) {
             var body = new LinkedHashMap<String, Object>();
             body.put("ok", true);

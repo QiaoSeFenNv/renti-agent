@@ -146,6 +146,157 @@ public class GraphQueryService {
         }
     }
 
+    // ------------------------------------------------------------------ 节点数据增删改查（按实例路由）
+
+    /** GET /api/admin/graph/neo4j/nodes?city=&label=&query=&limit=&skip=：分页列出节点 */
+    public Map<String, Object> nodesPayload(String city, String label, String query, Integer limit, Integer skip) {
+        var conn = graphConfigService.resolveInstance(city);
+        if (conn == null || conn.url().isBlank() || conn.password().isBlank()) {
+            return error("not_configured", "Neo4j URL 或 API key 未配置，无法浏览节点。");
+        }
+        int safeLimit = boundedInt(limit, 20, 1, 100);
+        int safeSkip = boundedInt(skip, 0, 0, 10000);
+        var where = "WHERE ($label = '' OR $label IN labels(n))\n"
+                + "  AND ($q = '' OR any(k IN keys(n) WHERE toString(coalesce(n[k], '')) CONTAINS $q))";
+        try {
+            var params = Map.<String, Object>of("label", label == null ? "" : label.strip(),
+                    "q", query == null ? "" : query.strip());
+            var totalRows = neo4jHttpClient.execute(conn,
+                    "MATCH (n)\n" + where + "\nRETURN count(n) AS total", params);
+            long total = totalRows.isEmpty() ? 0
+                    : totalRows.getFirst().get("total") instanceof Number num ? num.longValue() : 0;
+            var rows = neo4jHttpClient.execute(conn,
+                    "MATCH (n)\n" + where + "\nRETURN id(n) AS nodeId, labels(n) AS labels, properties(n) AS props\n"
+                            + "ORDER BY nodeId SKIP $skip LIMIT $limit",
+                    new java.util.HashMap<>(Map.of("label", label == null ? "" : label.strip(),
+                            "q", query == null ? "" : query.strip(), "skip", safeSkip, "limit", safeLimit)));
+            var nodes = new ArrayList<Map<String, Object>>();
+            for (var row : rows) {
+                nodes.add(normalizeNode(row));
+            }
+            var body = new LinkedHashMap<String, Object>();
+            body.put("ok", true);
+            body.put("nodes", nodes);
+            body.put("total", total);
+            body.put("skip", safeSkip);
+            body.put("limit", safeLimit);
+            body.put("summary", "Neo4j 节点 %d 条。".formatted(nodes.size()));
+            return body;
+        } catch (Exception exception) {
+            log.warn("Neo4j nodes browse failed: {}", exception.getMessage());
+            return error("nodes_failed", "Neo4j 节点读取失败：" + exception.getClass().getSimpleName());
+        }
+    }
+
+    /** GET /api/admin/graph/neo4j/nodes/{nodeId}?city=：节点详情 */
+    public Map<String, Object> nodeDetail(String city, long nodeId) {
+        var conn = graphConfigService.resolveInstance(city);
+        if (conn == null || conn.url().isBlank() || conn.password().isBlank()) {
+            return error("not_configured", "Neo4j URL 或 API key 未配置。");
+        }
+        try {
+            var rows = neo4jHttpClient.execute(conn,
+                    "MATCH (n) WHERE id(n) = $nodeId RETURN id(n) AS nodeId, labels(n) AS labels, properties(n) AS props",
+                    Map.of("nodeId", nodeId));
+            if (rows.isEmpty()) {
+                return error("node_not_found", "节点不存在：" + nodeId);
+            }
+            var body = new LinkedHashMap<String, Object>();
+            body.put("ok", true);
+            body.put("node", normalizeNode(rows.getFirst()));
+            body.put("summary", "已读取节点。");
+            return body;
+        } catch (Exception exception) {
+            log.warn("Neo4j node detail failed: {}", exception.getMessage());
+            return error("node_failed", "Neo4j 节点读取失败：" + exception.getClass().getSimpleName());
+        }
+    }
+
+    /** POST /api/admin/graph/neo4j/nodes {city, label, props}：新建节点 */
+    public Map<String, Object> createNode(String city, String label, Map<String, Object> props) {
+        var conn = graphConfigService.resolveInstance(city);
+        if (conn == null || conn.url().isBlank() || conn.password().isBlank()) {
+            return error("not_configured", "Neo4j URL 或 API key 未配置。");
+        }
+        var safeLabel = sanitizeLabel(label);
+        try {
+            var rows = neo4jHttpClient.execute(conn,
+                    "CREATE (n:`" + safeLabel + "`) SET n += $props "
+                            + "RETURN id(n) AS nodeId, labels(n) AS labels, properties(n) AS props",
+                    Map.of("props", props == null ? Map.of() : props));
+            var body = new LinkedHashMap<String, Object>();
+            body.put("ok", true);
+            body.put("node", rows.isEmpty() ? Map.of() : normalizeNode(rows.getFirst()));
+            body.put("summary", "已创建 " + safeLabel + " 节点。");
+            return body;
+        } catch (Exception exception) {
+            log.warn("Neo4j node create failed: {}", exception.getMessage());
+            return error("node_failed", "Neo4j 节点创建失败：" + exception.getClass().getSimpleName());
+        }
+    }
+
+    /** PUT /api/admin/graph/neo4j/nodes/{nodeId} {city, props}：更新节点属性 */
+    public Map<String, Object> updateNode(String city, long nodeId, Map<String, Object> props) {
+        var conn = graphConfigService.resolveInstance(city);
+        if (conn == null || conn.url().isBlank() || conn.password().isBlank()) {
+            return error("not_configured", "Neo4j URL 或 API key 未配置。");
+        }
+        try {
+            var rows = neo4jHttpClient.execute(conn,
+                    "MATCH (n) WHERE id(n) = $nodeId SET n += $props "
+                            + "RETURN id(n) AS nodeId, labels(n) AS labels, properties(n) AS props",
+                    Map.of("nodeId", nodeId, "props", props == null ? Map.of() : props));
+            if (rows.isEmpty()) {
+                return error("node_not_found", "节点不存在：" + nodeId);
+            }
+            var body = new LinkedHashMap<String, Object>();
+            body.put("ok", true);
+            body.put("node", normalizeNode(rows.getFirst()));
+            body.put("summary", "已更新节点属性。");
+            return body;
+        } catch (Exception exception) {
+            log.warn("Neo4j node update failed: {}", exception.getMessage());
+            return error("node_failed", "Neo4j 节点更新失败：" + exception.getClass().getSimpleName());
+        }
+    }
+
+    /** DELETE /api/admin/graph/neo4j/nodes/{nodeId}?city=：删除节点（连带关系） */
+    public Map<String, Object> deleteNode(String city, long nodeId) {
+        var conn = graphConfigService.resolveInstance(city);
+        if (conn == null || conn.url().isBlank() || conn.password().isBlank()) {
+            return error("not_configured", "Neo4j URL 或 API key 未配置。");
+        }
+        try {
+            neo4jHttpClient.execute(conn, "MATCH (n) WHERE id(n) = $nodeId DETACH DELETE n",
+                    Map.of("nodeId", nodeId));
+            var body = new LinkedHashMap<String, Object>();
+            body.put("ok", true);
+            body.put("deleted", true);
+            body.put("summary", "已删除节点：" + nodeId);
+            return body;
+        } catch (Exception exception) {
+            log.warn("Neo4j node delete failed: {}", exception.getMessage());
+            return error("node_failed", "Neo4j 节点删除失败：" + exception.getClass().getSimpleName());
+        }
+    }
+
+    private Map<String, Object> normalizeNode(Map<String, Object> row) {
+        var props = row.get("props") instanceof Map<?, ?> map ? asMap(map) : new LinkedHashMap<String, Object>();
+        var labels = row.get("labels") instanceof List<?> list ? list : List.of();
+        var value = new LinkedHashMap<String, Object>();
+        value.put("nodeId", row.get("nodeId"));
+        value.put("labels", labels);
+        value.put("props", props);
+        value.put("title", text(props.get("title"), text(props.get("name"),
+                text(props.get("id"), text(props.get("community"), "节点 #" + row.get("nodeId"))))));
+        return value;
+    }
+
+    private static String sanitizeLabel(String label) {
+        var cleaned = (label == null ? "" : label).strip().replaceAll("[^A-Za-z0-9_]", "");
+        return cleaned.isEmpty() ? "Node" : cleaned;
+    }
+
     /**
      * 相似房源关系上下文（给 rag/search/agent 模块用），对齐旧 listing_graph_context_payload。
      *

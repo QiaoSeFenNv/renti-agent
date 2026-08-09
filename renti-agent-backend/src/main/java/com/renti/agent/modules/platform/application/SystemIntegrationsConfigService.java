@@ -120,9 +120,15 @@ public class SystemIntegrationsConfigService {
         ragOut.put("mqeQueryCount", boundedInt(rag.get("mqeQueryCount"), 3, 1, 8));
         ragOut.put("hydeEnabled", bool(rag.get("hydeEnabled"), false));
         ragOut.put("candidatePoolMultiplier", boundedInt(rag.get("candidatePoolMultiplier"), 4, 1, 10));
-        ragOut.put("queryExpansionProvider", choice(rag.get("queryExpansionProvider"), Set.of("local", "llm"), "local"));
+        ragOut.put("queryExpansionProvider", choice(rag.get("queryExpansionProvider"), Set.of("llm"), "llm"));
         ragOut.put("llmRerankEnabled", bool(rag.get("llmRerankEnabled"), false));
         ragOut.put("llmRerankTopN", boundedInt(rag.get("llmRerankTopN"), 12, 3, 30));
+        ragOut.put("rerankUrl", text(rag.get("rerankUrl"), ""));
+        ragOut.put("rerankApiKey", text(rag.get("rerankApiKey"), ""));
+        ragOut.put("rerankModel", text(rag.get("rerankModel"), "jina-reranker-m0"));
+        ragOut.put("embeddingChainOrder", text(rag.get("embeddingChainOrder"), "jina,openai"));
+        if (rag.get("embeddingProviders") instanceof List<?> eps) ragOut.put("embeddingProviders", eps);
+        if (rag.get("rerankProviders") instanceof List<?> rps) ragOut.put("rerankProviders", rps);
         ragOut.put("timeoutSeconds", boundedDouble(rag.get("timeoutSeconds"), 15.0, 1.0, 120.0));
 
         var neo4jOut = new LinkedHashMap<String, Object>();

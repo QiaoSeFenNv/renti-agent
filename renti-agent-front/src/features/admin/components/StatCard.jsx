@@ -1,6 +1,8 @@
 /**
- * 指标卡：概览页/统计条使用的数字卡片。
+ * 指标卡：概览页/统计条使用的数字卡片。数值型 value 会从 0 滚动到目标值。
  */
+import useCountUp from '../../../hooks/useCountUp.js'
+
 function StatCard({ label, value, hint, icon, tone = 'default', className = '' }) {
   const tones = {
     default: 'text-ink-900',
@@ -9,6 +11,8 @@ function StatCard({ label, value, hint, icon, tone = 'default', className = '' }
     warning: 'text-amber-700',
     danger: 'text-rose-700',
   }
+  const display = useCountUp(value, 600)
+  const rendered = typeof display === 'number' ? display.toLocaleString() : display
   return (
     <div
       className={[
@@ -21,7 +25,7 @@ function StatCard({ label, value, hint, icon, tone = 'default', className = '' }
         {icon && <span className="text-base text-ink-300" aria-hidden="true">{icon}</span>}
       </div>
       <p className={['mt-1.5 font-mono text-2xl font-semibold tabular-nums', tones[tone] ?? tones.default].join(' ')}>
-        {value ?? '—'}
+        {rendered ?? '—'}
       </p>
       {hint && <p className="mt-1 text-xs text-ink-400">{hint}</p>}
     </div>

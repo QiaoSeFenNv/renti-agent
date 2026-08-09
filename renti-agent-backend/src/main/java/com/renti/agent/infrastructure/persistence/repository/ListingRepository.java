@@ -31,6 +31,9 @@ public interface ListingRepository
 
     long deleteByProvider(String provider);
 
+    /** 按 listingId 批量查询（用于管理端「选择房源 → 写入向量库」） */
+    List<ListingEntity> findAllByListingIdIn(List<String> listingIds);
+
     /** 待核验：active 且从未核验或核验已过期，最久未核验优先。 */
     @Query("""
             SELECT l FROM ListingEntity l

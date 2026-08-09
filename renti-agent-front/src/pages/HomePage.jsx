@@ -70,8 +70,8 @@ function cityKey(city, index) {
 }
 
 function cityStatusLabel(city) {
-  if (city.status === 'available') return '已开放'
-  if (city.status === 'data_pending') return '数据准备中'
+  if (city.status === 'available') return '平台房源'
+  if (city.status === 'data_pending') return '自有房源'
   return city.enabled === false ? '暂未开放' : '可进入'
 }
 
@@ -215,7 +215,11 @@ function HomePage() {
                 />
               </svg>
               <span className="type-caret min-w-0 flex-1 truncate font-mono text-sm text-ink-800 sm:text-base">
-                {typed}
+                {typed.split('').map((char, charIndex) => (
+                  <span key={charIndex} className="char-jump">
+                    {char === ' ' ? ' ' : char}
+                  </span>
+                ))}
               </span>
               <span className="hidden shrink-0 items-center gap-1 rounded-full bg-brand-gradient px-3.5 py-1.5 text-xs font-semibold text-white shadow-glow transition group-hover:brightness-110 sm:inline-flex">
                 开始找房
@@ -294,7 +298,10 @@ function HomePage() {
             />
             {WORKFLOW_STEPS.map((step, index) => (
               <li key={step.no} className="reveal relative text-center md:px-4" style={{ transitionDelay: `${index * 90}ms` }}>
-                <span className="relative inline-flex h-10 w-10 items-center justify-center rounded-full bg-surface font-mono text-sm font-semibold text-brand-300 ring-1 ring-brand-400/40 shadow-glow">
+                <span
+                  className="relative inline-flex h-10 w-10 items-center justify-center rounded-full bg-surface font-mono text-sm font-semibold text-brand-300 ring-1 ring-brand-400/40 shadow-glow animate-bounce-up"
+                  style={{ animationDelay: `${index * 200}ms` }}
+                >
                   {step.no}
                 </span>
                 <h3 className="mt-4 text-sm font-semibold text-ink-900">{step.title}</h3>
@@ -354,7 +361,7 @@ function HomePage() {
                     {group.map((city, index) => (
                       <li key={`${groupIndex}-${cityKey(city, index)}`} className="w-[18rem] shrink-0">
                         <Link
-                          to={`/city/${encodeURIComponent(city.name)}`}
+                          to={`/city/${encodeURIComponent(city.name)}${city.status === 'available' ? '' : '?mode=user_import'}`}
                           tabIndex={groupIndex === 1 ? -1 : 0}
                           className="glass group block h-full rounded-2xl p-4 transition duration-300 hover:-translate-y-1 hover:shadow-glow hover:ring-brand-400/40"
                           aria-label={`进入${city.name}工作台`}

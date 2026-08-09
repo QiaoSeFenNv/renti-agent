@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useLocation, useParams } from 'react-router-dom'
+import { motion } from 'framer-motion'
+import { useThemePreference } from '../hooks/useTheme.js'
 
 import { BrandMark } from '../components/site/SiteHeader.jsx'
 import Badge from '../components/ui/Badge.jsx'
@@ -14,32 +16,6 @@ import { formatDate, mergeDetailPatch, normalizeDetail } from '../features/prope
 import { readField, verificationBadge } from '../features/workspace/utils.js'
 import { agentService, listingService } from '../services/searchService.js'
 import { userService } from '../services/userService.js'
-
-/** AI 思考中指示器：三个跳动点 + 文案 */
-function ThinkingIndicator({ text = 'AI 正在分析房源数据…' }) {
-  const [dots, setDots] = useState(0)
-  useEffect(() => {
-    const timer = setInterval(() => setDots((prev) => (prev + 1) % 4), 400)
-    return () => clearInterval(timer)
-  }, [])
-  return (
-    <div className="flex items-center gap-2 text-sm text-ink-500">
-      <span className="flex gap-1">
-        {[0, 1, 2].map((index) => (
-          <span
-            key={index}
-            className="inline-block h-1.5 w-1.5 animate-bounce rounded-full bg-brand-400"
-            style={{ animationDelay: `${index * 150}ms` }}
-          />
-        ))}
-      </span>
-      <span>
-        {text}
-        {'.'.repeat(dots)}
-      </span>
-    </div>
-  )
-}
 
 /** 打字机效果：给定文本按字符逐步 reveal，实现 "流式输出" 观感 */
 function useTypewriter(text, enabled = true, speed = 18) {  const [shown, setShown] = useState('')
@@ -61,6 +37,26 @@ function useTypewriter(text, enabled = true, speed = 18) {  const [shown, setSho
   }, [text, enabled, speed])
 
   return shown
+}
+
+/** AI 查找资料加载动画：放大镜在文档上左右扫描 + 扫描线扫过 */
+function SearchLoader({ className = 'h-16 w-20' }) {
+  return (
+    <svg viewBox="0 0 120 90" className={className} role="img" aria-label="正在查找资料" aria-hidden="true">
+      <g className="sl-doc">
+        <rect x="20" y="8" width="80" height="62" rx="9" fill="rgb(var(--color-surface-raised))" stroke="rgb(var(--color-ink-300))" strokeOpacity="0.45" />
+        <rect x="30" y="22" width="60" height="4" rx="2" fill="rgb(var(--color-ink-300))" />
+        <rect x="30" y="33" width="48" height="4" rx="2" fill="rgb(var(--color-ink-300))" />
+        <rect x="30" y="44" width="54" height="4" rx="2" fill="rgb(var(--color-ink-300))" />
+        <rect x="30" y="55" width="38" height="4" rx="2" fill="rgb(var(--color-ink-300))" />
+      </g>
+      <line className="sl-scan" x1="26" y1="22" x2="94" y2="22" stroke="rgb(var(--color-brand-400))" strokeWidth="2" strokeLinecap="round" />
+      <g className="sl-glass">
+        <circle cx="0" cy="0" r="9" fill="none" stroke="rgb(var(--color-brand-500))" strokeWidth="3.5" />
+        <line x1="7" y1="7" x2="13" y2="13" stroke="rgb(var(--color-brand-500))" strokeWidth="3.5" strokeLinecap="round" />
+      </g>
+    </svg>
+  )
 }
 
 /** 去掉流式 JSON 结构噪声（键名/引号/花括号），只保留中文正文，模拟打字机观感 */
@@ -409,20 +405,29 @@ function PropertyDetailPage() {
                       : 'text-ink-400 ring-ink-200 hover:bg-rose-50 hover:text-rose-400',
                   ].join(' ')}
                 >
-                  <svg
-                    viewBox="0 0 24 24"
-                    fill={favorite ? 'currentColor' : 'none'}
-                    stroke="currentColor"
-                    strokeWidth="1.5"
-                    className="h-5 w-5"
+                  <motion.span
+                    key={favorite ? 'filled' : 'outline'}
+                    initial={{ scale: favorite ? 0.5 : 1 }}
+                    animate={{ scale: 1 }}
+                    transition={{ type: 'spring', stiffness: 500, damping: 18 }}
+                    className="flex"
                     aria-hidden="true"
                   >
-                    <path
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                      d="M21 8.25c0-2.485-2.099-4.5-4.688-4.5-1.935 0-3.597 1.126-4.312 2.733-.715-1.607-2.377-2.733-4.313-2.733C5.1 3.75 3 5.765 3 8.25c0 7.22 9 12 9 12s9-4.78 9-12Z"
-                    />
-                  </svg>
+                    <svg
+                      viewBox="0 0 24 24"
+                      fill={favorite ? 'currentColor' : 'none'}
+                      stroke="currentColor"
+                      strokeWidth="1.5"
+                      className="h-5 w-5"
+                      aria-hidden="true"
+                    >
+                      <path
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        d="M21 8.25c0-2.485-2.099-4.5-4.688-4.5-1.935 0-3.597 1.126-4.312 2.733-.715-1.607-2.377-2.733-4.313-2.733C5.1 3.75 3 5.765 3 8.25c0 7.22 9 12 9 12s9-4.78 9-12Z"
+                      />
+                    </svg>
+                  </motion.span>
                 </button>
               </div>
               {favoriteError && <p className="mt-2 text-xs text-rose-600">{favoriteError}</p>}
@@ -497,12 +502,11 @@ function PropertyDetailPage() {
           )}
 
           {evaluating && (
-            <div className="mt-4 space-y-2" aria-live="polite">
-              <p className="text-xs text-ink-500">正在生成评估（首次约 10 秒，之后走缓存）…</p>
-              <div className="animate-pulse space-y-2">
-                <div className="h-3 w-full rounded bg-ink-100" />
-                <div className="h-3 w-4/5 rounded bg-ink-100" />
-                <div className="h-3 w-3/5 rounded bg-ink-100" />
+            <div className="mt-4 flex items-center gap-4" aria-live="polite">
+              <SearchLoader className="h-16 w-20 shrink-0" />
+              <div className="min-w-0">
+                <p className="text-xs font-medium text-ink-600">正在查找资料并生成评估…</p>
+                <p className="mt-1 text-[11px] text-ink-400">首次约 10 秒，之后走缓存</p>
               </div>
             </div>
           )}
@@ -536,9 +540,6 @@ function PropertyDetailPage() {
 
           {insight.status === 'loading' && (
             <div className="mt-4 space-y-2">
-              <div className="rounded-xl bg-ink-50 px-4 py-3">
-                <ThinkingIndicator />
-              </div>
               {streamInsightText && (
                 <div className="rounded-xl bg-ink-50 px-4 py-3">
                   <p className="whitespace-pre-wrap text-sm leading-6 text-ink-600">
@@ -692,12 +693,12 @@ function PropertyDetailPage() {
         })()}
       </main>
 
-      {/* 房源问答浮动按钮 + 抽屉 */}
+      {/* 房源问答浮动按钮 + 对话框 */}
       <button
         type="button"
         onClick={() => setChatOpen(true)}
         aria-label="打开房源问答"
-        className="shine fixed bottom-6 right-6 z-40 flex items-center gap-2 overflow-hidden rounded-full bg-brand-gradient px-5 py-3 text-sm font-medium text-white shadow-glow-lg transition duration-200 hover:-translate-y-0.5 hover:brightness-110"
+        className="shine fixed bottom-6 left-1/2 z-40 flex -translate-x-1/2 items-center gap-2 overflow-hidden rounded-full bg-brand-gradient px-6 py-3.5 text-sm font-medium text-white shadow-glow-lg transition duration-200 hover:-translate-y-1 hover:brightness-110"
       >
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" className="h-4 w-4" aria-hidden="true">
           <path
@@ -706,7 +707,7 @@ function PropertyDetailPage() {
             d="M8.625 12a.375.375 0 1 1-.75 0 .375.375 0 0 1 .75 0Zm0 0H8.25m4.125 0a.375.375 0 1 1-.75 0 .375.375 0 0 1 .75 0Zm0 0H12m4.125 0a.375.375 0 1 1-.75 0 .375.375 0 0 1 .75 0Zm0 0h-.375M21 12c0 4.556-4.03 8.25-9 8.25a9.764 9.764 0 0 1-2.555-.337A5.972 5.972 0 0 1 5.41 20.97a5.969 5.969 0 0 1-.474-.065 4.48 4.48 0 0 0 .978-2.025c.09-.457-.133-.901-.467-1.226C3.93 16.178 3 14.189 3 12c0-4.556 4.03-8.25 9-8.25s9 3.694 9 8.25Z"
           />
         </svg>
-        房源问答
+        <span>AI 房源问答</span>
       </button>
 
       <ChatDrawer
@@ -722,8 +723,16 @@ function PropertyDetailPage() {
 
 /** 顶部面包屑：返回工作台 + 品牌 */
 function PageHeader({ backTo, lastCity }) {
+  const { isDark } = useThemePreference()
   return (
-    <header className="sticky top-0 z-30 border-b border-white/[0.06] bg-surface-deep/70 backdrop-blur-xl">
+    <header
+      className={[
+        'sticky top-0 z-30 backdrop-blur-xl',
+        isDark
+          ? 'border-b border-white/[0.06] bg-surface-deep/70'
+          : 'border-b border-ink-200/80 bg-ink-100 shadow-card',
+      ].join(' ')}
+    >
       <div className="mx-auto flex h-14 max-w-7xl items-center justify-between gap-3 px-4 sm:px-6">
         <nav className="flex min-w-0 items-center gap-2 text-sm" aria-label="面包屑">
           <Link

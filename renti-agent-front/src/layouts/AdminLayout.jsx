@@ -41,6 +41,7 @@ const NAV_GROUPS = [
     items: [
       { to: '/admin/vector-store', label: '向量库 Qdrant', icon: 'M12 3l8 4.5v9L12 21l-8-4.5v-9L12 3zm0 9v9m0-9L4 7.5M12 12l8-4.5' },
       { to: '/admin/graph-store', label: '图谱 Neo4j', icon: 'M6 18a2 2 0 100-4 2 2 0 000 4zm12-8a2 2 0 100-4 2 2 0 000 4zm0 10a2 2 0 100-4 2 2 0 000 4zM7.5 14.5l9-6m-9 7l9 2' },
+      { to: '/admin/rag-config', label: 'RAG 配置', icon: 'M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065zM15 12a3 3 0 11-6 0 3 3 0 016 0z' },
     ],
   },
   {
@@ -73,6 +74,7 @@ function SidebarContent({ onNavigate }) {
   const admin = useAdminAuthStore((state) => state.admin)
   const logout = useAdminAuthStore((state) => state.logout)
   const navigate = useNavigate()
+  const { isDark } = useThemePreference()
 
   const handleLogout = async () => {
     await logout()
@@ -86,7 +88,7 @@ function SidebarContent({ onNavigate }) {
           R
         </span>
         <div className="min-w-0">
-          <p className="font-display text-sm font-semibold text-white">Renti Agent</p>
+          <p className={['font-display text-sm font-semibold', isDark ? 'text-white' : 'text-ink-900'].join(' ')}>Renti Agent</p>
           <p className="font-mono text-[11px] uppercase tracking-wider text-ink-400">Admin Console</p>
         </div>
       </div>
@@ -108,8 +110,12 @@ function SidebarContent({ onNavigate }) {
                       [
                         'relative flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm transition-colors',
                         isActive
-                          ? 'bg-white/[0.07] font-medium text-white before:absolute before:inset-y-1.5 before:left-0 before:w-1 before:rounded-full before:bg-brand-gradient'
-                          : 'text-ink-500 hover:bg-white/[0.05] hover:text-white',
+                          ? isDark
+                            ? 'bg-white/[0.07] font-medium text-white before:absolute before:inset-y-1.5 before:left-0 before:w-1 before:rounded-full before:bg-brand-gradient'
+                            : 'bg-brand-500/10 font-medium text-brand-700 before:absolute before:inset-y-1.5 before:left-0 before:w-1 before:rounded-full before:bg-brand-gradient'
+                          : isDark
+                            ? 'text-ink-500 hover:bg-white/[0.05] hover:text-white'
+                            : 'text-ink-600 hover:bg-ink-100 hover:text-ink-900',
                       ].join(' ')
                     }
                   >
@@ -123,10 +129,10 @@ function SidebarContent({ onNavigate }) {
         ))}
       </nav>
 
-      <div className="border-t border-white/[0.08] px-4 py-4">
+      <div className={['border-t px-4 py-4', isDark ? 'border-white/[0.08]' : 'border-ink-100'].join(' ')}>
         <div className="flex items-center justify-between gap-2">
           <div className="min-w-0">
-            <p className="truncate text-sm font-medium text-white">
+            <p className={['truncate text-sm font-medium', isDark ? 'text-white' : 'text-ink-900'].join(' ')}>
               {admin?.username ?? admin?.displayName ?? admin?.email ?? '管理员'}
             </p>
             <p className="text-[11px] text-ink-400">已登录</p>
@@ -134,7 +140,10 @@ function SidebarContent({ onNavigate }) {
           <button
             type="button"
             onClick={handleLogout}
-            className="shrink-0 rounded-full px-3 py-1.5 text-xs text-ink-500 ring-1 ring-inset ring-white/15 transition hover:bg-white/10 hover:text-white"
+            className={[
+              'shrink-0 rounded-full px-3 py-1.5 text-xs text-ink-500 ring-1 ring-inset transition',
+              isDark ? 'ring-white/15 hover:bg-white/10 hover:text-white' : 'ring-ink-200 hover:bg-ink-100 hover:text-ink-900',
+            ].join(' ')}
           >
             退出
           </button>
@@ -171,7 +180,12 @@ function AdminLayout() {
   return (
     <div className="flex min-h-screen bg-ink-50">
       {/* 桌面侧边栏 */}
-      <aside className="fixed inset-y-0 left-0 z-30 hidden w-60 border-r border-white/[0.06] bg-surface-deep lg:block">
+      <aside
+        className={[
+          'fixed inset-y-0 left-0 z-30 hidden w-60 border-r lg:block',
+          isDark ? 'border-white/[0.06] bg-surface-deep' : 'border-ink-200/70 bg-surface shadow-card',
+        ].join(' ')}
+      >
         <SidebarContent />
       </aside>
 
@@ -179,7 +193,12 @@ function AdminLayout() {
       {drawerOpen && (
         <div className="fixed inset-0 z-40 lg:hidden" role="dialog" aria-modal="true" aria-label="管理导航">
           <div className="absolute inset-0 bg-black/70 backdrop-blur-sm animate-fade-in" onClick={() => setDrawerOpen(false)} />
-          <aside className="absolute inset-y-0 left-0 w-60 bg-surface-deep shadow-float ring-1 ring-white/10">
+          <aside
+            className={[
+              'absolute inset-y-0 left-0 w-60 shadow-float ring-1',
+              isDark ? 'bg-surface-deep ring-white/10' : 'bg-surface ring-ink-200/70',
+            ].join(' ')}
+          >
             <SidebarContent onNavigate={() => setDrawerOpen(false)} />
           </aside>
         </div>
@@ -211,7 +230,7 @@ function AdminLayout() {
           <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={toggleTheme}
+              onClick={(event) => toggleTheme(event.clientX, event.clientY)}
               aria-label={themeLabel}
               title={themeLabel}
               className={[

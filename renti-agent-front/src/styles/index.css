@@ -34,6 +34,40 @@
   src: url('/fonts/jetbrains-mono-var.woff2') format('woff2');
 }
 
+/* 主题切换期间禁用元素过渡，避免主题变量一变颜色二次闪变 */
+html.vt-switching *,
+html.vt-switching *::before,
+html.vt-switching *::after {
+  transition: none !important;
+}
+
+/* 主题切换：从点击位置柔和环形扩散（mask 径向渐变，边缘羽化，避免硬边银线） */
+::view-transition-old(root) {
+  animation: none;
+}
+
+::view-transition-new(root) {
+  mask-image: radial-gradient(
+    circle at var(--vt-origin-x, 50%) var(--vt-origin-y, 50%),
+    black 0%,
+    black 55%,
+    transparent 70%
+  );
+  mask-repeat: no-repeat;
+  /* 基础值 + forwards 保持最终 mask 覆盖全屏，否则动画结束回退到 auto(100%) 会露出旧主题角落 */
+  mask-size: 300% 300%;
+  animation: vt-reveal 1500ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes vt-reveal {
+  from {
+    mask-size: 0% 0%;
+  }
+  to {
+    mask-size: 300% 300%;
+  }
+}
+
 @layer base {
   html {
     --color-brand-50: 21 32 64;
@@ -320,6 +354,16 @@
     animation: pulse-glow 3.2s ease-in-out infinite;
   }
 
+  .animate-bounce-up {
+    animation: bounce-up 1.2s ease-in-out infinite;
+  }
+
+  /* 打字机逐字跳跃：配合首页命令条逐字符渲染 */
+  .char-jump {
+    display: inline-block;
+    animation: char-jump 0.3s cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+
   /* 打字机光标 */
   .type-caret::after {
     content: '';
@@ -531,6 +575,73 @@
   }
 }
 
+@keyframes bounce-up {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  30% {
+    transform: translateY(-9px);
+  }
+  55% {
+    transform: translateY(0);
+  }
+  70% {
+    transform: translateY(-4px);
+  }
+  85% {
+    transform: translateY(0);
+  }
+}
+
+@keyframes char-jump {
+  0% {
+    transform: translateY(0.5em);
+    opacity: 0;
+  }
+  55% {
+    transform: translateY(-0.16em);
+    opacity: 1;
+  }
+  100% {
+    transform: translateY(0);
+    opacity: 1;
+  }
+}
+
+/* AI 查找资料加载动画：放大镜左右扫描 + 扫描线扫过 */
+.sl-glass {
+  transform: translate(40px, 30px);
+  animation: sl-sweep 2.2s ease-in-out infinite;
+}
+
+.sl-scan {
+  transform: translateY(0);
+  animation: sl-scanline 2.2s ease-in-out infinite;
+}
+
+@keyframes sl-sweep {
+  0%,
+  100% {
+    transform: translate(40px, 30px);
+  }
+  50% {
+    transform: translate(84px, 46px);
+  }
+}
+
+@keyframes sl-scanline {
+  0%,
+  100% {
+    opacity: 0.15;
+    transform: translateY(0);
+  }
+  50% {
+    opacity: 0.85;
+    transform: translateY(34px);
+  }
+}
+
 @keyframes caret-blink {
   0%,
   100% {
@@ -576,6 +687,10 @@
 
   .animate-float-slow,
   .animate-pulse-glow,
+  .animate-bounce-up,
+  .char-jump,
+  .sl-glass,
+  .sl-scan,
   .city-marquee-track,
   .map-target-ripple__wave,
   .type-caret::after {

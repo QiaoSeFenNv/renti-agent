@@ -139,10 +139,75 @@ public class GraphConfigService {
             m.put("database", conn.database());
             m.put("proxyUrl", conn.proxyUrl());
             m.put("apiKeyConfigured", !conn.password().isBlank());
+            m.put("apiKey", conn.password());
             m.put("insecureSkipVerify", conn.insecureSkipVerify());
             view.put(entry.getKey(), m);
         }
         return view;
+    }
+
+    /** PUT /api/admin/graph/neo4j/instances/{city}：新建或更新单个城市实例，其余实例保留 */
+    @Transactional
+    public Map<String, Object> updateInstance(String city, Map<String, Object> payload) {
+        var source = payload == null ? Map.<String, Object>of() : payload;
+        var current = systemIntegrationsConfigService.normalizedNeo4jSection();
+        var neo4j = new LinkedHashMap<String, Object>(current);
+        var instances = new LinkedHashMap<String, Object>();
+        if (current.get("instances") instanceof Map<?, ?> raw) {
+            for (var entry : raw.entrySet()) {
+                instances.put(String.valueOf(entry.getKey()), entry.getValue());
+            }
+        }
+        var existing = instances.get(city);
+        var existingMap = existing instanceof Map<?, ?> m
+                ? new LinkedHashMap<String, Object>((Map<String, Object>) m)
+                : new LinkedHashMap<String, Object>();
+        var cfg = new LinkedHashMap<String, Object>(existingMap);
+        cfg.put("url", text(source.get("url"), text(existingMap.get("url"), "")));
+        cfg.put("username", text(source.get("username"), text(existingMap.get("username"), "neo4j")));
+        cfg.put("database", text(source.get("database"), text(existingMap.get("database"), "neo4j")));
+        cfg.put("proxyUrl", text(source.get("proxyUrl"), text(existingMap.get("proxyUrl"), "")));
+        cfg.put("transport", choice(source.get("transport"), Set.of("auto", "bolt", "http"),
+                text(existingMap.get("transport"), "auto")));
+        cfg.put("insecureSkipVerify", Boolean.TRUE.equals(source.get("insecureSkipVerify"))
+                || Boolean.TRUE.equals(existingMap.get("insecureSkipVerify")));
+        var apiKey = text(source.get("apiKey"), "");
+        if (Boolean.TRUE.equals(source.get("clearApiKey"))) {
+            cfg.put("apiKey", "");
+        } else if (!apiKey.isEmpty()) {
+            cfg.put("apiKey", apiKey);
+        }
+        instances.put(city, cfg);
+        neo4j.put("instances", instances);
+        systemIntegrationsConfigService.mergeAndSave(Map.of("neo4j", neo4j));
+        log.info("Neo4j instance {} updated", city);
+
+        var body = publicPayload();
+        body.put("summary", "实例 " + city + " 配置已保存。");
+        return body;
+    }
+
+    /** DELETE /api/admin/graph/neo4j/instances/{city}：删除单个城市实例 */
+    @Transactional
+    public Map<String, Object> deleteInstance(String city) {
+        var current = systemIntegrationsConfigService.normalizedNeo4jSection();
+        var neo4j = new LinkedHashMap<String, Object>(current);
+        var instances = new LinkedHashMap<String, Object>();
+        if (current.get("instances") instanceof Map<?, ?> raw) {
+            for (var entry : raw.entrySet()) {
+                if (city != null && city.equals(String.valueOf(entry.getKey()))) {
+                    continue;
+                }
+                instances.put(String.valueOf(entry.getKey()), entry.getValue());
+            }
+        }
+        neo4j.put("instances", instances);
+        systemIntegrationsConfigService.mergeAndSave(Map.of("neo4j", neo4j));
+        log.info("Neo4j instance {} deleted", city);
+
+        var body = publicPayload();
+        body.put("summary", "实例 " + city + " 已删除。");
+        return body;
     }
 
     private void fallback(Map<String, Object> section, String key, String value) {

@@ -25,7 +25,7 @@ import {
   toNumber,
 } from '../features/workspace/utils.js'
 import useCityMap from '../hooks/useCityMap.js'
-import { getCityCenter, listEnabledCities, rememberCity } from '../features/city/entryCity.js'
+import { getCityCenter, listEnabledCityOptions, rememberCity } from '../features/city/entryCity.js'
 import { agentService, listingService, searchService } from '../services/searchService.js'
 import { userService } from '../services/userService.js'
 import { useAuthStore } from '../store/authStore.js'
@@ -298,7 +298,7 @@ function CityWorkspacePage() {
     setCitySwitcherOpen(next)
     setCitySearch('')
     if (next && switchableCities.length === 0) {
-      setSwitchableCities(await listEnabledCities())
+      setSwitchableCities(await listEnabledCityOptions())
     }
   }
 
@@ -1108,24 +1108,34 @@ function CityWorkspacePage() {
                     <p className="px-2.5 py-2 text-xs text-ink-400">正在加载…</p>
                   )}
                   {switchableCities
-                    .filter((name) => !citySearch.trim() || name.includes(citySearch.trim()))
-                    .map((name) => (
-                      <button
-                        key={name}
-                        type="button"
-                        onClick={() => switchCity(name)}
-                        className={[
-                          'block w-full rounded-lg px-2.5 py-1.5 text-left text-xs transition',
-                          name === city
-                            ? 'bg-brand-600 font-medium text-white'
-                            : 'text-ink-600 hover:bg-ink-100 hover:text-ink-900',
-                        ].join(' ')}
-                      >
-                        {name}
-                      </button>
-                    ))}
+                    .filter((item) => !citySearch.trim() || item.name.includes(citySearch.trim()))
+                    .map((item) => {
+                      const disabled = !isImportMode && item.status !== 'available'
+                      return (
+                        <button
+                          key={item.name}
+                          type="button"
+                          disabled={disabled}
+                          onClick={() => switchCity(item.name)}
+                          title={disabled ? '该城市数据源尚未接入，暂不可检索' : undefined}
+                          className={[
+                            'block w-full rounded-lg px-2.5 py-1.5 text-left text-xs transition',
+                            item.name === city
+                              ? 'bg-brand-600 font-medium text-white'
+                              : disabled
+                                ? 'cursor-not-allowed opacity-40 text-ink-400/70 hover:bg-transparent'
+                                : 'text-ink-600 hover:bg-ink-100 hover:text-ink-900',
+                          ].join(' ')}
+                        >
+                          <span className="block truncate">{item.name}</span>
+                          {disabled && (
+                            <span className="block truncate text-[10px] leading-4 text-ink-400/50">数据准备中 · 不可检索</span>
+                          )}
+                        </button>
+                      )
+                    })}
                   {switchableCities.length > 0 &&
-                    switchableCities.filter((name) => !citySearch.trim() || name.includes(citySearch.trim())).length === 0 && (
+                    switchableCities.filter((item) => !citySearch.trim() || item.name.includes(citySearch.trim())).length === 0 && (
                       <p className="px-2.5 py-2 text-xs text-ink-400">没有匹配的已开通城市</p>
                     )}
                 </div>

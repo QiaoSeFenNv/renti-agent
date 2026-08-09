@@ -1,4 +1,5 @@
 import Badge from '../../components/ui/Badge.jsx'
+import { motion } from 'framer-motion'
 import { formatDistance, formatPrice, imgSrc, verificationBadge } from './utils.js'
 
 /** 推荐房源卡片：图 + 标题 + 价格 + 元信息 + tags/score + 风险提示 + 收藏/详情 */
@@ -89,13 +90,22 @@ function RecommendationCard({ item, active = false, favorite = false, onSelect, 
                   : 'text-ink-300 hover:bg-white/[0.08] hover:text-rose-400',
               ].join(' ')}
             >
-              <svg viewBox="0 0 24 24" fill={favorite ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="1.5" className="h-4 w-4" aria-hidden="true">
-                <path
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  d="M21 8.25c0-2.485-2.099-4.5-4.688-4.5-1.935 0-3.597 1.126-4.312 2.733-.715-1.607-2.377-2.733-4.313-2.733C5.1 3.75 3 5.765 3 8.25c0 7.22 9 12 9 12s9-4.78 9-12Z"
-                />
-              </svg>
+              <motion.span
+                key={favorite ? 'filled' : 'outline'}
+                initial={{ scale: favorite ? 0.5 : 1 }}
+                animate={{ scale: 1 }}
+                transition={{ type: 'spring', stiffness: 500, damping: 18 }}
+                className="flex"
+                aria-hidden="true"
+              >
+                <svg viewBox="0 0 24 24" fill={favorite ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="1.5" className="h-4 w-4" aria-hidden="true">
+                  <path
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    d="M21 8.25c0-2.485-2.099-4.5-4.688-4.5-1.935 0-3.597 1.126-4.312 2.733-.715-1.607-2.377-2.733-4.313-2.733C5.1 3.75 3 5.765 3 8.25c0 7.22 9 12 9 12s9-4.78 9-12Z"
+                  />
+                </svg>
+              </motion.span>
             </button>
             </div>
           </div>

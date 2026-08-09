@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { AnimatePresence, motion, useReducedMotion } from 'framer-motion'
 
 import { imgSrc } from '../workspace/utils.js'
 
@@ -20,6 +21,7 @@ function GalleryPlaceholder({ text = '暂无图片' }) {
 
 /** 图集：主图大图 + 缩略图行；图片加载失败自动降级为占位 */
 function Gallery({ title, images = [] }) {
+  const reduce = useReducedMotion()
   const [index, setIndex] = useState(0)
   const [failed, setFailed] = useState({})
 
@@ -35,16 +37,31 @@ function Gallery({ title, images = [] }) {
   return (
     <section aria-label="房源图集">
       <div className="relative aspect-[16/10] overflow-hidden rounded-2xl bg-ink-100 shadow-card ring-1 ring-ink-100/60">
-        {activeOk ? (
-          <img
-            src={imgSrc(active)}
-            alt={`${title} 主图`}
-            className="h-full w-full object-cover"
-            onError={() => setFailed((prev) => ({ ...prev, [active]: true }))}
-          />
-        ) : (
-          <GalleryPlaceholder text={list.length > 0 ? '图片暂不可用，来源图片可能已过期' : '当前房源没有可展示的图片'} />
-        )}
+        <AnimatePresence initial={false}>
+          {activeOk ? (
+            <motion.img
+              key={active}
+              src={imgSrc(active)}
+              alt={`${title} 主图`}
+              className="absolute inset-0 h-full w-full object-cover"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: reduce ? 0 : 0.25, ease: [0.22, 1, 0.36, 1] }}
+              onError={() => setFailed((prev) => ({ ...prev, [active]: true }))}
+            />
+          ) : (
+            <motion.div
+              key="placeholder"
+              className="absolute inset-0"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              transition={{ duration: reduce ? 0 : 0.25, ease: [0.22, 1, 0.36, 1] }}
+            >
+              <GalleryPlaceholder text={list.length > 0 ? '图片暂不可用，来源图片可能已过期' : '当前房源没有可展示的图片'} />
+            </motion.div>
+          )}
+        </AnimatePresence>
         {list.length > 1 && (
           <span className="absolute bottom-3 right-3 rounded-full bg-surface-deep/75 px-2.5 py-1 text-xs font-medium text-white backdrop-blur">
             {index + 1} / {list.length}

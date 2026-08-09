@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link, NavLink, useNavigate } from 'react-router-dom'
+import { AnimatePresence, motion, useReducedMotion } from 'framer-motion'
 
 import { useThemePreference } from '../../hooks/useTheme.js'
 import { useAuthStore } from '../../store/authStore.js'
@@ -43,12 +44,18 @@ const NAV_ITEMS = [
 ]
 
 function ThemeToggleButton({ isDark, onToggle, className = '' }) {
+  const reduce = useReducedMotion()
   const label = isDark ? '切换到亮色主题' : '切换到暗色主题'
+  const iconTransition = { duration: 0.18, ease: [0.22, 1, 0.36, 1] }
+  // 减弱动效：只保留淡入淡出，去掉旋转/缩放
+  const iconFrom = reduce ? { opacity: 0 } : { opacity: 0, rotate: -90, scale: 0.6 }
+  const iconTo = reduce ? { opacity: 1 } : { opacity: 1, rotate: 0, scale: 1 }
+  const iconExit = reduce ? { opacity: 0 } : { opacity: 0, rotate: 90, scale: 0.6 }
 
   return (
     <button
       type="button"
-      onClick={onToggle}
+      onClick={(event) => onToggle(event.clientX, event.clientY)}
       aria-label={label}
       title={label}
       className={[
@@ -59,16 +66,38 @@ function ThemeToggleButton({ isDark, onToggle, className = '' }) {
         className,
       ].join(' ')}
     >
-      {isDark ? (
-        <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-          <circle cx="12" cy="12" r="4.5" />
-          <path d="M12 2.75v2M12 19.25v2M4.42 4.42l1.42 1.42M18.16 18.16l1.42 1.42M2.75 12h2M19.25 12h2M4.42 19.58l1.42-1.42M18.16 5.84l1.42-1.42" />
-        </svg>
-      ) : (
-        <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-          <path d="M20.25 14.2A8.25 8.25 0 0 1 9.8 3.75 8.25 8.25 0 1 0 20.25 14.2Z" />
-        </svg>
-      )}
+      <span className="relative flex h-4 w-4 items-center justify-center" aria-hidden="true">
+        <AnimatePresence initial={false}>
+          {isDark ? (
+            <motion.span
+              key="sun"
+              initial={iconFrom}
+              animate={iconTo}
+              exit={iconExit}
+              transition={iconTransition}
+              className="absolute inset-0 flex items-center justify-center"
+            >
+              <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <circle cx="12" cy="12" r="4.5" />
+                <path d="M12 2.75v2M12 19.25v2M4.42 4.42l1.42 1.42M18.16 18.16l1.42 1.42M2.75 12h2M19.25 12h2M4.42 19.58l1.42-1.42M18.16 5.84l1.42-1.42" />
+              </svg>
+            </motion.span>
+          ) : (
+            <motion.span
+              key="moon"
+              initial={iconFrom}
+              animate={iconTo}
+              exit={iconExit}
+              transition={iconTransition}
+              className="absolute inset-0 flex items-center justify-center"
+            >
+              <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M20.25 14.2A8.25 8.25 0 0 1 9.8 3.75 8.25 8.25 0 1 0 20.25 14.2Z" />
+              </svg>
+            </motion.span>
+          )}
+        </AnimatePresence>
+      </span>
     </button>
   )
 }
@@ -159,7 +188,9 @@ function SiteHeader() {
 
         <div className="flex items-center gap-2">
           <ThemeToggleButton isDark={isDark} onToggle={toggleTheme} />
-          {status === 'authenticated' && user ? (
+          {status === 'loading' || status === 'idle' ? (
+            <span className="h-9 w-9 animate-pulse rounded-full bg-white/10" aria-hidden="true" />
+          ) : status === 'authenticated' && user ? (
             <div className="relative" ref={menuRef}>
               <button
                 type="button"

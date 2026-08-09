@@ -1,6 +1,7 @@
 package com.renti.agent.modules.rag.application;
 
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
@@ -42,8 +43,11 @@ public class RagConfigService {
     @Transactional
     public Map<String, Object> updatePayload(Map<String, Object> payload) {
         var source = payload == null ? Map.<String, Object>of() : payload;
-        var provider = String.valueOf(source.get("embeddingProvider") == null
-                ? "auto" : source.get("embeddingProvider")).strip().toLowerCase();
+        var current = systemIntegrationsConfigService.normalizedRagSection();
+        // 未传 embeddingProvider 时保留现值，避免部分更新（如只改 Qdrant 字段）误重置
+        var provider = source.get("embeddingProvider") == null
+                ? text(current.get("embeddingProvider"), "auto")
+                : String.valueOf(source.get("embeddingProvider")).strip().toLowerCase();
         if (!ALLOWED_EMBEDDING_PROVIDERS.contains(provider)) {
             var error = new LinkedHashMap<String, Object>();
             error.put("ok", false);
@@ -52,35 +56,39 @@ public class RagConfigService {
             return error;
         }
 
-        var current = systemIntegrationsConfigService.normalizedRagSection();
         var rag = new LinkedHashMap<String, Object>(current);
-        rag.put("qdrantUrl", text(source.get("qdrantUrl"), text(current.get("qdrantUrl"), "")));
-        rag.put("qdrantCollection", text(source.get("qdrantCollection"),
-                text(current.get("qdrantCollection"), SystemIntegrationsConfigService.DEFAULT_QDRANT_COLLECTION)));
-        rag.put("proxyUrl", text(source.get("proxyUrl"), ""));
-        rag.put("embeddingProvider", provider);
-        rag.put("deepseekBaseUrl", text(source.get("deepseekBaseUrl"),
-                SystemIntegrationsConfigService.DEFAULT_DEEPSEEK_BASE_URL));
-        rag.put("deepseekEmbeddingModel", text(source.get("deepseekEmbeddingModel"), ""));
-        rag.put("embeddingBaseUrl", text(source.get("embeddingBaseUrl"), ""));
-        rag.put("embeddingModel", text(source.get("embeddingModel"), ""));
-        rag.put("jinaUrl", text(source.get("jinaUrl"), SystemIntegrationsConfigService.DEFAULT_JINA_URL));
-        rag.put("jinaModel", text(source.get("jinaModel"), SystemIntegrationsConfigService.DEFAULT_JINA_MODEL));
-        rag.put("localEmbeddingDimensions", boundedInt(source.get("localEmbeddingDimensions"), 384, 32, 4096));
-        rag.put("mqeEnabled", Boolean.TRUE.equals(source.get("mqeEnabled")));
-        rag.put("mqeQueryCount", boundedInt(source.get("mqeQueryCount"), 3, 1, 8));
-        rag.put("hydeEnabled", Boolean.TRUE.equals(source.get("hydeEnabled")));
-        rag.put("candidatePoolMultiplier", boundedInt(source.get("candidatePoolMultiplier"), 4, 1, 10));
-        rag.put("queryExpansionProvider", choice(source.get("queryExpansionProvider"), Set.of("local", "llm"), "local"));
-        rag.put("llmRerankEnabled", Boolean.TRUE.equals(source.get("llmRerankEnabled")));
-        rag.put("llmRerankTopN", boundedInt(source.get("llmRerankTopN"), 12, 3, 30));
+        // 只覆盖本次提交的字段，未提交的保留现值（避免各页面部分保存互相覆盖）
+        if (source.containsKey("qdrantUrl")) rag.put("qdrantUrl", text(source.get("qdrantUrl"), ""));
+        if (source.containsKey("qdrantCollection")) rag.put("qdrantCollection", text(source.get("qdrantCollection"), SystemIntegrationsConfigService.DEFAULT_QDRANT_COLLECTION));
+        if (source.containsKey("proxyUrl")) rag.put("proxyUrl", text(source.get("proxyUrl"), ""));
+        if (source.containsKey("embeddingProvider")) rag.put("embeddingProvider", provider);
+        if (source.containsKey("deepseekBaseUrl")) rag.put("deepseekBaseUrl", text(source.get("deepseekBaseUrl"), SystemIntegrationsConfigService.DEFAULT_DEEPSEEK_BASE_URL));
+        if (source.containsKey("deepseekEmbeddingModel")) rag.put("deepseekEmbeddingModel", text(source.get("deepseekEmbeddingModel"), ""));
+        if (source.containsKey("embeddingBaseUrl")) rag.put("embeddingBaseUrl", text(source.get("embeddingBaseUrl"), ""));
+        if (source.containsKey("embeddingModel")) rag.put("embeddingModel", text(source.get("embeddingModel"), ""));
+        if (source.containsKey("jinaUrl")) rag.put("jinaUrl", text(source.get("jinaUrl"), SystemIntegrationsConfigService.DEFAULT_JINA_URL));
+        if (source.containsKey("jinaModel")) rag.put("jinaModel", text(source.get("jinaModel"), SystemIntegrationsConfigService.DEFAULT_JINA_MODEL));
+        if (source.containsKey("localEmbeddingDimensions")) rag.put("localEmbeddingDimensions", boundedInt(source.get("localEmbeddingDimensions"), 384, 32, 4096));
+        if (source.containsKey("mqeEnabled")) rag.put("mqeEnabled", Boolean.TRUE.equals(source.get("mqeEnabled")));
+        if (source.containsKey("mqeQueryCount")) rag.put("mqeQueryCount", boundedInt(source.get("mqeQueryCount"), 3, 1, 8));
+        if (source.containsKey("hydeEnabled")) rag.put("hydeEnabled", Boolean.TRUE.equals(source.get("hydeEnabled")));
+        if (source.containsKey("candidatePoolMultiplier")) rag.put("candidatePoolMultiplier", boundedInt(source.get("candidatePoolMultiplier"), 4, 1, 10));
+        if (source.containsKey("queryExpansionProvider")) rag.put("queryExpansionProvider", choice(source.get("queryExpansionProvider"), Set.of("llm"), "llm"));
+        if (source.containsKey("llmRerankEnabled")) rag.put("llmRerankEnabled", Boolean.TRUE.equals(source.get("llmRerankEnabled")));
+        if (source.containsKey("llmRerankTopN")) rag.put("llmRerankTopN", boundedInt(source.get("llmRerankTopN"), 12, 3, 30));
+        if (source.containsKey("rerankUrl")) rag.put("rerankUrl", text(source.get("rerankUrl"), ""));
+        if (source.containsKey("rerankModel")) rag.put("rerankModel", text(source.get("rerankModel"), "jina-reranker-m0"));
+        if (source.containsKey("embeddingChainOrder")) rag.put("embeddingChainOrder", text(source.get("embeddingChainOrder"), "jina,openai"));
+        if (source.containsKey("embeddingProviders")) rag.put("embeddingProviders", source.get("embeddingProviders"));
+        if (source.containsKey("rerankProviders")) rag.put("rerankProviders", source.get("rerankProviders"));
 
         // 敏感 key：显式 clearXxx=true 清空，提交非空值覆盖，否则保留现值
         for (var pair : new String[][]{
                 {"qdrantApiKey", "clearQdrantApiKey"},
                 {"deepseekApiKey", "clearDeepseekApiKey"},
                 {"embeddingApiKey", "clearEmbeddingApiKey"},
-                {"jinaApiKey", "clearJinaApiKey"}}) {
+                {"jinaApiKey", "clearJinaApiKey"},
+                {"rerankApiKey", "clearRerankApiKey"}}) {
             var secret = text(source.get(pair[0]), "");
             if (Boolean.TRUE.equals(source.get(pair[1]))) {
                 rag.put(pair[0], "");
@@ -197,9 +205,16 @@ public class RagConfigService {
         body.put("mqeQueryCount", boundedInt(rag.get("mqeQueryCount"), 3, 1, 8));
         body.put("hydeEnabled", Boolean.TRUE.equals(rag.get("hydeEnabled")));
         body.put("candidatePoolMultiplier", boundedInt(rag.get("candidatePoolMultiplier"), 4, 1, 10));
-        body.put("queryExpansionProvider", text(rag.get("queryExpansionProvider"), "local"));
+        body.put("queryExpansionProvider", text(rag.get("queryExpansionProvider"), "llm"));
         body.put("llmRerankEnabled", Boolean.TRUE.equals(rag.get("llmRerankEnabled")));
         body.put("llmRerankTopN", boundedInt(rag.get("llmRerankTopN"), 12, 3, 30));
+        body.put("rerankUrl", text(rag.get("rerankUrl"), ""));
+        body.put("rerankModel", text(rag.get("rerankModel"), "jina-reranker-m0"));
+        body.put("embeddingChainOrder", text(rag.get("embeddingChainOrder"), "jina,openai"));
+        body.put("embeddingProviders", rag.get("embeddingProviders") == null ? List.of() : rag.get("embeddingProviders"));
+        body.put("rerankProviders", rag.get("rerankProviders") == null ? List.of() : rag.get("rerankProviders"));
+        body.put("rerankApiKeyConfigured", !text(rag.get("rerankApiKey"), "").isEmpty());
+        body.put("rerankApiKey", text(rag.get("rerankApiKey"), ""));
         body.put("embeddingConfigured", embeddingConfigured(rag));
         body.put("embeddingAvailable", embeddingAvailable(rag));
         body.put("qdrantUrl", text(rag.get("qdrantUrl"), ""));

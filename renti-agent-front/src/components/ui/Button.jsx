@@ -26,18 +26,20 @@ function Button({
 }) {
   const variants = {
     primary: [
-      'bg-brand-600 text-white shadow-sm',
-      'hover:bg-brand-500 hover:-translate-y-px active:translate-y-0 active:bg-brand-700',
+      'bg-brand-gradient text-white shadow-sm',
+      'hover:-translate-y-0.5 hover:shadow-glow hover:brightness-110',
+      'active:translate-y-0 active:brightness-95 active:shadow-none',
     ].join(' '),
     secondary: [
-      'bg-surface text-ink-700 ring-1 ring-inset ring-ink-200/80',
-      'hover:bg-ink-100 hover:text-ink-900 hover:ring-ink-300/80',
-      'active:bg-ink-200/60',
+      'bg-surface text-ink-700 shadow-sm ring-1 ring-inset ring-ink-200/80',
+      'hover:-translate-y-0.5 hover:bg-ink-100 hover:text-ink-900 hover:ring-ink-300/80',
+      'active:translate-y-0 active:bg-ink-200/60 active:shadow-none',
     ].join(' '),
-    ghost: 'text-ink-500 hover:bg-ink-100 hover:text-ink-800',
+    ghost: 'text-ink-500 hover:bg-ink-100 hover:text-ink-800 active:bg-ink-200/70',
     danger: [
       'bg-rose-600 text-white shadow-sm',
-      'hover:bg-rose-500 hover:-translate-y-px active:translate-y-0',
+      'hover:-translate-y-0.5 hover:bg-rose-500 hover:shadow-glow',
+      'active:translate-y-0 active:bg-rose-700 active:shadow-none',
     ].join(' '),
     dark: 'bg-ink-950 text-surface-deep hover:bg-white active:bg-ink-800',
   }

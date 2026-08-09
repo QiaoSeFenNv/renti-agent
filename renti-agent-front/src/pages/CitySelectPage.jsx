@@ -83,10 +83,14 @@ function CitySelectPage() {
     loadCities()
   }, [loadCities])
 
-  const isEnabled = (city) => city?.enabled ?? city?.status === 'available'
+  /** 是否可选择：平台模式只允许已接入数据源的城市（status=available）；导入模式全部已开通城市可选 */
+  const isSelectable = (city) => {
+    if (mode === 'user_import') return Boolean(city?.enabled ?? city?.status === 'available')
+    return city?.status === 'available'
+  }
 
   const handleSelectCity = (city) => {
-    if (!isEnabled(city)) return
+    if (!isSelectable(city)) return
     localStorage.setItem('renti.lastCity', city.name)
     localStorage.setItem('renti.workspaceMode', mode)
     navigate(`/city/${encodeURIComponent(city.name)}?mode=${mode}`)
@@ -188,14 +192,14 @@ function CitySelectPage() {
           ) : (
             <ul className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
               {cities.map((city) => {
-                const enabled = isEnabled(city)
+                const enabled = isSelectable(city)
                 return (
                   <li key={city.name}>
                     <button
                       type="button"
                       onClick={() => handleSelectCity(city)}
                       disabled={!enabled}
-                      aria-label={enabled ? `进入${city.name}工作台` : `${city.name} 即将开放`}
+                      aria-label={enabled ? `进入${city.name}工作台` : `${city.name} 数据准备中`}
                       className={[
                         'relative w-full rounded-2xl bg-white/[0.04] p-4 text-left ring-1 transition duration-300',
                         enabled
@@ -205,7 +209,7 @@ function CitySelectPage() {
                     >
                       {!enabled && (
                         <span className="absolute right-3 top-3">
-                          <Badge tone="warning">即将开放</Badge>
+                          <Badge tone="warning">{city.status === 'data_pending' ? '数据准备中' : '暂未开放'}</Badge>
                         </span>
                       )}
                       <p className={['text-base font-semibold', enabled ? 'text-ink-900' : 'text-ink-500'].join(' ')}>

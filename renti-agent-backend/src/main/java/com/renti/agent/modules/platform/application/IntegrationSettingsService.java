@@ -2,6 +2,7 @@ package com.renti.agent.modules.platform.application;
 
 import java.time.OffsetDateTime;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -42,8 +43,12 @@ public class IntegrationSettingsService {
             String qdrantUrl, String qdrantApiKey, String qdrantCollection,
             String jinaUrl, String jinaApiKey, String jinaModel,
             String embeddingProvider, int localEmbeddingDimensions,
+            String embeddingBaseUrl, String embeddingModel, String embeddingApiKey,
             int candidatePoolMultiplier, boolean mqeEnabled, int mqeQueryCount, boolean hydeEnabled,
             boolean llmRerankEnabled, int llmRerankTopN, String queryExpansionProvider,
+            String rerankUrl, String rerankApiKey, String rerankModel,
+            String embeddingChainOrder,
+            List<?> embeddingProviders, List<?> rerankProviders,
             String proxyUrl, double timeoutSeconds) {
     }
 
@@ -129,13 +134,22 @@ public class IntegrationSettingsService {
                 str(section, "jinaModel", properties.jina().model()),
                 str(section, "embeddingProvider", "auto"),
                 (int) num(section, "localEmbeddingDimensions", 384),
+                str(section, "embeddingBaseUrl", ""),
+                str(section, "embeddingModel", ""),
+                str(section, "embeddingApiKey", ""),
                 (int) num(section, "candidatePoolMultiplier", 4),
                 bool(section, "mqeEnabled", false),
                 (int) num(section, "mqeQueryCount", 3),
                 bool(section, "hydeEnabled", false),
                 bool(section, "llmRerankEnabled", false),
                 (int) num(section, "llmRerankTopN", 12),
-                str(section, "queryExpansionProvider", "local"),
+                str(section, "queryExpansionProvider", "llm"),
+                str(section, "rerankUrl", ""),
+                str(section, "rerankApiKey", ""),
+                str(section, "rerankModel", "jina-reranker-m0"),
+                str(section, "embeddingChainOrder", "jina,openai"),
+                list(section, "embeddingProviders"),
+                list(section, "rerankProviders"),
                 str(section, "proxyUrl", ""),
                 num(section, "timeoutSeconds", 15.0));
     }
@@ -283,6 +297,11 @@ public class IntegrationSettingsService {
             return text.trim();
         }
         return fallback == null ? "" : fallback;
+    }
+
+    /** 读取配置里的列表字段（如 embeddingProviders / rerankProviders） */
+    private List<?> list(Map<String, Object> section, String key) {
+        return section.get(key) instanceof List<?> list ? list : List.of();
     }
 
     private double num(Map<String, Object> section, String key, double fallback) {

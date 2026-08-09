@@ -3,7 +3,8 @@ import { useState } from 'react'
 import Badge from '../../components/ui/Badge.jsx'
 import Button from '../../components/ui/Button.jsx'
 import { Card, CardBody, CardHeader } from '../../components/ui/Card.jsx'
-import { SelectField, TextField } from '../../components/ui/Input.jsx'
+import { TextField } from '../../components/ui/Input.jsx'
+import Modal from '../../components/ui/Modal.jsx'
 import { EmptyState, LoadingBlock } from '../../components/ui/Feedback.jsx'
 import CitySelect from '../../features/admin/components/CitySelect.jsx'
 import { FilterInput, FilterSelect } from '../../features/admin/components/FilterBar.jsx'
@@ -49,16 +50,9 @@ function StatusSection() {
   )
 }
 
-/* ---------------- RAG 配置表单 ---------------- */
+/* ---------------- Qdrant 连接配置 ---------------- */
 
-const SECRET_FIELDS = [
-  { key: 'qdrantApiKey', clearKey: 'clearQdrantApiKey', configuredKey: 'qdrantConfigured', label: 'Qdrant API Key' },
-  { key: 'jinaApiKey', clearKey: 'clearJinaApiKey', configuredKey: 'jinaApiKeyConfigured', label: 'Jina API Key' },
-  { key: 'embeddingApiKey', clearKey: 'clearEmbeddingApiKey', configuredKey: 'embeddingApiKeyConfigured', label: '通用嵌入 API Key' },
-  { key: 'deepseekApiKey', clearKey: 'clearDeepseekApiKey', configuredKey: 'deepseekApiKeyConfigured', label: 'DeepSeek API Key' },
-]
-
-function RagConfigSection({ onFlash }) {
+function QdrantConfigSection({ onFlash }) {
   const { loading, error, data, reload } = useAsyncData(() => adminService.getRagConfig(), [])
   const [draft, setDraft] = useState(null)
   const [saving, setSaving] = useState(false)
@@ -66,35 +60,13 @@ function RagConfigSection({ onFlash }) {
 
   const config = data ?? {}
 
-  // 首次数据到达后初始化 draft
   if (!loading && !error && data && draft === null) {
     setDraft({
-      embeddingProvider: read(config, 'embeddingProvider', 'auto'),
       qdrantUrl: read(config, 'qdrantUrl', ''),
       qdrantCollection: read(config, 'qdrantCollection', 'renti_listings_v2'),
       proxyUrl: read(config, 'proxyUrl', ''),
-      jinaUrl: read(config, 'jinaUrl', 'https://api.jina.ai/v1'),
-      jinaModel: read(config, 'jinaModel', 'jina-embeddings-v3'),
-      embeddingBaseUrl: read(config, 'embeddingBaseUrl', ''),
-      embeddingModel: read(config, 'embeddingModel', ''),
-      deepseekBaseUrl: read(config, 'deepseekBaseUrl', ''),
-      deepseekEmbeddingModel: read(config, 'deepseekEmbeddingModel', ''),
-      localEmbeddingDimensions: read(config, 'localEmbeddingDimensions', 384),
-      mqeEnabled: Boolean(read(config, 'mqeEnabled')),
-      mqeQueryCount: read(config, 'mqeQueryCount', 3),
-      hydeEnabled: Boolean(read(config, 'hydeEnabled')),
-      candidatePoolMultiplier: read(config, 'candidatePoolMultiplier', 4),
-      queryExpansionProvider: read(config, 'queryExpansionProvider', 'local'),
-      llmRerankEnabled: Boolean(read(config, 'llmRerankEnabled')),
-      llmRerankTopN: read(config, 'llmRerankTopN', 12),
       qdrantApiKey: read(config, 'qdrantApiKey', ''),
       clearQdrantApiKey: false,
-      jinaApiKey: read(config, 'jinaApiKey', ''),
-      clearJinaApiKey: false,
-      embeddingApiKey: read(config, 'embeddingApiKey', ''),
-      clearEmbeddingApiKey: false,
-      deepseekApiKey: read(config, 'deepseekApiKey', ''),
-      clearDeepseekApiKey: false,
     })
   }
 
@@ -105,17 +77,15 @@ function RagConfigSection({ onFlash }) {
     setSaveError(null)
     try {
       await adminService.updateRagConfig({
-        ...draft,
-        localEmbeddingDimensions: Number(draft.localEmbeddingDimensions) || 384,
-        mqeQueryCount: Number(draft.mqeQueryCount) || 3,
-        candidatePoolMultiplier: Number(draft.candidatePoolMultiplier) || 4,
-        llmRerankTopN: Number(draft.llmRerankTopN) || 12,
+        qdrantUrl: draft.qdrantUrl,
+        qdrantCollection: draft.qdrantCollection,
+        proxyUrl: draft.proxyUrl,
+        qdrantApiKey: draft.qdrantApiKey,
+        clearQdrantApiKey: draft.clearQdrantApiKey,
       })
-      onFlash('RAG 配置已保存')
-      SECRET_FIELDS.forEach(({ key, clearKey }) => {
-        setField(key, '')
-        setField(clearKey, false)
-      })
+      onFlash('Qdrant 配置已保存')
+      setField('qdrantApiKey', '')
+      setField('clearQdrantApiKey', false)
       reload()
     } catch (err) {
       setSaveError(err)
@@ -127,170 +97,27 @@ function RagConfigSection({ onFlash }) {
   return (
     <Card>
       <CardHeader
-        title="RAG 配置"
-        description={`嵌入策略与 Qdrant 连接 · 当前生效：${read(config, 'effectiveEmbeddingProvider') ?? '—'}`}
+        title="向量库配置"
+        description="Qdrant 连接配置（生产环境通常由 .env 的 QDRANT_URL 等提供，数据库值优先）"
         actions={<Button size="sm" loading={saving} onClick={handleSave} disabled={!draft}>保存配置</Button>}
       />
-      <CardBody className="space-y-5">
-        {loading && <LoadingBlock text="正在加载 RAG 配置…" className="py-8" />}
+      <CardBody className="space-y-4">
+        {loading && <LoadingBlock text="正在加载 Qdrant 配置…" className="py-8" />}
         {error && <ErrorBar error={error} onRetry={reload} />}
         {saveError && <ErrorBar error={saveError} />}
-
         {draft && (
-          <>
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-              <TextField label="Qdrant URL" value={draft.qdrantUrl} onChange={(e) => setField('qdrantUrl', e.target.value)} />
-              <TextField label="Collection" value={draft.qdrantCollection} onChange={(e) => setField('qdrantCollection', e.target.value)} />
-              <SecretField
-                label="Qdrant API Key"
-                value={draft.qdrantApiKey}
-                onChange={(v) => setField('qdrantApiKey', v)}
-                configured={Boolean(read(config, 'qdrantConfigured'))}
-                clearChecked={draft.clearQdrantApiKey}
-                onClearChange={(v) => setField('clearQdrantApiKey', v)}
-              />
-              <TextField label="代理 URL（可选）" value={draft.proxyUrl} onChange={(e) => setField('proxyUrl', e.target.value)} />
-            </div>
-
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-              <SelectField label="嵌入 Provider" value={draft.embeddingProvider} onChange={(e) => setField('embeddingProvider', e.target.value)}>
-                <option value="auto">auto（自动选择）</option>
-                <option value="jina">jina</option>
-                <option value="openai">openai 兼容</option>
-                <option value="deepseek">deepseek</option>
-                <option value="local_hash">local_hash（本地）</option>
-              </SelectField>
-              <TextField
-                label="本地嵌入维度"
-                type="number"
-                min="32"
-                max="4096"
-                value={draft.localEmbeddingDimensions}
-                onChange={(e) => setField('localEmbeddingDimensions', e.target.value)}
-              />
-              <TextField label="Jina URL" value={draft.jinaUrl} onChange={(e) => setField('jinaUrl', e.target.value)} />
-              <TextField label="Jina 模型" value={draft.jinaModel} onChange={(e) => setField('jinaModel', e.target.value)} />
-              <SecretField
-                label="Jina API Key"
-                value={draft.jinaApiKey}
-                onChange={(v) => setField('jinaApiKey', v)}
-                configured={Boolean(read(config, 'jinaApiKeyConfigured'))}
-                clearChecked={draft.clearJinaApiKey}
-                onClearChange={(v) => setField('clearJinaApiKey', v)}
-              />
-            </div>
-
-            <details className="rounded-xl bg-ink-50 p-4">
-              <summary className="cursor-pointer text-sm font-medium text-ink-700">通用 / DeepSeek 嵌入（可选）</summary>
-              <div className="mt-3 grid grid-cols-1 gap-4 sm:grid-cols-2">
-                <TextField label="通用嵌入 Base URL" value={draft.embeddingBaseUrl} onChange={(e) => setField('embeddingBaseUrl', e.target.value)} />
-                <TextField label="通用嵌入模型" value={draft.embeddingModel} onChange={(e) => setField('embeddingModel', e.target.value)} />
-                <SecretField
-                  label="通用嵌入 API Key"
-                  value={draft.embeddingApiKey}
-                  onChange={(v) => setField('embeddingApiKey', v)}
-                  configured={Boolean(read(config, 'embeddingApiKeyConfigured'))}
-                  clearChecked={draft.clearEmbeddingApiKey}
-                  onClearChange={(v) => setField('clearEmbeddingApiKey', v)}
-                />
-                <TextField label="DeepSeek Base URL" value={draft.deepseekBaseUrl} onChange={(e) => setField('deepseekBaseUrl', e.target.value)} />
-                <TextField label="DeepSeek 嵌入模型" value={draft.deepseekEmbeddingModel} onChange={(e) => setField('deepseekEmbeddingModel', e.target.value)} />
-                <SecretField
-                  label="DeepSeek API Key"
-                  value={draft.deepseekApiKey}
-                  onChange={(v) => setField('deepseekApiKey', v)}
-                  configured={Boolean(read(config, 'deepseekApiKeyConfigured'))}
-                  clearChecked={draft.clearDeepseekApiKey}
-                  onClearChange={(v) => setField('clearDeepseekApiKey', v)}
-                />
-              </div>
-            </details>
-
-            <div className="rounded-xl bg-ink-50 p-4">
-              <p className="mb-3 text-sm font-medium text-ink-700">扩展检索策略</p>
-              <div className="flex flex-wrap items-end gap-x-6 gap-y-3">
-                <label className="flex items-center gap-2 text-sm text-ink-700">
-                  <input type="checkbox" className="h-4 w-4 rounded accent-brand-500" checked={draft.mqeEnabled} onChange={(e) => setField('mqeEnabled', e.target.checked)} />
-                  MQE 多查询扩展
-                </label>
-                <label className="block w-32">
-                  <span className="mb-1 block text-xs font-medium text-ink-500">MQE 查询数</span>
-                  <input type="number" min="1" max="8" className="h-9 w-full rounded-xl border-0 bg-black/30 px-3 text-sm ring-1 ring-inset ring-white/10 focus:ring-2 focus:ring-brand-500/80" value={draft.mqeQueryCount} onChange={(e) => setField('mqeQueryCount', e.target.value)} />
-                </label>
-                <label className="flex items-center gap-2 text-sm text-ink-700">
-                  <input type="checkbox" className="h-4 w-4 rounded accent-brand-500" checked={draft.hydeEnabled} onChange={(e) => setField('hydeEnabled', e.target.checked)} />
-                  HyDE 假设文档
-                </label>
-                <label className="block w-32">
-                  <span className="mb-1 block text-xs font-medium text-ink-500">候选池倍率</span>
-                  <input type="number" min="1" max="10" className="h-9 w-full rounded-xl border-0 bg-black/30 px-3 text-sm ring-1 ring-inset ring-white/10 focus:ring-2 focus:ring-brand-500/80" value={draft.candidatePoolMultiplier} onChange={(e) => setField('candidatePoolMultiplier', e.target.value)} />
-                </label>
-                <label className="block w-40">
-                  <span className="mb-1 block text-xs font-medium text-ink-500">扩展生成方式</span>
-                  <select className="h-9 w-full rounded-xl border-0 bg-black/30 px-2.5 text-sm ring-1 ring-inset ring-white/10 focus:ring-2 focus:ring-brand-500/80" value={draft.queryExpansionProvider} onChange={(e) => setField('queryExpansionProvider', e.target.value)}>
-                    <option value="local">local（本地规则）</option>
-                    <option value="llm">llm（大模型生成）</option>
-                  </select>
-                </label>
-                <label className="flex items-center gap-2 text-sm text-ink-700">
-                  <input type="checkbox" className="h-4 w-4 rounded accent-brand-500" checked={draft.llmRerankEnabled} onChange={(e) => setField('llmRerankEnabled', e.target.checked)} />
-                  LLM 复排
-                </label>
-                <label className="block w-32">
-                  <span className="mb-1 block text-xs font-medium text-ink-500">复排 TopN</span>
-                  <input type="number" min="3" max="30" className="h-9 w-full rounded-xl border-0 bg-black/30 px-3 text-sm ring-1 ring-inset ring-white/10 focus:ring-2 focus:ring-brand-500/80" value={draft.llmRerankTopN} onChange={(e) => setField('llmRerankTopN', e.target.value)} />
-                </label>
-              </div>
-            </div>
-          </>
-        )}
-      </CardBody>
-    </Card>
-  )
-}
-
-/* ---------------- 重建索引 ---------------- */
-
-function IndexSection({ onFlash }) {
-  const [city, setCity] = useState('上海')
-  const [limit, setLimit] = useState(200)
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState(null)
-  const [result, setResult] = useState(null)
-
-  const handleRun = async () => {
-    setBusy(true)
-    setError(null)
-    setResult(null)
-    try {
-      const response = await adminService.indexListings({ city: city.trim(), limit: Number(limit) || 200 })
-      setResult(response)
-      onFlash('索引任务已完成')
-    } catch (err) {
-      setError(err)
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  return (
-    <Card>
-      <CardHeader title="重建索引" description="将已发布房源写入 Qdrant 向量库" />
-      <CardBody className="space-y-3">
-        {error && <ErrorBar error={error} />}
-        <div className="flex flex-wrap items-end gap-3">
-          <CitySelect value={city} onChange={setCity} className="w-36" />
-          <FilterInput label="数量上限" type="number" min="1" max="1000" value={limit} onChange={(e) => setLimit(e.target.value)} className="w-32" />
-          <Button size="sm" loading={busy} onClick={handleRun}>
-            开始索引
-          </Button>
-        </div>
-        {result && (
-          <div className="space-y-2">
-            <p className="text-sm text-emerald-700">
-              {read(result, 'summary') ?? `已索引 ${read(result, 'indexed') ?? 0} 条房源`}
-            </p>
-            <JsonBlock value={result} maxHeight="max-h-48" />
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <TextField label="Qdrant URL" value={draft.qdrantUrl} onChange={(e) => setField('qdrantUrl', e.target.value)} placeholder="https://…" />
+            <TextField label="Collection" value={draft.qdrantCollection} onChange={(e) => setField('qdrantCollection', e.target.value)} />
+            <SecretField
+              label="Qdrant API Key"
+              value={draft.qdrantApiKey}
+              onChange={(v) => setField('qdrantApiKey', v)}
+              configured={Boolean(read(config, 'qdrantConfigured'))}
+              clearChecked={draft.clearQdrantApiKey}
+              onClearChange={(v) => setField('clearQdrantApiKey', v)}
+            />
+            <TextField label="代理 URL（可选）" value={draft.proxyUrl} onChange={(e) => setField('proxyUrl', e.target.value)} />
           </div>
         )}
       </CardBody>
@@ -381,25 +208,166 @@ function SearchSection() {
   )
 }
 
-/* ---------------- 向量点浏览（游标分页） ---------------- */
+/* ---------------- 房源选择新增弹窗 ---------------- */
 
-function PointsSection() {
+function ListingPickerModal({ open, onClose, onAdded }) {
+  const [query, setQuery] = useState('')
+  const [appliedQuery, setAppliedQuery] = useState('')
+  const [page, setPage] = useState(1)
+  const [selected, setSelected] = useState(() => new Set())
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState(null)
+  const PAGE_SIZE = 10
+
+  const { loading, data } = useAsyncData(
+    () =>
+      adminService.getListings({
+        status: 'active',
+        query: appliedQuery || undefined,
+        page,
+        limit: PAGE_SIZE,
+      }),
+    [appliedQuery, page],
+  )
+  const listings = pick(data, 'listings') ?? pick(data, 'items') ?? []
+  const totalPages = Math.max(1, Number(pick(data, 'totalPages', 'total_pages')) || 1)
+
+  const pageIds = listings.map((item) => String(read(item, 'listingId') ?? read(item, 'id') ?? ''))
+  const pageAllChecked = pageIds.length > 0 && pageIds.every((id) => selected.has(id))
+
+  const toggleSelect = (id) => {
+    setSelected((prev) => {
+      const next = new Set(prev)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
+  }
+
+  const togglePageAll = () => {
+    setSelected((prev) => {
+      const next = new Set(prev)
+      if (pageAllChecked) {
+        pageIds.forEach((id) => next.delete(id))
+      } else {
+        pageIds.forEach((id) => next.add(id))
+      }
+      return next
+    })
+  }
+
+  const handleApplyQuery = () => {
+    setAppliedQuery(query.trim())
+    setPage(1)
+  }
+
+  const handleConfirm = async () => {
+    if (selected.size === 0 || busy) return
+    setBusy(true)
+    setError(null)
+    try {
+      const result = await adminService.addQdrantPoints([...selected])
+      onAdded(result)
+      setSelected(new Set())
+      onClose()
+    } catch (err) {
+      setError(err)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <Modal open={open} onClose={onClose} title="新增向量点 · 选择房源" size="lg"
+      footer={
+        <>
+          <span className="mr-auto text-xs text-ink-400">已选 {selected.size} 条</span>
+          <Button variant="secondary" size="sm" onClick={onClose}>取消</Button>
+          <Button size="sm" loading={busy} disabled={selected.size === 0} onClick={handleConfirm}>新增到向量库</Button>
+        </>
+      }
+    >
+      <div className="space-y-3">
+        <div className="flex gap-2">
+          <FilterInput label="" placeholder="搜索标题 / 小区 / 区域" value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && handleApplyQuery()} className="flex-1" />
+          <Button size="sm" variant="secondary" onClick={handleApplyQuery}>搜索</Button>
+        </div>
+        {error && <ErrorBar error={error} />}
+        {loading && <LoadingBlock text="正在加载房源…" className="py-8" />}
+        {!loading && listings.length === 0 && <EmptyState title="没有匹配的已发布房源" className="py-8" />}
+        {!loading && listings.length > 0 && (
+          <>
+            <div className="flex items-center justify-between border-b border-ink-100 pb-2">
+              <label className="flex items-center gap-2 text-sm text-ink-700">
+                <input type="checkbox" className="h-4 w-4 rounded accent-brand-500" checked={pageAllChecked} onChange={togglePageAll} />
+                本页全选（{listings.length} 条）
+              </label>
+              <span className="text-xs text-ink-400">第 {page} / {totalPages} 页</span>
+            </div>
+            <ul className="max-h-80 divide-y divide-ink-100 overflow-y-auto scrollbar-thin">
+              {listings.map((item) => {
+                const id = String(read(item, 'listingId') ?? read(item, 'id') ?? '')
+                const inner = read(item, 'listing') || {}
+                const checked = selected.has(id)
+                return (
+                  <li key={id || item} className="py-2">
+                    <label className="flex cursor-pointer items-center gap-3 px-1 py-1.5">
+                      <input type="checkbox" className="h-4 w-4 shrink-0 rounded accent-brand-500" checked={checked} onChange={() => toggleSelect(id)} />
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-sm font-medium text-ink-900">
+                          {read(inner, 'title') ?? read(item, 'title') ?? read(inner, 'community') ?? '—'}
+                        </span>
+                        <span className="block truncate text-xs text-ink-400">
+                          {[
+                            read(inner, 'city') ?? read(item, 'city'),
+                            read(inner, 'district'),
+                            read(inner, 'community'),
+                            read(inner, 'rentPrice') !== undefined ? `¥${read(inner, 'rentPrice')}/月` : null,
+                          ].filter(Boolean).join(' · ')}
+                        </span>
+                      </span>
+                      <span className="shrink-0 text-[11px] text-ink-300">{id}</span>
+                    </label>
+                  </li>
+                )
+              })}
+            </ul>
+            <div className="flex items-center justify-center gap-2">
+              <Button size="sm" variant="secondary" disabled={page <= 1 || loading} onClick={() => setPage((p) => p - 1)}>上一页</Button>
+              <Button size="sm" variant="secondary" disabled={page >= totalPages || loading} onClick={() => setPage((p) => p + 1)}>下一页</Button>
+            </div>
+          </>
+        )}
+      </div>
+    </Modal>
+  )
+}
+
+/* ---------------- 向量点浏览 ---------------- */
+
+function PointsSection({ onFlash }) {
   const [city, setCity] = useState('上海')
   const [status, setStatus] = useState('active')
+  const [query, setQuery] = useState('')
+  const [appliedQuery, setAppliedQuery] = useState('')
   const [limit, setLimit] = useState(10)
   const [offset, setOffset] = useState(null)
-  const [offsetStack, setOffsetStack] = useState([]) // 历史 offset，用于上一页
-  const [expandedId, setExpandedId] = useState(null)
+  const [offsetStack, setOffsetStack] = useState([])
+  const [detailMap, setDetailMap] = useState({})
+  const [detailLoading, setDetailLoading] = useState('')
+  const [pickerOpen, setPickerOpen] = useState(false)
+  const [deletingId, setDeletingId] = useState('')
 
   const { loading, error, data, reload } = useAsyncData(
     () =>
       adminService.getQdrantPoints({
         city: city || undefined,
         status: status === 'all' ? undefined : status,
+        query: appliedQuery || undefined,
         limit,
         offset: offset ?? undefined,
       }),
-    [city, status, limit, offset],
+    [city, status, appliedQuery, limit, offset],
   )
 
   const points = pick(data, 'points') ?? []
@@ -410,11 +378,97 @@ function PointsSection() {
     setOffsetStack([])
   }
 
+  const handleDetail = async (point) => {
+    const id = read(point, 'pointId')
+    if (!id) return
+    if (detailMap[id]) {
+      setDetailMap((prev) => {
+        const next = { ...prev }
+        delete next[id]
+        return next
+      })
+      return
+    }
+    setDetailLoading(id)
+    try {
+      const result = await adminService.getQdrantPoint(id)
+      setDetailMap((prev) => ({ ...prev, [id]: pick(result, 'point') ?? result }))
+    } catch {
+      setDetailMap((prev) => ({ ...prev, [id]: { error: '加载失败' } }))
+    } finally {
+      setDetailLoading('')
+    }
+  }
+
+  const handleDelete = async (point) => {
+    const id = read(point, 'pointId')
+    if (!id) return
+    if (!window.confirm(`确认删除向量点？\n${read(point, 'title') ?? read(point, 'community') ?? id}`)) return
+    setDeletingId(id)
+    try {
+      await adminService.deleteQdrantPoint(id)
+      onFlash('向量点已删除')
+      reload()
+    } catch {
+      onFlash('删除失败')
+    } finally {
+      setDeletingId('')
+    }
+  }
+
+  const handleAdded = (result) => {
+    onFlash(read(result, 'summary') ?? '已写入向量库')
+    reload()
+  }
+
   return (
     <Card>
-      <CardHeader title="向量点浏览" description="按城市/状态浏览 Qdrant 中已写入的向量点" />
+      <CardHeader
+        title="Qdrant 数据浏览"
+        description="查看、新增与删除向量点"
+        actions={<Button size="sm" onClick={() => setPickerOpen(true)}>新增向量点</Button>}
+      />
       <CardBody className="space-y-3">
         <div className="flex flex-wrap items-end gap-3">
+          <FilterInput
+            label="关键字"
+            placeholder="标题 / 小区 / 区域…"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                setOffsetStack([])
+                setOffset(null)
+                setAppliedQuery(query.trim())
+              }
+            }}
+            className="w-52"
+          />
+          <Button
+            size="sm"
+            variant="secondary"
+            onClick={() => {
+              setOffsetStack([])
+              setOffset(null)
+              setAppliedQuery(query.trim())
+            }}
+          >
+            搜索
+          </Button>
+          {appliedQuery && (
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => {
+                setQuery('')
+                setAppliedQuery('')
+                setOffsetStack([])
+                setOffset(null)
+              }}
+            >
+              清除
+            </Button>
+          )}
           <CitySelect
             value={city}
             onChange={(next) => {
@@ -459,13 +513,10 @@ function PointsSection() {
           <ul className="space-y-2">
             {points.map((point, index) => {
               const id = read(point, 'pointId') ?? index
+              const detail = detailMap[id]
               return (
                 <li key={id} className="rounded-xl ring-1 ring-white/[0.06]">
-                  <button
-                    type="button"
-                    className="flex w-full flex-wrap items-center gap-x-3 gap-y-1 px-4 py-3 text-left hover:bg-white/[0.04]"
-                    onClick={() => setExpandedId(expandedId === id ? null : id)}
-                  >
+                  <div className="flex w-full flex-wrap items-center gap-x-3 gap-y-1 px-4 py-3">
                     <span className="font-medium text-ink-900">{read(point, 'title') ?? read(point, 'community') ?? '—'}</span>
                     <span className="text-xs text-ink-500">
                       {[read(point, 'district'), read(point, 'businessArea'), read(point, 'rentPrice') !== undefined ? `¥${read(point, 'rentPrice')}/月` : null, read(point, 'layout')]
@@ -474,10 +525,18 @@ function PointsSection() {
                     </span>
                     <Badge tone={read(point, 'status') === 'active' ? 'success' : 'neutral'}>{read(point, 'status') ?? '—'}</Badge>
                     <span className="ml-auto truncate text-xs text-ink-300">{read(point, 'listingId')}</span>
-                  </button>
-                  {expandedId === id && (
+                    <div className="flex shrink-0 gap-1">
+                      <Button size="sm" variant="ghost" loading={detailLoading === id} onClick={() => handleDetail(point)}>
+                        {detailMap[id] ? '收起' : '详情'}
+                      </Button>
+                      <Button size="sm" variant="danger" loading={deletingId === id} onClick={() => handleDelete(point)}>
+                        删除
+                      </Button>
+                    </div>
+                  </div>
+                  {detail && (
                     <div className="border-t border-white/[0.06] p-3">
-                      <JsonBlock value={point} maxHeight="max-h-72" />
+                      <JsonBlock value={detail} maxHeight="max-h-72" />
                     </div>
                   )}
                 </li>
@@ -516,12 +575,14 @@ function PointsSection() {
           </div>
         </div>
       </CardBody>
+
+      <ListingPickerModal open={pickerOpen} onClose={() => setPickerOpen(false)} onAdded={handleAdded} />
     </Card>
   )
 }
 
 /**
- * 向量库 Qdrant：状态、RAG 配置、索引、点浏览与语义搜索。
+ * 向量库 Qdrant：连接状态、连接配置、语义搜索与向量点浏览（新增/删除）。
  */
 function AdminVectorStorePage() {
   const [flash, showFlash] = useFlash()
@@ -530,18 +591,15 @@ function AdminVectorStorePage() {
     <div className="space-y-6 animate-fade-up">
       <div>
         <h1 className="text-xl font-semibold text-ink-900">向量库 Qdrant</h1>
-        <p className="mt-1 text-sm text-ink-400">连接状态、嵌入策略配置与召回验证</p>
+        <p className="mt-1 text-sm text-ink-400">连接状态、配置与向量数据管理</p>
       </div>
 
       <SuccessBar message={flash} />
 
       <StatusSection />
-      <RagConfigSection onFlash={showFlash} />
-      <div className="grid grid-cols-1 gap-6 xl:grid-cols-2">
-        <IndexSection onFlash={showFlash} />
-        <SearchSection />
-      </div>
-      <PointsSection />
+      <QdrantConfigSection onFlash={showFlash} />
+      <SearchSection />
+      <PointsSection onFlash={showFlash} />
     </div>
   )
 }

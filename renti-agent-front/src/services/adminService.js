@@ -34,9 +34,7 @@ export const adminService = {
   updateNotification: (id, payload) => apiClient.put(`/api/admin/notifications/${id}`, payload),
   deleteNotification: (id) => apiClient.delete(`/api/admin/notifications/${id}`),
 
-  // 平台配置
-  getPlatformConfig: () => apiClient.get('/api/admin/config'),
-  updatePlatformConfig: (payload) => apiClient.put('/api/admin/config', payload),
+  // 系统集成配置
   getIntegrationsConfig: () => apiClient.get('/api/admin/system-integrations/config'),
   updateIntegrationsConfig: (payload) =>
     apiClient.put('/api/admin/system-integrations/config', payload),
@@ -68,14 +66,24 @@ export const adminService = {
   updateRagConfig: (payload) => apiClient.put('/api/admin/rag/config', payload),
   getQdrantStatus: () => apiClient.get('/api/admin/rag/qdrant/status'),
   getQdrantPoints: (params) => apiClient.get('/api/admin/rag/qdrant/points', { params }),
+  getQdrantPoint: (id) => apiClient.get(`/api/admin/rag/qdrant/points/${encodeURIComponent(id)}`),
+  deleteQdrantPoint: (id) => apiClient.delete(`/api/admin/rag/qdrant/points/${encodeURIComponent(id)}`),
+  addQdrantPoints: (listingIds) => apiClient.post('/api/admin/rag/qdrant/points/batch', { listingIds }),
   searchQdrant: (payload) => apiClient.post('/api/admin/rag/qdrant/search', payload),
   indexListings: (payload) => apiClient.post('/api/admin/rag/qdrant/index-listings', payload),
 
   // Neo4j 图谱
   getNeo4jConfig: () => apiClient.get('/api/admin/graph/neo4j/config'),
   updateNeo4jConfig: (payload) => apiClient.put('/api/admin/graph/neo4j/config', payload),
+  updateNeo4jInstance: (city, payload) => apiClient.put(`/api/admin/graph/neo4j/instances/${encodeURIComponent(city)}`, payload),
+  deleteNeo4jInstance: (city) => apiClient.delete(`/api/admin/graph/neo4j/instances/${encodeURIComponent(city)}`),
   getNeo4jStatus: (city) =>
     apiClient.get(city ? `/api/admin/graph/neo4j/status?city=${encodeURIComponent(city)}` : '/api/admin/graph/neo4j/status'),
   queryNeo4j: (payload) => apiClient.post('/api/admin/graph/neo4j/query', payload),
   syncListingsToNeo4j: (payload) => apiClient.post('/api/admin/graph/neo4j/sync-listings', payload),
+  getNeo4jNodes: (params) => apiClient.get('/api/admin/graph/neo4j/nodes', { params }),
+  getNeo4jNode: (nodeId, city) => apiClient.get(`/api/admin/graph/neo4j/nodes/${nodeId}`, { params: { city } }),
+  createNeo4jNode: (payload) => apiClient.post('/api/admin/graph/neo4j/nodes', payload),
+  updateNeo4jNode: (nodeId, payload) => apiClient.put(`/api/admin/graph/neo4j/nodes/${nodeId}`, payload),
+  deleteNeo4jNode: (nodeId, city) => apiClient.delete(`/api/admin/graph/neo4j/nodes/${nodeId}`, { params: { city } }),
 }

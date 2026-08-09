@@ -8,6 +8,7 @@ import java.util.Map;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.renti.agent.infrastructure.client.DeepSeekClient;
+import com.renti.agent.infrastructure.client.RerankClient;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -25,6 +26,7 @@ public class LlmRerankService {
 
     private final RagConfigService ragConfigService;
     private final DeepSeekClient deepSeekClient;
+    private final RerankClient rerankClient;
     private final ObjectMapper objectMapper;
 
     /**
@@ -40,14 +42,21 @@ public class LlmRerankService {
         if (!Boolean.TRUE.equals(rag.get("llmRerankEnabled"))) {
             return skipped("disabled", "LLM rerank 未启用。");
         }
-        if (!deepSeekClient.isConfigured()) {
-            return skipped("not_configured", "LLM rerank 模型未配置。");
-        }
         int topN = boundedInt(rag.get("llmRerankTopN"), 12, 3, 30);
         var source = candidates == null ? List.<Map<String, Object>>of() : candidates;
         var selected = source.subList(0, Math.min(Math.max(1, topN), source.size()));
         if (selected.size() < 2) {
-            return skipped("not_enough_candidates", "候选不足，无需 LLM rerank。");
+            return skipped("not_enough_candidates", "候选不足，无需 rerank。");
+        }
+        // 优先使用配置的重排序 API（jina-reranker 等），失败再回退 LLM
+        if (rerankClient.configured()) {
+            var apiResult = rerankViaApi(requirement, selected);
+            if (Boolean.TRUE.equals(apiResult.get("ok"))) {
+                return apiResult;
+            }
+        }
+        if (!deepSeekClient.isConfigured()) {
+            return skipped("not_configured", "LLM rerank 模型未配置。");
         }
         try {
             var content = deepSeekClient.chat(List.of(
@@ -69,6 +78,81 @@ public class LlmRerankService {
             log.debug("LLM rerank failed: {}", exception.getMessage());
             return skipped("rerank_failed", "LLM rerank 失败：" + exception.getClass().getSimpleName());
         }
+    }
+
+    /** 走配置的重排序 API（jina-reranker 风格），返回与 LLM rerank 相同结构 */
+    private Map<String, Object> rerankViaApi(Map<String, Object> requirement, List<Map<String, Object>> candidates) {
+        var query = requirementQuery(requirement);
+        var documents = new ArrayList<String>();
+        for (var candidate : candidates) {
+            documents.add(candidateText(candidate));
+        }
+        int topN = Math.max(1, Math.min(documents.size(), 30));
+        var response = rerankClient.rerank(query, documents, topN);
+        var results = response.get("results");
+        if (!(results instanceof List<?> rows) || rows.isEmpty()) {
+            return skipped("rerank_failed", "重排序接口未返回结果。");
+        }
+        var items = new ArrayList<Map<String, Object>>();
+        int pos = 0;
+        for (var raw : rows) {
+            pos++;
+            if (!(raw instanceof Map<?, ?>)) {
+                continue;
+            }
+            var row = asMap(raw);
+            var index = row.get("index") instanceof Number number ? number.intValue() : pos - 1;
+            if (index < 0 || index >= candidates.size()) {
+                continue;
+            }
+            var candidate = candidates.get(index);
+            var listingId = firstNonEmpty(str(candidate.get("id")), str(candidate.get("listingId")));
+            if (listingId.isEmpty()) {
+                continue;
+            }
+            var score = row.get("relevance_score") instanceof Number n ? n.doubleValue() : 0.0;
+            var entry = new LinkedHashMap<String, Object>();
+            entry.put("listingId", listingId);
+            entry.put("rank", pos);
+            entry.put("score", Math.max(-8.0, Math.min(8.0, score * 8.0)));
+            entry.put("rationale", "重排序模型命中");
+            items.add(entry);
+        }
+        if (items.isEmpty()) {
+            return skipped("rerank_failed", "重排序接口未命中候选。");
+        }
+        var body = new LinkedHashMap<String, Object>();
+        body.put("ok", true);
+        body.put("items", items);
+        body.put("model", "jina-reranker");
+        body.put("usage", Map.of());
+        body.put("summary", "重排序模型已重排 %d 套候选。".formatted(items.size()));
+        return body;
+    }
+
+    private String requirementQuery(Map<String, Object> requirement) {
+        var req = requirement == null ? Map.<String, Object>of() : requirement;
+        var parts = new ArrayList<String>();
+        if (req.get("city") != null) parts.add(String.valueOf(req.get("city")));
+        if (req.get("budgetMax") != null) parts.add("预算" + req.get("budgetMax"));
+        if (req.get("layout") != null) parts.add(String.valueOf(req.get("layout")));
+        if (req.get("preferences") instanceof List<?> prefs) {
+            for (var pref : prefs) parts.add(String.valueOf(pref));
+        }
+        return parts.isEmpty() ? "" : String.join(" ", parts);
+    }
+
+    private String candidateText(Map<String, Object> candidate) {
+        var parts = new ArrayList<String>();
+        for (var key : new String[]{"title", "community", "district", "businessArea", "business_area", "layout"}) {
+            var value = candidate.get(key);
+            if (value != null && !String.valueOf(value).isBlank()) {
+                parts.add(String.valueOf(value));
+            }
+        }
+        if (candidate.get("rent_price") != null) parts.add("租金" + candidate.get("rent_price"));
+        else if (candidate.get("rentPrice") != null) parts.add("租金" + candidate.get("rentPrice"));
+        return parts.isEmpty() ? "候选" : String.join("，", parts);
     }
 
     /** 对齐旧 apply_rerank_result：融合 llm 微调分并按 rank/score 重排 */

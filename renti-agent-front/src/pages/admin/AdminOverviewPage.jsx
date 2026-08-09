@@ -69,7 +69,7 @@ function AdminOverviewPage() {
           ) : (
             <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 xl:grid-cols-5">
               {countEntries.map(([key, value]) => (
-                <StatCard key={key} label={labelForCount(key)} value={value.toLocaleString()} />
+                <StatCard key={key} label={labelForCount(key)} value={value} />
               ))}
             </div>
           )}

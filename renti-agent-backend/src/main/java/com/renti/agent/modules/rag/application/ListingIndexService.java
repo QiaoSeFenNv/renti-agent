@@ -172,9 +172,9 @@ public class ListingIndexService {
         }
     }
 
-    /** GET /api/admin/rag/qdrant/points?city=&status=&limit=&offset= */
+    /** GET /api/admin/rag/qdrant/points?city=&status=&query=&limit=&offset= */
     @Transactional(readOnly = true)
-    public Map<String, Object> pointsPayload(String city, String status, Integer limit, String offset) {
+    public Map<String, Object> pointsPayload(String city, String status, String query, Integer limit, String offset) {
         var rag = ragConfigService.effectiveRag();
         if (!ragConfigService.qdrantConfigured(rag)) {
             return error("not_configured", "Qdrant URL 或 API key 未配置，无法查看向量数据。");
@@ -186,7 +186,15 @@ public class ListingIndexService {
         if (status != null && !status.isBlank()) {
             filters.put("status", status);
         }
+        var hasQuery = query != null && !query.isBlank();
+        if (hasQuery) {
+            filters.put("query", query.strip());
+        }
         try {
+            // 关键字全文查询依赖 document 文本索引，读取前确保索引存在（幂等）
+            if (hasQuery) {
+                qdrantClient.ensurePayloadIndexes();
+            }
             var result = qdrantClient.scrollPoints(bounded(limit, 20, 1, 100), filters,
                     offset == null || offset.isBlank() ? null : offset);
             var rows = result.get("points") instanceof List<?> list ? list : List.of();
@@ -206,6 +214,96 @@ public class ListingIndexService {
         } catch (Exception exception) {
             log.warn("Qdrant points scroll failed: {}", exception.getMessage());
             return error("points_failed", "Qdrant 向量点读取失败：" + exception.getClass().getSimpleName());
+        }
+    }
+
+    /** GET /api/admin/rag/qdrant/points/{id}：单个向量点详情（payload + 向量） */
+    @Transactional(readOnly = true)
+    public Map<String, Object> pointDetail(String id) {
+        var rag = ragConfigService.effectiveRag();
+        if (!ragConfigService.qdrantConfigured(rag)) {
+            return error("not_configured", "Qdrant URL 或 API key 未配置，无法查看向量点。");
+        }
+        var row = qdrantClient.getPoint(id);
+        if (row.isEmpty() || row.get("id") == null) {
+            return error("point_not_found", "向量点不存在：" + id);
+        }
+        var value = pointFromRow(row);
+        value.put("vector", row.get("vector"));
+        var body = new LinkedHashMap<String, Object>();
+        body.put("ok", true);
+        body.put("point", value);
+        body.put("summary", "已读取向量点。");
+        return body;
+    }
+
+    /** DELETE /api/admin/rag/qdrant/points/{id}：删除单个向量点 */
+    @Transactional(readOnly = true)
+    public Map<String, Object> deletePoint(String id) {
+        var rag = ragConfigService.effectiveRag();
+        if (!ragConfigService.qdrantConfigured(rag)) {
+            return error("not_configured", "Qdrant URL 或 API key 未配置，无法删除向量点。");
+        }
+        try {
+            qdrantClient.deletePoint(id);
+            var body = new LinkedHashMap<String, Object>();
+            body.put("ok", true);
+            body.put("deleted", true);
+            body.put("summary", "已删除向量点：" + id);
+            return body;
+        } catch (Exception exception) {
+            log.warn("Qdrant delete point failed: {}", exception.getMessage());
+            return error("delete_failed", "Qdrant 删除失败：" + exception.getMessage());
+        }
+    }
+
+    /** 按房源 ID 加载（图谱/向量库「选择指定房源导入」共用） */
+    @Transactional(readOnly = true)
+    public List<ListingEntity> loadListingsByIds(List<String> listingIds) {
+        var ids = (listingIds == null ? List.<String>of() : listingIds).stream()
+                .filter(id -> id != null && !id.isBlank()).distinct().limit(500).toList();
+        return ids.isEmpty() ? List.of() : listingRepository.findAllByListingIdIn(ids);
+    }
+
+    /** POST /api/admin/rag/qdrant/points/batch：按房源 ID 写入向量库（新增） */
+    @Transactional(readOnly = true)
+    public Map<String, Object> addListingsByIds(List<String> listingIds) {
+        var rag = ragConfigService.effectiveRag();
+        if (!ragConfigService.qdrantConfigured(rag)) {
+            return error("not_configured", "Qdrant 或 embedding 配置不完整，无法写入向量库。");
+        }
+        var ids = (listingIds == null ? List.<String>of() : listingIds).stream()
+                .filter(id -> id != null && !id.isBlank()).distinct().limit(200).toList();
+        if (ids.isEmpty()) {
+            return error("empty_ids", "请选择至少一条房源。");
+        }
+        var found = listingRepository.findAllByListingIdIn(ids);
+        var foundIds = new HashSet<String>();
+        for (var listing : found) {
+            foundIds.add(listing.getListingId());
+        }
+        var missing = ids.stream().filter(id -> !foundIds.contains(id)).toList();
+        try {
+            var points = new ArrayList<Map<String, Object>>();
+            int vectorSize = 0;
+            for (var listing : found) {
+                var document = listingToDocument(listing);
+                var vector = jinaEmbeddingClient.embedDocument(document);
+                vectorSize = vectorSize == 0 ? vector.size() : vectorSize;
+                points.add(buildPoint(listing, pointId(listing.getListingId()), vector, document));
+            }
+            qdrantClient.ensureCollection(vectorSize);
+            int indexed = qdrantClient.upsertPoints(points);
+            var body = new LinkedHashMap<String, Object>();
+            body.put("ok", true);
+            body.put("indexed", indexed);
+            body.put("missing", missing);
+            body.put("collection", qdrantClient.collectionName());
+            body.put("summary", "已写入 %d 条；%d 条未找到。".formatted(indexed, missing.size()));
+            return body;
+        } catch (Exception exception) {
+            log.warn("Qdrant add-by-ids failed: {}", exception.getMessage());
+            return error("index_failed", "Qdrant 写入失败：" + exception.getClass().getSimpleName());
         }
     }
 

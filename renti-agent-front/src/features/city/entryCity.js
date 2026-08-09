@@ -83,6 +83,12 @@ export async function listEnabledCities() {
   return cities.filter(isEnabled).map((city) => city.name)
 }
 
+/** 工作台城市切换器用：已开通城市对象（含 status，用于区分已接入 / 数据准备中） */
+export async function listEnabledCityOptions() {
+  const cities = await loadCities()
+  return cities.filter(isEnabled)
+}
+
 let cityListCache = null
 
 async function loadCities() {

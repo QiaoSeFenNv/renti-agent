@@ -51,7 +51,7 @@ public class JinaEmbeddingClient {
         return embedMany(texts, "retrieval.passage");
     }
 
-    /** 严格批量嵌入：仅走远程嵌入，失败自动重试；多次失败抛错（全量重建专用，避免静默降级成 384 维 local_hash 与 collection 维度不匹配） */
+    /** 严格批量嵌入：链式走远程（jina → openai 兼容），失败自动重试；全部失败抛错（全量重建专用） */
     public List<List<Double>> embedDocumentsStrict(List<String> texts) {
         var clean = new ArrayList<String>();
         for (var text : texts) {
@@ -65,13 +65,33 @@ public class JinaEmbeddingClient {
         }
         var rag = settings.rag();
         var jinaConfigured = !rag.jinaApiKey().isBlank() && !rag.jinaUrl().isBlank() && !rag.jinaModel().isBlank();
-        if (!jinaConfigured) {
-            throw new IllegalStateException("Jina 嵌入未配置，无法执行全量重建。");
+        var oaiConfigured = !rag.embeddingApiKey().isBlank() && !rag.embeddingBaseUrl().isBlank() && !rag.embeddingModel().isBlank();
+        if (!jinaConfigured && !oaiConfigured) {
+            throw new IllegalStateException("远程嵌入（jina / openai 兼容）均未配置，无法执行全量重建。");
         }
+        if (jinaConfigured) {
+            try {
+                return remoteWithRetry(clean, "retrieval.passage", rag.jinaUrl(), rag.jinaApiKey(), rag.jinaModel(), true);
+            } catch (RuntimeException exception) {
+                log.warn("jina 严格批量嵌入失败，切 openai 兼容：{}", exception.getMessage());
+            }
+        }
+        if (oaiConfigured) {
+            try {
+                return remoteWithRetry(clean, "retrieval.passage", rag.embeddingBaseUrl(), rag.embeddingApiKey(), rag.embeddingModel(), false);
+            } catch (RuntimeException exception) {
+                log.warn("openai 兼容严格批量嵌入失败：{}", exception.getMessage());
+            }
+        }
+        throw new IllegalStateException("远程嵌入多次失败，无法执行全量重建。");
+    }
+
+    private List<List<Double>> remoteWithRetry(List<String> clean, String task,
+                                               String url, String apiKey, String model, boolean sendTask) {
         Exception last = null;
         for (int attempt = 0; attempt < 8; attempt++) {
             try {
-                return remoteEmbedding(clean, "retrieval.passage", rag);
+                return remoteEmbedding(clean, task, url, apiKey, model, sendTask);
             } catch (Exception exception) {
                 last = exception;
                 log.warn("批量嵌入失败（第 {} 次，退避后重试）：{}", attempt + 1, exception.getMessage());
@@ -104,32 +124,87 @@ public class JinaEmbeddingClient {
             throw new IllegalArgumentException("embedding text is empty");
         }
         var rag = settings.rag();
-        var jinaConfigured = !rag.jinaApiKey().isBlank() && !rag.jinaUrl().isBlank() && !rag.jinaModel().isBlank();
-        if ("local_hash".equals(rag.embeddingProvider()) || !jinaConfigured) {
-            return clean.stream().map(t -> localHashEmbedding(t, rag.localEmbeddingDimensions())).toList();
+        var providers = rag.embeddingProviders();
+        if (providers == null || providers.isEmpty()) {
+            // 兼容旧字段：jina / openai 按 embeddingChainOrder 依次尝试
+            var jinaConfigured = !rag.jinaApiKey().isBlank() && !rag.jinaUrl().isBlank() && !rag.jinaModel().isBlank();
+            var oaiConfigured = !rag.embeddingApiKey().isBlank() && !rag.embeddingBaseUrl().isBlank() && !rag.embeddingModel().isBlank();
+            Exception legacy = null;
+            for (var provider : chainOrder(rag.embeddingChainOrder())) {
+                try {
+                    if ("jina".equals(provider) && jinaConfigured) {
+                        return remoteEmbedding(clean, task, rag.jinaUrl(), rag.jinaApiKey(), rag.jinaModel(), true);
+                    }
+                    if ("openai".equals(provider) && oaiConfigured) {
+                        return remoteEmbedding(clean, task, rag.embeddingBaseUrl(), rag.embeddingApiKey(), rag.embeddingModel(), false);
+                    }
+                } catch (Exception exception) {
+                    legacy = exception;
+                    log.warn("{} embedding failed: {}", provider, exception.getMessage());
+                }
+            }
+            throw new IllegalStateException("嵌入失败：所有向量化渠道均不可用。"
+                    + (legacy == null ? "" : "：" + legacy.getMessage()));
         }
-        try {
-            return remoteEmbedding(clean, task, rag);
-        } catch (Exception exception) {
-            log.warn("Jina embedding failed, falling back to local_hash: {}", exception.getMessage());
-            return clean.stream().map(t -> localHashEmbedding(t, rag.localEmbeddingDimensions())).toList();
+        // 可扩展列表：按顺序依次尝试，任一成功即返回
+        Exception last = null;
+        for (var raw : providers) {
+            if (!(raw instanceof Map<?, ?>)) {
+                continue;
+            }
+            var pm = (Map<String, Object>) raw;
+            var kind = pm.get("kind") == null ? "openai" : String.valueOf(pm.get("kind")).strip();
+            var url = pm.get("url") == null ? "" : String.valueOf(pm.get("url")).strip();
+            var apiKey = pm.get("apiKey") == null ? "" : String.valueOf(pm.get("apiKey")).strip();
+            var model = pm.get("model") == null ? "" : String.valueOf(pm.get("model")).strip();
+            if (url.isEmpty() || apiKey.isEmpty() || model.isEmpty()) {
+                continue;
+            }
+            try {
+                return remoteEmbedding(clean, task, url, apiKey, model, "jina".equals(kind));
+            } catch (Exception exception) {
+                last = exception;
+                log.warn("embedding provider {} failed: {}", model, exception.getMessage());
+            }
         }
+        throw new IllegalStateException("嵌入失败：所有向量化渠道均不可用。"
+                + (last == null ? "" : "：" + last.getMessage()));
+    }
+
+    /** 解析链式顺序，保证 jina / openai 都出现且不重复 */
+    private static List<String> chainOrder(String order) {
+        var result = new ArrayList<String>();
+        if (order != null) {
+            for (var part : order.split(",")) {
+                var p = part.strip().toLowerCase();
+                if (!p.isEmpty() && !result.contains(p)) {
+                    result.add(p);
+                }
+            }
+        }
+        if (!result.contains("jina")) result.add("jina");
+        if (!result.contains("openai")) result.add("openai");
+        return result;
     }
 
     @SuppressWarnings("unchecked")
-    private List<List<Double>> remoteEmbedding(List<String> texts, String task, IntegrationSettingsService.RagSettings rag) {
-        var client = httpClientFactory.create(embeddingsUrl(rag.jinaUrl()), rag.proxyUrl(), rag.timeoutSeconds());
+    private List<List<Double>> remoteEmbedding(List<String> texts, String task,
+                                               String url, String apiKey, String model, boolean sendTask) {
+        var rag = settings.rag();
+        var client = httpClientFactory.create(embeddingsUrl(url), rag.proxyUrl(), rag.timeoutSeconds());
         var inputs = new ArrayList<String>();
         for (var text : texts) {
             inputs.add(text.length() > 8000 ? text.substring(0, 8000) : text);
         }
         var body = new LinkedHashMap<String, Object>();
-        body.put("model", rag.jinaModel());
+        body.put("model", model);
         body.put("input", inputs);
-        body.put("task", task);
+        if (sendTask) {
+            body.put("task", task);
+        }
 
         Map<String, Object> response = client.post()
-                .header("Authorization", "Bearer " + rag.jinaApiKey())
+                .header("Authorization", "Bearer " + apiKey)
                 .header("User-Agent", BROWSER_UA)
                 .contentType(MediaType.APPLICATION_JSON)
                 .body(body)
