@@ -38,6 +38,59 @@ public class IntegrationSettingsService {
     public record LlmSettings(String provider, String apiKey, String baseUrl, String chatModel, double timeoutSeconds) {
     }
 
+    /**
+     * LLM 配置池成员：一个可用的上游端点，自带模型名与档位映射。
+     * 调用方按 {@link #llmProviders()} 的顺序依次尝试，失败降级下一个。
+     */
+    public record LlmProvider(String name, String provider, String baseUrl, String apiKey,
+                              String chatModel, Map<String, String> modelProfiles, double timeoutSeconds) {
+
+        /** 按档位取模型名：成员档位映射 &gt; 成员默认模型 */
+        public String modelForProfile(String profile) {
+            if (profile != null && !profile.isBlank() && modelProfiles != null) {
+                var mapped = modelProfiles.get(profile);
+                if (mapped != null && !mapped.isBlank()) {
+                    return mapped.trim();
+                }
+            }
+            return chatModel;
+        }
+    }
+
+    /** 地图供应商 Key：DB 优先、env 兜底，改后即时生效 */
+    public record MapKeys(String tiandituServerKey, String amapWebServiceKey) {
+    }
+
+    /**
+     * 系统运行参数：DB 优先、env 兜底。
+     * curlHelperUrl / imageProxy / agentBaseUrl 即时生效；imageCacheDir 首次用到后固定，改后需重启。
+     */
+    public record SystemSettings(String curlHelperUrl, String imageProxy,
+                                 String agentBaseUrl, String imageCacheDir) {
+    }
+
+    /**
+     * Redis 集群的一个实例（Upstash 等小容量库，按一致性哈希分片叠加容量）。
+     * transport：auto（Upstash 走 HTTPS REST、其余走原生协议）| rest | resp。
+     */
+    public record RedisInstance(String name, String url, String transport) {
+    }
+
+    /**
+     * Redis 集群配置。Redis 是「可失去的热层」：整段留空即全局禁用，
+     * 任一实例不可用时业务自动回落原路径（PG / 直连上游），只损性能不损功能。
+     * 故不设 env 兜底——库里没配就是没有。
+     */
+    public record RedisSettings(List<RedisInstance> instances, String keyPrefix, double timeoutSeconds,
+                                boolean upstreamCache, boolean llmCache, boolean rateLimit, boolean sessionCache,
+                                long mapTtlSeconds, long embeddingTtlSeconds, long llmTtlSeconds) {
+
+        /** 是否有可用实例（无实例 = 整体禁用） */
+        public boolean enabled() {
+            return instances != null && !instances.isEmpty();
+        }
+    }
+
     /** RAG（Jina/Qdrant/检索策略）配置 */
     public record RagSettings(
             String qdrantUrl, String qdrantApiKey, String qdrantCollection,
@@ -110,17 +163,132 @@ public class IntegrationSettingsService {
         return java.util.List.of();
     }
 
-    /** 模型档位映射（llm.modelProfiles.{fast|balanced|deep}）；未配置回落 chatModel */
-    @SuppressWarnings("unchecked")
+    /** 模型档位映射（llm.modelProfiles.{fast|balanced|deep}）；未配置回落主端点默认模型 */
     public String llmModelForProfile(String profile) {
+        var chain = llmProviders();
+        if (!chain.isEmpty()) {
+            return chain.get(0).modelForProfile(profile);
+        }
+        return globalModelProfiles().getOrDefault(profile == null ? "" : profile, llm().chatModel());
+    }
+
+    /**
+     * LLM 调用链：llm.providers 中「已启用且填写完整」的成员，按配置顺序返回。
+     * 池为空时回落到单端点旧配置（llm.deepseekXxx / env），保证既有部署零改动可用。
+     */
+    @SuppressWarnings("unchecked")
+    public List<LlmProvider> llmProviders() {
         var section = section("llm");
-        if (section.get("modelProfiles") instanceof Map<?, ?> profiles) {
-            var value = ((Map<String, Object>) profiles).get(profile == null ? "" : profile);
-            if (value instanceof String text && !text.isBlank()) {
-                return text.trim();
+        var global = globalModelProfiles();
+        var result = new java.util.ArrayList<LlmProvider>();
+        if (section.get("providers") instanceof List<?> rows) {
+            for (var raw : rows) {
+                if (!(raw instanceof Map<?, ?> map)) {
+                    continue;
+                }
+                var item = (Map<String, Object>) map;
+                if (item.get("enabled") instanceof Boolean enabled && !enabled) {
+                    continue;
+                }
+                var baseUrl = str(item.get("baseUrl"), "");
+                var apiKey = str(item.get("apiKey"), "");
+                var chatModel = str(item.get("chatModel"), "");
+                if (baseUrl.isBlank() || apiKey.isBlank() || chatModel.isBlank()) {
+                    continue;
+                }
+                var profiles = new LinkedHashMap<>(global);
+                profiles.putAll(profileMap(item.get("modelProfiles")));
+                result.add(new LlmProvider(
+                        str(item.get("name"), baseUrl),
+                        "anthropic".equalsIgnoreCase(str(item.get("provider"), "openai")) ? "anthropic" : "openai",
+                        baseUrl, apiKey, chatModel, Map.copyOf(profiles),
+                        item.get("timeoutSeconds") instanceof Number number ? number.doubleValue() : 30.0));
             }
         }
-        return llm().chatModel();
+        if (!result.isEmpty()) {
+            return List.copyOf(result);
+        }
+        var legacy = llm();
+        if (legacy.apiKey().isBlank()) {
+            return List.of();
+        }
+        return List.of(new LlmProvider("默认端点", legacy.provider(), legacy.baseUrl(), legacy.apiKey(),
+                legacy.chatModel(), global, legacy.timeoutSeconds()));
+    }
+
+    /** 全局档位映射（llm.modelProfiles），作为池成员未配档位时的兜底 */
+    private Map<String, String> globalModelProfiles() {
+        return profileMap(section("llm").get("modelProfiles"));
+    }
+
+    private Map<String, String> profileMap(Object value) {
+        var result = new LinkedHashMap<String, String>();
+        if (value instanceof Map<?, ?> map) {
+            map.forEach((key, item) -> {
+                if (item instanceof String text && !text.isBlank()) {
+                    result.put(String.valueOf(key), text.trim());
+                }
+            });
+        }
+        return result;
+    }
+
+    /** 地图 Key：DB（mapProviders 段）优先、env 兜底 */
+    public MapKeys mapKeys() {
+        var section = section("mapProviders");
+        return new MapKeys(
+                str(section, "tiandituServerKey",
+                        properties.tianditu() == null ? "" : properties.tianditu().serverKey()),
+                str(section, "amapWebServiceKey",
+                        properties.amap() == null ? "" : properties.amap().webServiceKey()));
+    }
+
+    /** 系统运行参数：DB（system 段）优先、env 兜底 */
+    public SystemSettings system() {
+        var section = section("system");
+        return new SystemSettings(
+                str(section, "curlHelperUrl", properties.curlHelperUrl()),
+                str(section, "imageProxy", properties.imageProxy()),
+                str(section, "agentBaseUrl", properties.agent() == null ? "" : properties.agent().baseUrl()),
+                str(section, "imageCacheDir", properties.imageCacheDir()));
+    }
+
+    /** Redis 集群配置（redis 段）：无实例即禁用，不回落 env */
+    @SuppressWarnings("unchecked")
+    public RedisSettings redis() {
+        var section = section("redis");
+        var instances = new java.util.ArrayList<RedisInstance>();
+        if (section.get("instances") instanceof List<?> rows) {
+            for (var raw : rows) {
+                if (!(raw instanceof Map<?, ?> map)) {
+                    continue;
+                }
+                var item = (Map<String, Object>) map;
+                if (item.get("enabled") instanceof Boolean enabled && !enabled) {
+                    continue;
+                }
+                var url = str(item.get("url"), "");
+                if (url.isBlank()) {
+                    continue;
+                }
+                instances.add(new RedisInstance(str(item.get("name"), url), url,
+                        str(item.get("transport"), "auto")));
+            }
+        }
+        var features = section.get("features") instanceof Map<?, ?> map
+                ? (Map<String, Object>) map : Map.<String, Object>of();
+        var ttl = section.get("ttl") instanceof Map<?, ?> map ? (Map<String, Object>) map : Map.<String, Object>of();
+        return new RedisSettings(
+                List.copyOf(instances),
+                str(section, "keyPrefix", "renti:"),
+                num(section, "timeoutSeconds", 3.0),
+                bool(features, "upstreamCache", true),
+                bool(features, "llmCache", true),
+                bool(features, "rateLimit", true),
+                bool(features, "sessionCache", false),
+                (long) num(ttl, "mapSeconds", 86400),
+                (long) num(ttl, "embeddingSeconds", 86400),
+                (long) num(ttl, "llmSeconds", 3600));
     }
 
     public RagSettings rag() {

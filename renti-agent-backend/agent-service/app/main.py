@@ -16,6 +16,7 @@ from fastapi.responses import StreamingResponse
 from app.graphs.property_chat import run_property_chat, run_property_chat_stream
 from app.graphs.property_insight import run_property_insight, run_property_insight_stream
 from app.graphs.rental_search import run_rental_search
+from app.redis_shard import set_redis_config
 from app.relay import router as relay_router
 
 logger = logging.getLogger("renti.agent")
@@ -101,7 +102,11 @@ async def _json_body(request: Request) -> dict[str, Any]:
         payload = await request.json()
     except Exception:
         return {}
-    return payload if isinstance(payload, dict) else {}
+    if not isinstance(payload, dict):
+        return {}
+    # Redis 分片配置由 Java 随每个请求透传；在这个唯一入口设置，所有端点自动生效
+    set_redis_config(payload.get("redis"))
+    return payload
 
 
 def _agent_error(exc: Exception) -> dict[str, Any]:

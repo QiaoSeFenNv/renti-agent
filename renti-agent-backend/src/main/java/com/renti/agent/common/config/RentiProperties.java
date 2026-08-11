@@ -22,7 +22,9 @@ public record RentiProperties(
         Qdrant qdrant,
         Jina jina,
         Neo4j neo4j,
-        String curlHelperUrl
+        String curlHelperUrl,
+        String imageProxy,
+        String imageCacheDir
 ) {
 
     public record Cors(List<String> allowedOrigins) {

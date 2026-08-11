@@ -38,6 +38,8 @@ export const adminService = {
   getIntegrationsConfig: () => apiClient.get('/api/admin/system-integrations/config'),
   updateIntegrationsConfig: (payload) =>
     apiClient.put('/api/admin/system-integrations/config', payload),
+  testLlmPool: () => apiClient.post('/api/admin/system-integrations/llm-test', {}),
+  testRedis: () => apiClient.post('/api/admin/system-integrations/redis-test', {}),
 
   // 采集中心
   getIngestionOverview: () => apiClient.get('/api/admin/listing-ingestion/overview'),

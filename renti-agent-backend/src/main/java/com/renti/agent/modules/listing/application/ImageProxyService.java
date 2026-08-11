@@ -13,7 +13,6 @@ import java.util.List;
 
 import com.renti.agent.common.exception.BusinessException;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 /**
@@ -53,29 +52,54 @@ public class ImageProxyService {
             // Wellcee（hp.wellcee.com / imageN.wellcee.com）
             "wellcee.com");
 
-    private final HttpClient httpClient;
-    private final String proxyDescription;
+    private final com.renti.agent.modules.platform.application.IntegrationSettingsService integrationSettings;
+    /** 当前生效的代理配置与对应客户端；配置变更时整体替换 */
+    private volatile ProxyBinding binding;
+
+    /** 一份代理配置 + 按它建好的客户端；source 用于判断配置是否变了 */
+    private record ProxyBinding(String source, HttpClient httpClient, String description) {
+    }
 
     public ImageProxyService(
-            @Value("${renti.image-proxy:http://127.0.0.1:7897}") String imageProxy) {
-        var proxyAddress = resolveProxyAddress(imageProxy);
-        if (proxyAddress != null && !proxyListening(proxyAddress)) {
-            log.warn("配置的图片出站代理 {} 不可达，本实例回源直连（生产无代理/本地关闭代理时正常）",
-                    proxyAddress.getHostString() + ":" + proxyAddress.getPort());
-            proxyAddress = null;
+            com.renti.agent.modules.platform.application.IntegrationSettingsService integrationSettings) {
+        this.integrationSettings = integrationSettings;
+    }
+
+    /**
+     * 取当前代理绑定：配置中心的 system.imageProxy 变了就重建客户端（改配置即时生效，无需重启）。
+     * 探测代理进程未监听时本次绑定回源直连。
+     */
+    private ProxyBinding binding() {
+        var configured = integrationSettings.system().imageProxy();
+        var current = binding;
+        if (current != null && current.source().equals(configured)) {
+            return current;
         }
-        var builder = HttpClient.newBuilder()
-                .followRedirects(HttpClient.Redirect.NEVER)
-                .connectTimeout(Duration.ofSeconds(10));
-        if (proxyAddress != null) {
-            builder.proxy(ProxySelector.of(proxyAddress));
-            this.proxyDescription = proxyAddress.getHostString() + ":" + proxyAddress.getPort();
-            log.info("房源图片回源走 HTTP 代理：{}", this.proxyDescription);
-        } else {
-            this.proxyDescription = "direct";
-            log.info("房源图片回源直连（未配置出站代理）");
+        synchronized (this) {
+            if (binding != null && binding.source().equals(configured)) {
+                return binding;
+            }
+            var proxyAddress = resolveProxyAddress(configured);
+            if (proxyAddress != null && !proxyListening(proxyAddress)) {
+                log.warn("配置的图片出站代理 {} 不可达，本次回源直连（生产无代理/本地关闭代理时正常）",
+                        proxyAddress.getHostString() + ":" + proxyAddress.getPort());
+                proxyAddress = null;
+            }
+            var builder = HttpClient.newBuilder()
+                    .followRedirects(HttpClient.Redirect.NEVER)
+                    .connectTimeout(Duration.ofSeconds(10));
+            String description;
+            if (proxyAddress != null) {
+                builder.proxy(ProxySelector.of(proxyAddress));
+                description = proxyAddress.getHostString() + ":" + proxyAddress.getPort();
+                log.info("房源图片回源走 HTTP 代理：{}", description);
+            } else {
+                description = "direct";
+                log.info("房源图片回源直连（未配置出站代理）");
+            }
+            binding = new ProxyBinding(configured, builder.build(), description);
+            return binding;
         }
-        this.httpClient = builder.build();
     }
 
     /** 探测代理进程是否真的在监听；连不上就回源直连，否则默认 127.0.0.1:7897 会连接拒绝 → 502 → 图片全裂。 */
@@ -99,6 +123,8 @@ public class ImageProxyService {
         byte[] payload;
         String contentType;
         int status;
+        var active = binding();
+        var proxyDescription = active.description();
         var currentUri = URI.create(cleanUrl);
         try {
             int redirects = 0;
@@ -110,7 +136,7 @@ public class ImageProxyService {
                         .header("Referer", refererFor(currentUri.toString()))
                         .GET()
                         .build();
-                var response = httpClient.send(request, HttpResponse.BodyHandlers.ofInputStream());
+                var response = active.httpClient().send(request, HttpResponse.BodyHandlers.ofInputStream());
                 status = response.statusCode();
                 if (isRedirectStatus(status)) {
                     response.body().close();

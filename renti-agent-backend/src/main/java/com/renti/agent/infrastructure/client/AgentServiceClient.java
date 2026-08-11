@@ -22,6 +22,7 @@ import lombok.extern.slf4j.Slf4j;
 
 /**
  * Python Agent 服务客户端（契约 §A）：rental-search / property-insight / property-chat。
+ * 服务地址取自配置中心 system.agentBaseUrl（管理端可改、即时生效），未配置时回落 env。
  * 调用失败抛 BusinessException.upstream，由桥接层捕获后走降级链路。
  */
 @Slf4j
@@ -36,6 +37,26 @@ public class AgentServiceClient {
     private final RentiProperties properties;
     private final HttpClientFactory httpClientFactory;
     private final ObjectMapper objectMapper;
+    private final com.renti.agent.modules.platform.application.IntegrationSettingsService integrationSettings;
+
+    /** 运行时 Agent 服务地址：DB 优先、env 兜底 */
+    private String agentBaseUrl() {
+        return integrationSettings.system().agentBaseUrl();
+    }
+
+    /**
+     * 给发往 Python 的请求统一附加运行时配置（当前是 Redis 分片信息）。
+     * 放在这个唯一出口而不是各调用点，避免新增端点时漏带。
+     */
+    private Map<String, Object> withRuntimeConfig(Map<String, Object> payload) {
+        var redis = com.renti.agent.modules.agent.application.AgentPayloads.redisConfig(integrationSettings);
+        if (redis.isEmpty()) {
+            return payload;
+        }
+        var enriched = new java.util.LinkedHashMap<String, Object>(payload == null ? Map.of() : payload);
+        enriched.put("redis", redis);
+        return enriched;
+    }
 
     public Map<String, Object> health() {
         try {
@@ -79,9 +100,9 @@ public class AgentServiceClient {
     private void streamLines(String path, Map<String, Object> payload, Consumer<String> onLine) {
         var agent = properties.agent();
         try {
-            var body = objectMapper.writeValueAsBytes(payload);
+            var body = objectMapper.writeValueAsBytes(withRuntimeConfig(payload));
             var request = HttpRequest.newBuilder()
-                    .uri(URI.create(agent.baseUrl().replaceAll("/+$", "") + path))
+                    .uri(URI.create(agentBaseUrl().replaceAll("/+$", "") + path))
                     .timeout(Duration.ofSeconds(Math.max(agent.timeoutSeconds(), 60)))
                     .header("Content-Type", MediaType.APPLICATION_JSON_VALUE)
                     .POST(HttpRequest.BodyPublishers.ofByteArray(body))
@@ -113,7 +134,7 @@ public class AgentServiceClient {
             var body = client().post()
                     .uri(path)
                     .contentType(MediaType.APPLICATION_JSON)
-                    .body(payload)
+                    .body(withRuntimeConfig(payload))
                     .retrieve()
                     .body(MAP_TYPE);
             if (body == null) {
@@ -130,6 +151,6 @@ public class AgentServiceClient {
 
     private RestClient client() {
         var agent = properties.agent();
-        return httpClientFactory.create(agent.baseUrl(), "", agent.timeoutSeconds());
+        return httpClientFactory.create(agentBaseUrl(), "", agent.timeoutSeconds());
     }
 }

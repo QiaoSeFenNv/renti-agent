@@ -15,7 +15,6 @@ import java.util.concurrent.Executors;
 import com.renti.agent.modules.ingestion.domain.ListingNormalizer;
 import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 /**
@@ -32,7 +31,9 @@ public class ListingImageCacheService {
     private static final int PREWARM_LIMIT_PER_LISTING = 12;
 
     private final ImageProxyService imageProxyService;
-    private final Path cacheDir;
+    private final com.renti.agent.modules.platform.application.IntegrationSettingsService integrationSettings;
+    /** 首次用到时按配置中心 system.imageCacheDir 解析并建目录；解析后固定，改配置需重启 */
+    private volatile Path cacheDir;
     private final ExecutorService prewarmPool = Executors.newFixedThreadPool(2, runnable -> {
         var thread = new Thread(runnable, "listing-image-prewarm");
         thread.setDaemon(true);
@@ -41,14 +42,30 @@ public class ListingImageCacheService {
     /** 预热去重：进行中/已提交的 URL 不重复排队 */
     private final Set<String> inFlight = ConcurrentHashMap.newKeySet();
 
-    public ListingImageCacheService(ImageProxyService imageProxyService,
-                                    @Value("${renti.image-cache-dir:data/listing-images}") String cacheDir) {
+    public ListingImageCacheService(
+            ImageProxyService imageProxyService,
+            com.renti.agent.modules.platform.application.IntegrationSettingsService integrationSettings) {
         this.imageProxyService = imageProxyService;
-        this.cacheDir = Path.of(cacheDir).toAbsolutePath();
-        try {
-            Files.createDirectories(this.cacheDir);
-        } catch (IOException exception) {
-            log.warn("图片缓存目录创建失败，缓存降级为直连代理：{} ({})", this.cacheDir, exception.getMessage());
+        this.integrationSettings = integrationSettings;
+    }
+
+    /** 缓存目录：懒加载（避免启动期读库），解析一次后固定 */
+    private Path cacheDir() {
+        var current = cacheDir;
+        if (current != null) {
+            return current;
+        }
+        synchronized (this) {
+            if (cacheDir == null) {
+                var resolved = Path.of(integrationSettings.system().imageCacheDir()).toAbsolutePath();
+                try {
+                    Files.createDirectories(resolved);
+                } catch (IOException exception) {
+                    log.warn("图片缓存目录创建失败，缓存降级为直连代理：{} ({})", resolved, exception.getMessage());
+                }
+                cacheDir = resolved;
+            }
+            return cacheDir;
         }
     }
 
@@ -151,7 +168,7 @@ public class ListingImageCacheService {
 
     private void writeCache(String hash, ImageProxyService.FetchedImage image) {
         try {
-            var tmp = cacheDir.resolve(hash + ".tmp");
+            var tmp = cacheDir().resolve(hash + ".tmp");
             Files.write(tmp, image.payload());
             Files.move(tmp, payloadPath(hash), StandardCopyOption.REPLACE_EXISTING);
             Files.writeString(typePath(hash), image.contentType(), StandardCharsets.UTF_8);
@@ -161,11 +178,11 @@ public class ListingImageCacheService {
     }
 
     private Path payloadPath(String hash) {
-        return cacheDir.resolve(hash + ".img");
+        return cacheDir().resolve(hash + ".img");
     }
 
     private Path typePath(String hash) {
-        return cacheDir.resolve(hash + ".type");
+        return cacheDir().resolve(hash + ".type");
     }
 
     @PreDestroy

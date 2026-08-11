@@ -23,8 +23,12 @@ import org.springframework.transaction.annotation.Transactional;
 @RequiredArgsConstructor
 public class CrawlerScheduleService {
 
+    /** 采集锁 TTL：够跑完一轮最慢的插件，进程崩溃后也能自动解锁 */
+    private static final long CRAWL_LOCK_TTL_SECONDS = 3600;
+
     private final CrawlerScheduleRepository scheduleRepository;
     private final CrawlerPluginRegistry pluginRegistry;
+    private final com.renti.agent.infrastructure.redis.RedisRateLimiter rateLimiter;
 
     /** 插件列表（含各自调度状态） */
     @Transactional
@@ -49,10 +53,20 @@ public class CrawlerScheduleService {
         if (plugin == null) {
             return IngestionService.error("plugin_not_found", "采集插件不存在。");
         }
-        var options = pluginRegistry.pluginOptions(plugin, optionsFrom(payload));
-        var result = pluginRegistry.run(plugin, options);
-        markRun(plugin.id(), result, OffsetDateTime.now());
-        return result;
+        // 同插件并发跑会重复抓取、互相拖慢，还会更快触发源站限流。
+        // 锁自带 TTL，进程崩溃也会自动释放；Redis 未启用或故障时直接放行（不阻塞采集）。
+        var lockName = "crawl:" + plugin.id();
+        if (!rateLimiter.tryLock(lockName, CRAWL_LOCK_TTL_SECONDS)) {
+            return IngestionService.error("plugin_running", "该插件正在运行中，请等待本轮结束。");
+        }
+        try {
+            var options = pluginRegistry.pluginOptions(plugin, optionsFrom(payload));
+            var result = pluginRegistry.run(plugin, options);
+            markRun(plugin.id(), result, OffsetDateTime.now());
+            return result;
+        } finally {
+            rateLimiter.unlock(lockName);
+        }
     }
 
     /** 停止插件当前运行（仅支持 stoppable 的插件，如小红书渠道的采集子进程） */

@@ -32,14 +32,40 @@ public class JinaEmbeddingClient {
     private final HttpClientFactory httpClientFactory;
     private final IntegrationSettingsService settings;
     private final CurlHelperRelay relay;
+    private final com.renti.agent.infrastructure.redis.RedisCacheService redisCache;
+
+    /** 缓存回读用的类型标记 */
+    private static final com.fasterxml.jackson.core.type.TypeReference<List<Double>> VECTOR_TYPE =
+            new com.fasterxml.jackson.core.type.TypeReference<>() {
+            };
 
     /** 浏览器 UA：第三方网关（router.tumuer.me 等）有 Cloudflare 风控，非浏览器 UA 会被 1010 拦截 */
     private static final String BROWSER_UA =
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0 Safari/537.36";
 
-    /** 查询向量（task=retrieval.query） */
+    /**
+     * 查询向量（task=retrieval.query）。
+     * 带 Redis 热缓存——同一句查询反复出现（改筛选条件重搜、MQE 生成的等价问法）时直接命中，
+     * 省掉嵌入接口的配额与往返延迟。文档向量不缓存：只嵌一次就落 Qdrant 了。
+     */
     public List<Double> embedQuery(String text) {
-        return embedSingle(text, "retrieval.query");
+        var config = settings.redis();
+        if (!config.enabled() || !config.upstreamCache()) {
+            return embedSingle(text, "retrieval.query");
+        }
+        var rag = settings.rag();
+        var model = rag.jinaModel().isBlank() ? rag.embeddingModel() : rag.jinaModel();
+        var cacheKey = "emb:" + model + ":"
+                + com.renti.agent.infrastructure.redis.RedisCacheService.digest(text);
+        var hit = redisCache.get(cacheKey, VECTOR_TYPE);
+        if (hit != null && !hit.isEmpty()) {
+            return hit;
+        }
+        var vector = embedSingle(text, "retrieval.query");
+        if (vector != null && !vector.isEmpty()) {
+            redisCache.put(cacheKey, vector, config.embeddingTtlSeconds());
+        }
+        return vector;
     }
 
     /** 文档向量（task=retrieval.passage） */

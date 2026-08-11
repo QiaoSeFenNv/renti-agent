@@ -27,12 +27,24 @@ public class SessionService {
     public static final String USER_COOKIE = "renti_session";
     public static final String ADMIN_COOKIE = "renti_admin_session";
 
+    /** 会话解析结果的缓存时长：短 TTL 换「禁用账号后很快生效」 */
+    private static final long SESSION_CACHE_TTL_SECONDS = 600;
+
+    private static final com.fasterxml.jackson.core.type.TypeReference<UserPrincipal> USER_PRINCIPAL_TYPE =
+            new com.fasterxml.jackson.core.type.TypeReference<>() {
+            };
+    private static final com.fasterxml.jackson.core.type.TypeReference<AdminPrincipal> ADMIN_PRINCIPAL_TYPE =
+            new com.fasterxml.jackson.core.type.TypeReference<>() {
+            };
+
     private final UserRepository userRepository;
     private final UserSessionRepository userSessionRepository;
     private final AdminUserRepository adminUserRepository;
     private final AdminSessionRepository adminSessionRepository;
     private final PasswordService passwordService;
     private final RentiProperties properties;
+    private final com.renti.agent.infrastructure.redis.RedisCacheService redisCache;
+    private final com.renti.agent.modules.platform.application.IntegrationSettingsService integrationSettings;
 
     /** 创建用户会话并返回 token 原文 */
     @Transactional
@@ -64,12 +76,20 @@ public class SessionService {
         if (token == null || token.isBlank()) {
             return Optional.empty();
         }
-        return userSessionRepository.findByTokenHash(passwordService.sha256Hex(token))
+        var tokenHash = passwordService.sha256Hex(token);
+        var cacheKey = "sess:user:" + tokenHash;
+        var cached = sessionCacheEnabled() ? redisCache.get(cacheKey, USER_PRINCIPAL_TYPE) : null;
+        if (cached != null) {
+            return Optional.of(cached);
+        }
+        var resolved = userSessionRepository.findByTokenHash(tokenHash)
                 .filter(session -> session.getExpiresAt().isAfter(OffsetDateTime.now()))
                 .flatMap(session -> userRepository.findById(session.getUserId()))
                 .filter(user -> "active".equals(user.getStatus()))
                 .map(user -> new UserPrincipal(
                         user.getId(), user.getEmail(), user.getNickname(), user.isEmailVerified()));
+        resolved.ifPresent(principal -> cachePrincipal(cacheKey, principal));
+        return resolved;
     }
 
     @Transactional(readOnly = true)
@@ -77,23 +97,52 @@ public class SessionService {
         if (token == null || token.isBlank()) {
             return Optional.empty();
         }
-        return adminSessionRepository.findByTokenHash(passwordService.sha256Hex(token))
+        var tokenHash = passwordService.sha256Hex(token);
+        var cacheKey = "sess:admin:" + tokenHash;
+        var cached = sessionCacheEnabled() ? redisCache.get(cacheKey, ADMIN_PRINCIPAL_TYPE) : null;
+        if (cached != null) {
+            return Optional.of(cached);
+        }
+        var resolved = adminSessionRepository.findByTokenHash(tokenHash)
                 .filter(session -> session.getExpiresAt().isAfter(OffsetDateTime.now()))
                 .flatMap(session -> adminUserRepository.findById(session.getAdminId()))
                 .map(admin -> new AdminPrincipal(admin.getId(), admin.getUsername(), admin.getDisplayName()));
+        resolved.ifPresent(principal -> cachePrincipal(cacheKey, principal));
+        return resolved;
+    }
+
+    /**
+     * 会话热层：PG 仍是唯一权威（会话本身照常写库），Redis 只存解析结果。
+     * TTL 只有 {@value #SESSION_CACHE_TTL_SECONDS} 秒——短到禁用账号/改资料后很快自然生效，
+     * 又足以吃掉高频请求里的重复查表。
+     */
+    private void cachePrincipal(String cacheKey, Object principal) {
+        if (sessionCacheEnabled()) {
+            redisCache.put(cacheKey, principal, SESSION_CACHE_TTL_SECONDS);
+        }
+    }
+
+    private boolean sessionCacheEnabled() {
+        var config = integrationSettings.redis();
+        return config.enabled() && config.sessionCache();
     }
 
     @Transactional
     public void revokeUserSession(String token) {
         if (token != null && !token.isBlank()) {
-            userSessionRepository.deleteByTokenHash(passwordService.sha256Hex(token));
+            var tokenHash = passwordService.sha256Hex(token);
+            userSessionRepository.deleteByTokenHash(tokenHash);
+            // 登出必须立刻失效，不能等 TTL 到期
+            redisCache.evict("sess:user:" + tokenHash);
         }
     }
 
     @Transactional
     public void revokeAdminSession(String token) {
         if (token != null && !token.isBlank()) {
-            adminSessionRepository.deleteByTokenHash(passwordService.sha256Hex(token));
+            var tokenHash = passwordService.sha256Hex(token);
+            adminSessionRepository.deleteByTokenHash(tokenHash);
+            redisCache.evict("sess:admin:" + tokenHash);
         }
     }
 

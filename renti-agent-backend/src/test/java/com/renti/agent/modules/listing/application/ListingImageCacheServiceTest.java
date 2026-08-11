@@ -10,6 +10,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 
 import com.renti.agent.modules.ingestion.domain.ListingNormalizer;
+import com.renti.agent.modules.platform.application.IntegrationSettingsService;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -28,7 +29,10 @@ class ListingImageCacheServiceTest {
         var proxy = mock(ImageProxyService.class);
         var freshPayload = new byte[]{(byte) 0xff, (byte) 0xd8, (byte) 0xff, 0x01};
         when(proxy.fetch(url)).thenReturn(new ImageProxyService.FetchedImage(freshPayload, "image/jpeg"));
-        var service = new ListingImageCacheService(proxy, cacheDir.toString());
+        var settings = mock(IntegrationSettingsService.class);
+        when(settings.system()).thenReturn(new IntegrationSettingsService.SystemSettings(
+                "", "", "", cacheDir.toString()));
+        var service = new ListingImageCacheService(proxy, settings);
 
         try {
             var image = service.fetchCached(url);

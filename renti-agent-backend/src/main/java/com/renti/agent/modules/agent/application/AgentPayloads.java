@@ -61,8 +61,9 @@ public final class AgentPayloads {
     }
 
     /**
-     * 解析本次请求应使用的 LLM override：个人自备 Key 优先；否则平台配置 + 按用途模型
-     * （用户按用途自选 > modelProfile 档位映射 > 平台默认模型）。返回 {override, personal}。
+     * 解析本次请求应使用的 LLM override：个人自备 Key 优先；否则取平台 LLM 配置池的首个端点
+     * + 按用途模型（用户按用途自选 &gt; modelProfile 档位映射 &gt; 该端点默认模型），
+     * 池内其余端点作为 fallbacks 一并透传，由 Python 侧顺序降级。
      */
     public static Map<String, Object> resolveLlm(
             com.renti.agent.modules.platform.application.IntegrationSettingsService integrationSettings,
@@ -71,18 +72,54 @@ public final class AgentPayloads {
         if (!personal.isEmpty()) {
             return personal;
         }
-        var cfg = integrationSettings.llm();
-        if (cfg.apiKey().isBlank()) {
+        var chain = integrationSettings.llmProviders();
+        if (chain.isEmpty()) {
             return Map.of();
         }
         var purposeModel = text(userSettings == null ? null : userSettings.get(purposeModelKey));
-        var model = !purposeModel.isEmpty() ? purposeModel : integrationSettings.llmModelForProfile(modelProfile);
-        Map<String, Object> llm = new java.util.LinkedHashMap<>();
-        llm.put("provider", cfg.provider());
-        llm.put("apiKey", cfg.apiKey());
-        llm.put("baseUrl", cfg.baseUrl());
-        llm.put("model", model);
+        Map<String, Object> llm = new java.util.LinkedHashMap<>(
+                endpointPayload(chain.get(0), purposeModel, modelProfile));
+        var fallbacks = chain.stream().skip(1)
+                .map(member -> endpointPayload(member, purposeModel, modelProfile))
+                .toList();
+        if (!fallbacks.isEmpty()) {
+            llm.put("fallbacks", fallbacks);
+        }
         return llm;
+    }
+
+    /** 单个池成员 → Python 侧可直接使用的端点 payload */
+    private static Map<String, Object> endpointPayload(
+            com.renti.agent.modules.platform.application.IntegrationSettingsService.LlmProvider member,
+            String purposeModel, String modelProfile) {
+        Map<String, Object> payload = new java.util.LinkedHashMap<>();
+        payload.put("provider", member.provider());
+        payload.put("apiKey", member.apiKey());
+        payload.put("baseUrl", member.baseUrl());
+        payload.put("model", purposeModel.isEmpty() ? member.modelForProfile(modelProfile) : purposeModel);
+        return payload;
+    }
+
+    /**
+     * Redis 配置透传给 Python：实例表 + 键前缀 + TTL。
+     * 由请求携带而非 Python 自己读库——改配置立刻对两侧同时生效，也免得 Python 再连一次 PG。
+     * 未启用或未开上游缓存时返回空表，Python 侧即视为禁用。
+     */
+    public static Map<String, Object> redisConfig(
+            com.renti.agent.modules.platform.application.IntegrationSettingsService integrationSettings) {
+        var config = integrationSettings.redis();
+        if (!config.enabled() || !config.upstreamCache()) {
+            return Map.of();
+        }
+        var instances = new java.util.ArrayList<Map<String, Object>>();
+        for (var instance : config.instances()) {
+            instances.add(Map.of("name", instance.name(), "url", instance.url()));
+        }
+        Map<String, Object> payload = new java.util.LinkedHashMap<>();
+        payload.put("instances", instances);
+        payload.put("keyPrefix", config.keyPrefix());
+        payload.put("ttl", Map.of("mapSeconds", config.mapTtlSeconds()));
+        return payload;
     }
 
     public static String text(Object value) {

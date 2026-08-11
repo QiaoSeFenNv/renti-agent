@@ -61,11 +61,14 @@ public class AmapClient implements MapProvider {
 
     private final RentiProperties properties;
     private final HttpClientFactory httpClientFactory;
+    private final com.renti.agent.modules.platform.application.IntegrationSettingsService integrationSettings;
     private volatile RestClient restClient;
 
-    public AmapClient(RentiProperties properties, HttpClientFactory httpClientFactory) {
+    public AmapClient(RentiProperties properties, HttpClientFactory httpClientFactory,
+                      com.renti.agent.modules.platform.application.IntegrationSettingsService integrationSettings) {
         this.properties = properties;
         this.httpClientFactory = httpClientFactory;
+        this.integrationSettings = integrationSettings;
     }
 
     public boolean available() {
@@ -334,9 +337,9 @@ public class AmapClient implements MapProvider {
         return restClient;
     }
 
+    /** Key 取自配置中心（管理端「地图供应商」页），未配置时回落 env */
     private String apiKey() {
-        var key = properties.amap() == null ? null : properties.amap().webServiceKey();
-        return key == null ? "" : key.strip();
+        return integrationSettings.mapKeys().amapWebServiceKey();
     }
 
     private static double[] parseLocation(Object value) {

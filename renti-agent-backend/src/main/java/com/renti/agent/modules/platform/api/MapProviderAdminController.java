@@ -35,27 +35,30 @@ public class MapProviderAdminController {
     private final IntegrationSettingsService integrationSettings;
     private final MapProviderRouter mapProviderRouter;
 
-    /** 当前配置 + 可用性 + 调用计数 */
+    /** 当前配置 + 可用性 + 调用计数（Key 只回显掩码，不返回原文） */
     @GetMapping
     public Map<String, Object> providers(@CurrentAdmin AdminPrincipal admin) {
         var chain = mapProviderRouter.providerChain();
         var chainNames = chain.stream().map(provider -> provider.name()).toList();
         var counters = mapProviderRouter.callCounters();
+        var keys = integrationSettings.mapKeys();
 
         var rows = new ArrayList<Map<String, Object>>();
         for (var known : KNOWN) {
             var name = known.get("name");
             var provider = mapProviderRouter.providerByName(name);
+            var key = "amap".equals(name) ? keys.amapWebServiceKey() : keys.tiandituServerKey();
             var row = new LinkedHashMap<String, Object>();
             row.put("name", name);
             row.put("label", known.get("label"));
             row.put("enabled", chainNames.contains(name));
             row.put("order", chainNames.indexOf(name) >= 0 ? chainNames.indexOf(name) : KNOWN.size());
             row.put("keyConfigured", provider.available());
+            row.put("keyMasked", mask(key));
             var calls = new LinkedHashMap<String, Long>();
-            counters.forEach((key, value) -> {
-                if (key.startsWith(name + ":")) {
-                    calls.put(key.substring(name.length() + 1), value);
+            counters.forEach((counterKey, value) -> {
+                if (counterKey.startsWith(name + ":")) {
+                    calls.put(counterKey.substring(name.length() + 1), value);
                 }
             });
             row.put("calls", calls);
@@ -69,12 +72,17 @@ public class MapProviderAdminController {
         return body;
     }
 
-    /** {order:["tianditu","amap"], enabled:{"tianditu":true,"amap":true}} → 存配置中心，即时生效 */
+    /**
+     * {order:[...], enabled:{...}, keys:{tianditu:"...", amap:"..."}} → 存配置中心，即时生效。
+     * keys 中留空的项不覆盖已存 Key（前端不回显原文）；传 "-" 表示清空该 Key 回落 env。
+     */
     @PutMapping
     public Map<String, Object> update(@CurrentAdmin AdminPrincipal admin,
                                       @RequestBody(required = false) Map<String, Object> payload) {
         var source = payload == null ? Map.<String, Object>of() : payload;
-        var mapProviders = new LinkedHashMap<String, Object>();
+        var config = new LinkedHashMap<>(integrationSettings.rawConfig());
+        var mapProviders = config.get("mapProviders") instanceof Map<?, ?> existing
+                ? new LinkedHashMap<String, Object>(castMap(existing)) : new LinkedHashMap<String, Object>();
         if (source.get("order") instanceof List<?> order) {
             mapProviders.put("order", order.stream().map(String::valueOf).toList());
         }
@@ -83,11 +91,40 @@ public class MapProviderAdminController {
             enabled.forEach((key, value) -> normalized.put(String.valueOf(key), Boolean.TRUE.equals(value)));
             mapProviders.put("enabled", normalized);
         }
-        var config = new LinkedHashMap<>(integrationSettings.rawConfig());
+        if (source.get("keys") instanceof Map<?, ?> keys) {
+            applyKey(mapProviders, "tiandituServerKey", keys.get("tianditu"));
+            applyKey(mapProviders, "amapWebServiceKey", keys.get("amap"));
+        }
         config.put("mapProviders", mapProviders);
         integrationSettings.saveRawConfig(config);
-        integrationSettings.invalidate();
-        log.info("Admin {} updated map providers: {}", admin.username(), mapProviders);
+        log.info("Admin {} updated map providers: order={} enabled={}", admin.username(),
+                mapProviders.get("order"), mapProviders.get("enabled"));
         return providers(admin);
+    }
+
+    /** 空值不覆盖（前端不回显原文）；"-" 清空回落 env */
+    private void applyKey(Map<String, Object> section, String field, Object value) {
+        var text = value == null ? "" : String.valueOf(value).strip();
+        if (text.isEmpty()) {
+            return;
+        }
+        section.put(field, "-".equals(text) ? "" : text);
+    }
+
+    /** 只露头尾，便于确认「填的是哪一把」而不泄露原文 */
+    private static String mask(String key) {
+        var clean = key == null ? "" : key.strip();
+        if (clean.isEmpty()) {
+            return "";
+        }
+        if (clean.length() <= 8) {
+            return "*".repeat(clean.length());
+        }
+        return clean.substring(0, 4) + "****" + clean.substring(clean.length() - 4);
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> castMap(Map<?, ?> value) {
+        return (Map<String, Object>) value;
     }
 }

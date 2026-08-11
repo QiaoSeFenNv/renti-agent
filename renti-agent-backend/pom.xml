@@ -51,6 +51,12 @@
             <groupId>org.springframework.security</groupId>
             <artifactId>spring-security-crypto</artifactId>
         </dependency>
+        <!-- Redis 客户端：只用裸 lettuce-core（连接按实例自建、分片自路由），
+             不引 spring-boot-starter-data-redis，避免其单实例自动装配与本项目的多实例分片冲突。 -->
+        <dependency>
+            <groupId>io.lettuce</groupId>
+            <artifactId>lettuce-core</artifactId>
+        </dependency>
         <dependency>
             <groupId>org.projectlombok</groupId>
             <artifactId>lombok</artifactId>

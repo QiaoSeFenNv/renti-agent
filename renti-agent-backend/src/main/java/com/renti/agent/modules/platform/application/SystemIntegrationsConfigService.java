@@ -58,7 +58,7 @@ public class SystemIntegrationsConfigService {
     @Transactional
     public Map<String, Object> mergeAndSave(Map<String, Object> incoming) {
         var result = normalize(integrationSettingsService.rawConfig());
-        for (var section : List.of("rag", "neo4j", "llm", "auth")) {
+        for (var section : List.of("rag", "neo4j", "llm", "auth", "mapProviders", "system", "redis")) {
             if (!(incoming.get(section) instanceof Map<?, ?>)) {
                 continue;
             }
@@ -93,14 +93,20 @@ public class SystemIntegrationsConfigService {
         return asMap(normalize(integrationSettingsService.rawConfig()).get("neo4j"));
     }
 
-    /** 对齐旧 normalize_system_integrations_config */
+    /**
+     * 对齐旧 normalize_system_integrations_config：已知字段补默认值并做范围校验。
+     *
+     * <p>各段以「保留原有键 + 覆盖已知键」的方式归一化——LLM 配置池 providers、
+     * availableModels/modelProfiles、mapProviders/system 段都必须原样留存，
+     * 否则管理端每保存一次集成配置就会把这些配置清空。</p>
+     */
     public Map<String, Object> normalize(Map<String, Object> values) {
         var source = values == null ? Map.<String, Object>of() : values;
         var rag = asMap(source.get("rag"));
         var neo4j = asMap(source.get("neo4j"));
         var llm = asMap(source.get("llm"));
 
-        var ragOut = new LinkedHashMap<String, Object>();
+        var ragOut = new LinkedHashMap<>(rag);
         ragOut.put("qdrantUrl", text(rag.get("qdrantUrl"), ""));
         ragOut.put("qdrantApiKey", text(rag.get("qdrantApiKey"), ""));
         ragOut.put("qdrantCollection", text(rag.get("qdrantCollection"), DEFAULT_QDRANT_COLLECTION));
@@ -131,7 +137,7 @@ public class SystemIntegrationsConfigService {
         if (rag.get("rerankProviders") instanceof List<?> rps) ragOut.put("rerankProviders", rps);
         ragOut.put("timeoutSeconds", boundedDouble(rag.get("timeoutSeconds"), 15.0, 1.0, 120.0));
 
-        var neo4jOut = new LinkedHashMap<String, Object>();
+        var neo4jOut = new LinkedHashMap<>(neo4j);
         neo4jOut.put("url", text(neo4j.get("url"), ""));
         neo4jOut.put("apiKey", text(neo4j.get("apiKey"), ""));
         neo4jOut.put("username", text(neo4j.get("username"), "neo4j"));
@@ -148,21 +154,118 @@ public class SystemIntegrationsConfigService {
             neo4jOut.put("instances", instances);
         }
 
-        var llmOut = new LinkedHashMap<String, Object>();
+        var llmOut = new LinkedHashMap<>(llm);
         llmOut.put("deepseekBaseUrl", text(llm.get("deepseekBaseUrl"), DEFAULT_DEEPSEEK_BASE_URL));
         llmOut.put("deepseekApiKey", text(llm.get("deepseekApiKey"), ""));
         llmOut.put("deepseekChatModel", text(llm.get("deepseekChatModel"), "deepseek-chat"));
         llmOut.put("deepseekTimeoutSeconds", boundedDouble(llm.get("deepseekTimeoutSeconds"), 12.0, 1.0, 120.0));
+        llmOut.put("providers", normalizeLlmProviders(llm.get("providers")));
 
-        var result = new LinkedHashMap<String, Object>();
+        var result = new LinkedHashMap<>(source);
         result.put("rag", ragOut);
         result.put("neo4j", neo4jOut);
         result.put("llm", llmOut);
-        // 保留认证/邮件段（游客登录开关 + SMTP），避免 normalize 丢弃
-        if (source.get("auth") instanceof Map<?, ?> authMap) {
-            result.put("auth", asMap(authMap));
+        result.put("mapProviders", normalizeMapProviders(asMap(source.get("mapProviders"))));
+        result.put("system", normalizeSystem(asMap(source.get("system"))));
+        result.put("redis", normalizeRedis(asMap(source.get("redis"))));
+        // 认证/邮件段（游客登录开关 + SMTP）由 source 拷贝原样带出
+        return result;
+    }
+
+    /**
+     * Redis 集群段：实例表 + 键前缀 + 功能开关 + TTL。
+     * 实例 URL 内含密码，与 rag/neo4j/llm 的密钥一致，对已登录管理员按原文回显，
+     * 前端整表提交、整表覆盖（名称与 URL 都为空的行视为删除）。
+     */
+    private Map<String, Object> normalizeRedis(Map<String, Object> section) {
+        var out = new LinkedHashMap<>(section);
+        var instances = new java.util.ArrayList<Map<String, Object>>();
+        if (section.get("instances") instanceof List<?> rows) {
+            for (var raw : rows) {
+                if (!(raw instanceof Map<?, ?> map)) {
+                    continue;
+                }
+                var item = asMap(map);
+                var url = text(item.get("url"), "");
+                var name = text(item.get("name"), "");
+                if (url.isEmpty() && name.isEmpty()) {
+                    continue;
+                }
+                var instance = new LinkedHashMap<String, Object>();
+                instance.put("name", name.isEmpty() ? "instance-" + (instances.size() + 1) : name);
+                instance.put("url", url);
+                instance.put("transport", choice(item.get("transport"), Set.of("auto", "rest", "resp"), "auto"));
+                instance.put("enabled", bool(item.get("enabled"), true));
+                instances.add(instance);
+            }
+        }
+        out.put("instances", instances);
+        out.put("keyPrefix", text(section.get("keyPrefix"), "renti:"));
+        out.put("timeoutSeconds", boundedDouble(section.get("timeoutSeconds"), 3.0, 0.5, 30.0));
+
+        var features = asMap(section.get("features"));
+        var featuresOut = new LinkedHashMap<String, Object>();
+        featuresOut.put("upstreamCache", bool(features.get("upstreamCache"), true));
+        featuresOut.put("llmCache", bool(features.get("llmCache"), true));
+        featuresOut.put("rateLimit", bool(features.get("rateLimit"), true));
+        featuresOut.put("sessionCache", bool(features.get("sessionCache"), false));
+        out.put("features", featuresOut);
+
+        var ttl = asMap(section.get("ttl"));
+        var ttlOut = new LinkedHashMap<String, Object>();
+        ttlOut.put("mapSeconds", boundedInt(ttl.get("mapSeconds"), 86400, 60, 2592000));
+        ttlOut.put("embeddingSeconds", boundedInt(ttl.get("embeddingSeconds"), 86400, 60, 2592000));
+        ttlOut.put("llmSeconds", boundedInt(ttl.get("llmSeconds"), 3600, 60, 2592000));
+        out.put("ttl", ttlOut);
+        return out;
+    }
+
+    /** LLM 配置池：逐个成员校验字段并补默认值，顺序即调用降级顺序 */
+    private List<Map<String, Object>> normalizeLlmProviders(Object value) {
+        var result = new java.util.ArrayList<Map<String, Object>>();
+        if (!(value instanceof List<?> rows)) {
+            return result;
+        }
+        for (var raw : rows) {
+            if (!(raw instanceof Map<?, ?> map)) {
+                continue;
+            }
+            var item = asMap(map);
+            var baseUrl = text(item.get("baseUrl"), "");
+            var chatModel = text(item.get("chatModel"), "");
+            if (baseUrl.isEmpty() && chatModel.isEmpty() && text(item.get("apiKey"), "").isEmpty()) {
+                continue;
+            }
+            var member = new LinkedHashMap<String, Object>();
+            member.put("name", text(item.get("name"), baseUrl.isEmpty() ? "未命名端点" : baseUrl));
+            member.put("provider", choice(item.get("provider"), Set.of("openai", "anthropic"), "openai"));
+            member.put("baseUrl", baseUrl);
+            member.put("apiKey", text(item.get("apiKey"), ""));
+            member.put("chatModel", chatModel);
+            member.put("modelProfiles", asMap(item.get("modelProfiles")));
+            member.put("enabled", bool(item.get("enabled"), true));
+            member.put("timeoutSeconds", boundedDouble(item.get("timeoutSeconds"), 30.0, 1.0, 300.0));
+            result.add(member);
         }
         return result;
+    }
+
+    /** 地图供应商段：启用顺序由地图管理页维护，这里只补 Key 字段，不覆盖 order/enabled */
+    private Map<String, Object> normalizeMapProviders(Map<String, Object> section) {
+        var out = new LinkedHashMap<>(section);
+        out.put("tiandituServerKey", text(section.get("tiandituServerKey"), ""));
+        out.put("amapWebServiceKey", text(section.get("amapWebServiceKey"), ""));
+        return out;
+    }
+
+    /** 系统运行参数段：全部允许留空（留空即回落 env 兜底值） */
+    private Map<String, Object> normalizeSystem(Map<String, Object> section) {
+        var out = new LinkedHashMap<>(section);
+        out.put("curlHelperUrl", text(section.get("curlHelperUrl"), ""));
+        out.put("imageProxy", text(section.get("imageProxy"), ""));
+        out.put("agentBaseUrl", text(section.get("agentBaseUrl"), ""));
+        out.put("imageCacheDir", text(section.get("imageCacheDir"), ""));
+        return out;
     }
 
     /** 对齐旧 _public_system_integrations_config：保留密钥原文，并附 xxxConfigured 布尔便于前端展示状态 */
@@ -188,6 +291,9 @@ public class SystemIntegrationsConfigService {
         result.put("neo4j", neo4j);
         result.put("llm", llm);
         result.put("auth", auth);
+        result.put("mapProviders", asMap(safe.get("mapProviders")));
+        result.put("system", asMap(safe.get("system")));
+        result.put("redis", asMap(safe.get("redis")));
         return result;
     }
 

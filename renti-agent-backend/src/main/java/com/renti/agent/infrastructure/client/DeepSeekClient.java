@@ -9,8 +9,9 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
 /**
- * 平台 LLM 客户端：从配置中心读取 provider/key/baseUrl/模型，经 {@link LlmGateway} 调用，
- * 管理端修改后即刻生效。类名保留 DeepSeekClient 以兼容既有引用。
+ * 平台 LLM 客户端：从配置中心读取 LLM 配置池（llm.providers），按顺序调用，
+ * 前一个端点失败自动降级下一个；管理端修改后即刻生效。
+ * 池为空时回落单端点旧配置。类名保留 DeepSeekClient 以兼容既有引用。
  */
 @Slf4j
 @Component
@@ -19,6 +20,22 @@ public class DeepSeekClient {
 
     private final IntegrationSettingsService settings;
     private final LlmGateway llmGateway;
+    private final com.renti.agent.infrastructure.redis.RedisCacheService redisCache;
+    private final com.renti.agent.infrastructure.redis.RedisRateLimiter rateLimiter;
+
+    /** 缓存回读用的类型标记 */
+    private static final com.fasterxml.jackson.core.type.TypeReference<String> ANSWER_TYPE =
+            new com.fasterxml.jackson.core.type.TypeReference<>() {
+            };
+
+    /**
+     * 温度上限：只有足够确定性的调用才缓存。
+     * 高温调用要的就是每次不一样（生成多样问法、创意描述），缓存会把它变成永远同一个答案。
+     */
+    private static final double CACHEABLE_TEMPERATURE = 0.2;
+
+    /** 每分钟调用上限：防批量任务打爆网关配额；Redis 不可用时不限流 */
+    private static final int CALLS_PER_MINUTE = 120;
 
     /** 一条对话消息 */
     public record ChatMessage(String role, String content) {
@@ -32,37 +49,80 @@ public class DeepSeekClient {
         }
     }
 
-    /** 是否已配置可用的 API Key */
+    /** 配置池中是否存在可用端点 */
     public boolean isConfigured() {
-        return !settings.llm().apiKey().isBlank();
+        return !settings.llmProviders().isEmpty();
     }
 
     /**
-     * 同步对话补全，返回首个 choice 的文本内容。
+     * 同步对话补全，返回首个 choice 的文本内容。各端点用自己的模型名。
      *
-     * @throws BusinessException 上游失败或未配置时抛出（调用方决定是否降级）
+     * @throws BusinessException 池内端点全部失败或未配置时抛出（调用方决定是否降级）
      */
-    @SuppressWarnings("unchecked")
     public String chat(List<ChatMessage> messages, double temperature) {
-        var llm = settings.llm();
-        if (llm.apiKey().isBlank()) {
-            throw BusinessException.upstream("平台 LLM API Key 未配置。");
-        }
-        return llmGateway.chat(
-                new LlmGateway.LlmEndpoint(llm.provider(), llm.baseUrl(), llm.apiKey(), llm.chatModel(), llm.timeoutSeconds()),
-                messages, temperature);
+        return chainCall(null, messages, temperature);
     }
 
-    /** 平台配置 + 指定模型（按用途/档位选模） */
+    /**
+     * 指定模型名的对话补全（按用途/档位选模）。模型名不随降级改变——
+     * 换端点重试同一个模型，避免用户选定的模型被静默替换。
+     */
     public String chatWithModel(String model, List<ChatMessage> messages, double temperature) {
-        var llm = settings.llm();
-        if (llm.apiKey().isBlank()) {
+        return chainCall(model, messages, temperature);
+    }
+
+    /** 沿配置池顺序调用，失败降级下一个；全部失败抛出最后一次的异常 */
+    private String chainCall(String explicitModel, List<ChatMessage> messages, double temperature) {
+        var chain = settings.llmProviders();
+        if (chain.isEmpty()) {
             throw BusinessException.upstream("平台 LLM API Key 未配置。");
         }
-        var chosen = model == null || model.isBlank() ? llm.chatModel() : model;
-        return llmGateway.chat(
-                new LlmGateway.LlmEndpoint(llm.provider(), llm.baseUrl(), llm.apiKey(), chosen, llm.timeoutSeconds()),
-                messages, temperature);
+        var useExplicit = explicitModel != null && !explicitModel.isBlank();
+        var redis = settings.redis();
+        // 缓存键只认「模型 + 消息内容 + 温度」，与走到池里第几个端点无关：
+        // 同一个模型换端点重试，答案在语义上应当是可互换的。
+        var primaryModel = useExplicit ? explicitModel.strip() : chain.get(0).chatModel();
+        var cacheable = redis.enabled() && redis.llmCache() && temperature <= CACHEABLE_TEMPERATURE;
+        String cacheKey = null;
+        if (cacheable) {
+            cacheKey = "llm:" + primaryModel + ":"
+                    + com.renti.agent.infrastructure.redis.RedisCacheService.digest(fingerprint(messages, temperature));
+            var hit = redisCache.get(cacheKey, ANSWER_TYPE);
+            if (hit != null && !hit.isBlank()) {
+                return hit;
+            }
+        }
+        if (redis.enabled() && redis.rateLimit() && !rateLimiter.allow("llm", CALLS_PER_MINUTE)) {
+            throw BusinessException.upstream("平台 LLM 调用过于频繁，请稍后再试。");
+        }
+
+        RuntimeException last = null;
+        for (var member : chain) {
+            var model = useExplicit ? explicitModel.strip() : member.chatModel();
+            try {
+                var answer = llmGateway.chat(
+                        new LlmGateway.LlmEndpoint(member.provider(), member.baseUrl(), member.apiKey(),
+                                model, member.timeoutSeconds()),
+                        messages, temperature);
+                if (cacheKey != null && answer != null && !answer.isBlank()) {
+                    redisCache.put(cacheKey, answer, redis.llmTtlSeconds());
+                }
+                return answer;
+            } catch (RuntimeException exception) {
+                last = exception;
+                log.warn("LLM 端点 {}（{}）调用失败，尝试下一个：{}", member.name(), model, exception.getMessage());
+            }
+        }
+        throw last;
+    }
+
+    /** 消息序列 + 温度的稳定指纹，作为缓存键素材 */
+    private static String fingerprint(List<ChatMessage> messages, double temperature) {
+        var joined = new StringBuilder().append(temperature).append('\n');
+        for (var message : messages) {
+            joined.append(message.role()).append(':').append(message.content()).append('\n');
+        }
+        return joined.toString();
     }
 
     /**

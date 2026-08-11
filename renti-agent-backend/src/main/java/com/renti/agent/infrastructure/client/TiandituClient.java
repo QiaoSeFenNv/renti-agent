@@ -42,16 +42,19 @@ public class TiandituClient implements MapProvider {
     private final HttpClientFactory httpClientFactory;
     private final ObjectMapper objectMapper;
     private final CityRepository cityRepository;
+    private final com.renti.agent.modules.platform.application.IntegrationSettingsService integrationSettings;
     /** 城市名 → 天地图 specify 编码（156+adcode），启动后按需加载 */
     private final Map<String, String> adcodeCache = new ConcurrentHashMap<>();
     private volatile RestClient restClient;
 
     public TiandituClient(RentiProperties properties, HttpClientFactory httpClientFactory,
-                          ObjectMapper objectMapper, CityRepository cityRepository) {
+                          ObjectMapper objectMapper, CityRepository cityRepository,
+                          com.renti.agent.modules.platform.application.IntegrationSettingsService integrationSettings) {
         this.properties = properties;
         this.httpClientFactory = httpClientFactory;
         this.objectMapper = objectMapper;
         this.cityRepository = cityRepository;
+        this.integrationSettings = integrationSettings;
     }
 
     @Override
@@ -440,10 +443,9 @@ public class TiandituClient implements MapProvider {
                 ? "http://api.tianditu.gov.cn" : tianditu.baseUrl();
     }
 
+    /** Key 取自配置中心（管理端「地图供应商」页），未配置时回落 env */
     private String serverKey() {
-        var tianditu = properties.tianditu();
-        var key = tianditu == null ? null : tianditu.serverKey();
-        return key == null ? "" : key.strip();
+        return integrationSettings.mapKeys().tiandituServerKey();
     }
 
     private static String encode(String value) {

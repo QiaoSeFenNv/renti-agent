@@ -15,10 +15,12 @@ import apiClient from '../../services/apiClient.js'
 function AdminMapProvidersPage() {
   const { loading, error, data, reload } = useAsyncData(() => apiClient.get('/api/admin/map-providers'), [])
   const [draft, setDraft] = useState(null)
+  const [keys, setKeys] = useState({})
   const [saving, setSaving] = useState(false)
   const [notice, setNotice] = useState('')
 
   const providers = draft ?? (Array.isArray(data?.providers) ? data.providers : [])
+  const dirty = Boolean(draft) || Object.values(keys).some((value) => String(value || '').trim() !== '')
 
   const ensureDraft = () => {
     if (!draft) setDraft(providers.map((row) => ({ ...row })))
@@ -48,10 +50,16 @@ function AdminMapProvidersPage() {
       const payload = {
         order: rows.map((row) => row.name),
         enabled: Object.fromEntries(rows.map((row) => [row.name, Boolean(row.enabled)])),
+        keys: Object.fromEntries(
+          Object.entries(keys)
+            .map(([name, value]) => [name, String(value || '').trim()])
+            .filter(([, value]) => value !== ''),
+        ),
       }
       const result = await apiClient.put('/api/admin/map-providers', payload)
       if (result?.ok === false) throw new Error(result?.summary || '保存失败')
       setDraft(null)
+      setKeys({})
       setNotice('已保存并即时生效（含 LLM 工具链）。')
       reload()
     } catch (err) {
@@ -73,12 +81,12 @@ function AdminMapProvidersPage() {
           </p>
         </div>
         <div className="flex items-center gap-2">
-          {draft && (
-            <Button variant="secondary" size="sm" onClick={() => setDraft(null)}>
+          {dirty && (
+            <Button variant="secondary" size="sm" onClick={() => { setDraft(null); setKeys({}) }}>
               放弃修改
             </Button>
           )}
-          <Button size="sm" loading={saving} disabled={!draft || saving} onClick={save}>
+          <Button size="sm" loading={saving} disabled={!dirty || saving} onClick={save}>
             保存并生效
           </Button>
         </div>
@@ -138,6 +146,20 @@ function AdminMapProvidersPage() {
                   ))}
                 </div>
               )}
+              <div className="w-full">
+                <label className="block text-xs text-ink-500" htmlFor={`key-${row.name}`}>
+                  服务端 Key{row.keyMasked ? `（当前 ${row.keyMasked}）` : '（当前未配置）'}
+                </label>
+                <input
+                  id={`key-${row.name}`}
+                  type="password"
+                  autoComplete="new-password"
+                  value={keys[row.name] ?? ''}
+                  onChange={(e) => setKeys((prev) => ({ ...prev, [row.name]: e.target.value }))}
+                  placeholder="留空则不修改；填 - 表示清空并回落 .env"
+                  className="mt-1 w-full rounded-lg bg-white/[0.03] px-3 py-2 font-mono text-xs text-ink-900 ring-1 ring-white/10 focus:outline-none focus:ring-brand-500"
+                />
+              </div>
             </CardBody>
           </Card>
         ))}
@@ -147,6 +169,7 @@ function AdminMapProvidersPage() {
         <CardHeader title="说明" />
         <CardBody className="space-y-1.5 text-xs leading-5 text-ink-500">
           <p>· 天地图为国家地理信息公共服务平台，个人开发者免费；高德为商业配额。建议天地图在前、高德兜底。</p>
+          <p>· Key 存于数据库配置中心，保存后即时生效；留空表示不修改，填 - 清空后回落 .env 的兜底值。</p>
           <p>· 调用计数为本次进程启动以来的累计值，重启后清零；地理编码命中持久缓存时不产生任何调用。</p>
           <p>· 前端地图瓦片渲染由 VITE_MAP_PROVIDER 环境变量控制（需重新构建前端），此页只管服务端接口。</p>
         </CardBody>

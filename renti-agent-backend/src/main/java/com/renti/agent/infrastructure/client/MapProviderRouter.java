@@ -10,6 +10,7 @@ import java.util.function.Function;
 import com.renti.agent.common.config.RentiProperties;
 import com.renti.agent.infrastructure.persistence.entity.GeocodeCacheEntity;
 import com.renti.agent.infrastructure.persistence.repository.GeocodeCacheRepository;
+import com.renti.agent.infrastructure.redis.RedisCacheService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.annotation.Primary;
 import org.springframework.stereotype.Component;
@@ -33,17 +34,24 @@ public class MapProviderRouter implements MapProvider {
     private final AmapClient amapClient;
     private final GeocodeCacheRepository geocodeCacheRepository;
     private final com.renti.agent.modules.platform.application.IntegrationSettingsService integrationSettings;
+    private final com.renti.agent.infrastructure.redis.RedisCacheService redisCache;
+    /** 缓存回读用的类型标记 */
+    private static final com.fasterxml.jackson.core.type.TypeReference<AmapResult> MAP_RESULT_TYPE =
+            new com.fasterxml.jackson.core.type.TypeReference<>() {
+            };
     /** 调用计数：provider:capability → 次数，管理页展示配额消耗 */
     private final Map<String, AtomicLong> counters = new ConcurrentHashMap<>();
 
     public MapProviderRouter(RentiProperties properties, TiandituClient tiandituClient,
                              AmapClient amapClient, GeocodeCacheRepository geocodeCacheRepository,
-                             com.renti.agent.modules.platform.application.IntegrationSettingsService integrationSettings) {
+                             com.renti.agent.modules.platform.application.IntegrationSettingsService integrationSettings,
+                             com.renti.agent.infrastructure.redis.RedisCacheService redisCache) {
         this.properties = properties;
         this.tiandituClient = tiandituClient;
         this.amapClient = amapClient;
         this.geocodeCacheRepository = geocodeCacheRepository;
         this.integrationSettings = integrationSettings;
+        this.redisCache = redisCache;
     }
 
     @Override
@@ -112,31 +120,68 @@ public class MapProviderRouter implements MapProvider {
 
     @Override
     public AmapResult inputtips(String keywords, String city, int limit) {
-        return route("inputtips", provider -> provider.inputtips(keywords, city, limit));
+        return cached("inputtips", key(keywords, city, limit),
+                () -> route("inputtips", provider -> provider.inputtips(keywords, city, limit)));
     }
 
     @Override
     public AmapResult regeo(double longitude, double latitude) {
-        return route("regeo", provider -> provider.regeo(longitude, latitude));
+        return cached("regeo", key(longitude, latitude),
+                () -> route("regeo", provider -> provider.regeo(longitude, latitude)));
     }
 
     @Override
     public AmapResult searchAround(double longitude, double latitude, int radiusMeters, String keywords, int limit) {
-        return route("around", provider -> provider.searchAround(longitude, latitude, radiusMeters, keywords, limit));
+        return cached("around", key(longitude, latitude, radiusMeters, keywords, limit),
+                () -> route("around", provider -> provider.searchAround(longitude, latitude, radiusMeters, keywords, limit)));
     }
 
     @Override
     public AmapResult distance(double originLongitude, double originLatitude,
                                double destinationLongitude, double destinationLatitude, String distanceType) {
-        return route("distance", provider ->
-                provider.distance(originLongitude, originLatitude, destinationLongitude, destinationLatitude, distanceType));
+        return cached("distance", key(originLongitude, originLatitude, destinationLongitude, destinationLatitude, distanceType),
+                () -> route("distance", provider ->
+                        provider.distance(originLongitude, originLatitude, destinationLongitude, destinationLatitude, distanceType)));
     }
 
     @Override
     public AmapResult transitRoute(double originLongitude, double originLatitude,
                                    double destinationLongitude, double destinationLatitude, String city) {
-        return route("transit", provider ->
-                provider.transitRoute(originLongitude, originLatitude, destinationLongitude, destinationLatitude, city));
+        return cached("transit", key(originLongitude, originLatitude, destinationLongitude, destinationLatitude, city),
+                () -> route("transit", provider ->
+                        provider.transitRoute(originLongitude, originLatitude, destinationLongitude, destinationLatitude, city)));
+    }
+
+    /**
+     * 上游结果的 Redis 热缓存：命中直接返回，未命中调用上游并把 success 结果写回。
+     * 只缓存 success——把 error/skipped 缓存下来会把一次偶发故障放大成一整段时间的假故障；
+     * empty（真实查无结果）同样不缓存，避免上游数据更新后长期读到旧的空结果。
+     * geocode 不走这里：它已有 PG 持久缓存。
+     */
+    private AmapResult cached(String capability, String parameters, java.util.function.Supplier<AmapResult> loader) {
+        var config = integrationSettings.redis();
+        if (!config.enabled() || !config.upstreamCache()) {
+            return loader.get();
+        }
+        var cacheKey = "map:" + capability + ":" + RedisCacheService.digest(parameters);
+        var hit = redisCache.get(cacheKey, MAP_RESULT_TYPE);
+        if (hit != null) {
+            return hit;
+        }
+        var result = loader.get();
+        if (result != null && result.isSuccess()) {
+            redisCache.put(cacheKey, result, config.mapTtlSeconds());
+        }
+        return result;
+    }
+
+    /** 把调用参数拼成缓存键素材（顺序固定，避免同参数生成不同键） */
+    private static String key(Object... parts) {
+        var joined = new StringBuilder();
+        for (var part : parts) {
+            joined.append(part == null ? "" : String.valueOf(part)).append('|');
+        }
+        return joined.toString();
     }
 
     /** 观测用：各供应商×能力累计调用次数 */

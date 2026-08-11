@@ -36,7 +36,7 @@ from typing_extensions import TypedDict
 
 from app import tools
 from app.config import settings
-from app.llm import extract_json_object, get_chat_model, llm_configured, message_text
+from app.llm import chat_model_candidates, extract_json_object, get_chat_model, llm_configured, message_text
 
 AGENT_NAME = "PropertyChatAgent"
 AGENT_VERSION = "property-chat-v3-langgraph"
@@ -243,7 +243,9 @@ def _agent_node(state: ChatState) -> dict[str, Any]:
         messages = messages[-MAX_KEEP_MESSAGES:]
 
     system = SystemMessage(content=_system_prompt(state))
-    model = get_chat_model(temperature=0.3).bind_tools(_tool_specs())
+    # 逐个池成员绑定工具后再串降级链：主端点失败自动切下一个（bind_tools 必须在 fallbacks 之前）
+    bound = [item.bind_tools(_tool_specs()) for item in chat_model_candidates(temperature=0.3)]
+    model = bound[0].with_fallbacks(bound[1:]) if len(bound) > 1 else bound[0]
     # 流式生成（打字机效果）：优先用 stream，不支持则回退 invoke
     try:
         response = model.stream([system, *messages])
