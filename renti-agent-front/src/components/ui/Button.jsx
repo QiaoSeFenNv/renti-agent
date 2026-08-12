@@ -43,10 +43,12 @@ function Button({
     ].join(' '),
     dark: 'bg-ink-950 text-surface-deep hover:bg-white active:bg-ink-800',
   }
+  // 尺寸读 CSS 变量：前台用 :root 的宽松值，后台（[data-ui="admin"]）覆盖成紧凑值，
+  // 组件本身不需要知道自己在哪个场景里。
   const sizes = {
-    sm: 'h-8 px-3.5 text-xs gap-1.5',
-    md: 'h-10 px-5 text-sm gap-2',
-    lg: 'h-12 px-7 text-base gap-2',
+    sm: 'h-[var(--ctl-h-sm)] px-[var(--ctl-px-sm)] text-[length:var(--ctl-fs-sm)] gap-1.5',
+    md: 'h-[var(--ctl-h-md)] px-[var(--ctl-px-md)] text-[length:var(--ctl-fs-md)] gap-2',
+    lg: 'h-[var(--ctl-h-lg)] px-[var(--ctl-px-lg)] text-[length:var(--ctl-fs-lg)] gap-2',
   }
 
   return (
@@ -54,7 +56,7 @@ function Button({
       type={type}
       disabled={disabled || loading}
       className={[
-        'relative inline-flex select-none items-center justify-center overflow-hidden rounded-full font-medium',
+        'relative inline-flex select-none items-center justify-center overflow-hidden rounded-[var(--radius-control)] font-medium',
         'transition-all duration-200 ease-out',
         'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-400',
         'disabled:cursor-not-allowed disabled:opacity-40 disabled:shadow-none disabled:hover:translate-y-0 disabled:hover:brightness-100',

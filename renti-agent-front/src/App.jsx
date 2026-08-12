@@ -23,6 +23,7 @@ const AdminOverviewPage = lazy(() => import('./pages/admin/AdminOverviewPage.jsx
 const AdminUsersPage = lazy(() => import('./pages/admin/AdminUsersPage.jsx'))
 const AdminIngestionPage = lazy(() => import('./pages/admin/AdminIngestionPage.jsx'))
 const AdminListingsPage = lazy(() => import('./pages/admin/AdminListingsPage.jsx'))
+const AdminImportedListingsPage = lazy(() => import('./pages/admin/AdminImportedListingsPage.jsx'))
 const AdminVectorStorePage = lazy(() => import('./pages/admin/AdminVectorStorePage.jsx'))
 const AdminRagConfigPage = lazy(() => import('./pages/admin/AdminRagConfigPage.jsx'))
 const AdminGraphStorePage = lazy(() => import('./pages/admin/AdminGraphStorePage.jsx'))
@@ -110,6 +111,7 @@ function App() {
             <Route path="users" element={<AdminUsersPage />} />
             <Route path="ingestion" element={<AdminIngestionPage />} />
             <Route path="listings" element={<AdminListingsPage />} />
+            <Route path="imported-listings" element={<AdminImportedListingsPage />} />
             <Route path="vector-store" element={<AdminVectorStorePage />} />
             <Route path="rag-config" element={<AdminRagConfigPage />} />
             <Route path="graph-store" element={<AdminGraphStorePage />} />

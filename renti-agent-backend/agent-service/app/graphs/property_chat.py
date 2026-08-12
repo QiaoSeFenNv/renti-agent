@@ -34,7 +34,7 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.graph.message import add_messages
 from typing_extensions import TypedDict
 
-from app import tools
+from app import search, tools
 from app.config import settings
 from app.llm import chat_model_candidates, extract_json_object, get_chat_model, llm_configured, message_text
 
@@ -60,6 +60,8 @@ class ChatState(TypedDict, total=False):
     favorites_context: list[dict[str, Any]]
     tool_rounds: int
     trace: list[dict[str, str]]
+    web_search_enabled: bool
+    data_scope: str
 
 
 _checkpointer_lock = threading.Lock()
@@ -92,7 +94,7 @@ def _get_checkpointer() -> tuple[Any, str]:
 # ---------------------------------------------------------------------------
 
 
-def _tool_specs() -> list[dict[str, Any]]:
+def _tool_specs(web_search_enabled: bool = False) -> list[dict[str, Any]]:
     def spec(name: str, description: str, properties: dict[str, Any], required: list[str]) -> dict[str, Any]:
         return {
             "type": "function",
@@ -103,7 +105,7 @@ def _tool_specs() -> list[dict[str, Any]]:
             },
         }
 
-    return [
+    specs = [
         spec(
             "search_similar_listings",
             "按自然语言描述在同城语义检索相似的已发布房源，回答“有没有更便宜/类似的选择”。",
@@ -150,6 +152,30 @@ def _tool_specs() -> list[dict[str, Any]]:
         ),
     ]
 
+    # 用户在聊天页打开「联网查询」后才挂上；关闭时 LLM 根本看不到这个工具，
+    # 不会尝试调用，也就不会消耗搜索额度。
+    if web_search_enabled:
+        specs.append(
+            spec(
+                "web_search",
+                "联网搜索外部公开信息，用于回答本平台数据覆盖不到的问题："
+                "小区口碑与住户评价、片区租金行情与走势、周边规划与在建项目、开发商/公寓品牌风评、"
+                "学区与政策等。"
+                "【严禁】用它查本房源的价格/户型/面积/图片/通勤/周边 POI——这些必须用上面的内部工具，"
+                "内部数据是一手的，搜索结果是二手的，不得用搜索结果覆盖内部数据。"
+                "查询词必须自带上下文（城市+小区名+意图），例如「上海 中远两湾城 租房 口碑」，"
+                "不要直接把用户原话当查询词。",
+                {
+                    "query": {
+                        "type": "string",
+                        "description": "搜索查询词，需含城市与小区/片区名，如「上海 张江 租金行情 2026」",
+                    },
+                },
+                ["query"],
+            )
+        )
+    return specs
+
 
 def _execute_tool(name: str, args: dict[str, Any], state: ChatState) -> str:
     trace = state.get("trace") or []
@@ -157,15 +183,22 @@ def _execute_tool(name: str, args: dict[str, Any], state: ChatState) -> str:
     listing = state.get("listing") or {}
     listing_id = state.get("listing_id") or ""
     user_id = int(state.get("user_id") or 0)
+    data_scope = str(state.get("data_scope") or "all")
 
     def dump(value: Any) -> str:
         return json.dumps(value, ensure_ascii=False, default=str)[:6000]
 
     if name == "search_similar_listings":
-        hits = tools.search_listings_vector(str(args.get("text") or ""), city, 5, trace)
+        hits = tools.search_listings_vector(str(args.get("text") or ""), city, 5, trace, data_scope, user_id)
         return dump({"hits": hits[:5]})
+    if name == "web_search":
+        query = str(args.get("query") or "").strip()
+        results = search.web_search(query)
+        trace.append({"tool": "web_search", "status": "ok" if results else "empty", "summary": query[:60]})
+        # 直接给格式化文本而非 JSON：带来源的可读文本更利于模型标注出处
+        return search.format_for_llm(results)
     if name == "related_listings":
-        related = tools.search_listings_graph([listing_id] if listing_id else [], city, trace)
+        related = tools.search_listings_graph([listing_id] if listing_id else [], city, trace, data_scope, user_id)
         return dump({"related": related[:5]})
     if name == "around_poi":
         lon, lat = _listing_coords(listing)
@@ -244,7 +277,9 @@ def _agent_node(state: ChatState) -> dict[str, Any]:
 
     system = SystemMessage(content=_system_prompt(state))
     # 逐个池成员绑定工具后再串降级链：主端点失败自动切下一个（bind_tools 必须在 fallbacks 之前）
-    bound = [item.bind_tools(_tool_specs()) for item in chat_model_candidates(temperature=0.3)]
+    # 工具清单随「联网查询」开关变化：关闭时 web_search 根本不出现在清单里
+    specs = _tool_specs(bool(state.get("web_search_enabled")))
+    bound = [item.bind_tools(specs) for item in chat_model_candidates(temperature=0.3)]
     model = bound[0].with_fallbacks(bound[1:]) if len(bound) > 1 else bound[0]
     # 流式生成（打字机效果）：优先用 stream，不支持则回退 invoke
     try:
@@ -409,7 +444,7 @@ async def run_property_chat_stream(payload: dict[str, Any]):
         yield json.dumps({"type": "error", "code": "message_required", "summary": "请输入要询问的问题。"}, ensure_ascii=False) + "\n"
         return
     if not listing and listing_id:
-        listing = tools.listing_detail(listing_id, trace) or {}
+        listing = tools.listing_detail(listing_id, trace, user_id) or {}
     if not llm_configured():
         trace.append({"tool": "property_chat_agent", "status": "not_configured", "summary": "DeepSeek 未配置，使用本地回答。"})
         fallback = _fallback_chat_answer(question, listing, trace)
@@ -443,11 +478,13 @@ async def run_property_chat_stream(payload: dict[str, Any]):
         "user_id": user_id,
         "tool_rounds": 0,
         "trace": trace,
+        "web_search_enabled": bool(payload.get("webSearchEnabled")),
+        "data_scope": str(payload.get("dataScope") or "all"),
     }
     if favorite_ids:
         favorites_context = [
             _public_listing(row) | {"listingId": row.get("listingId") or row.get("id")}
-            for row in tools.listing_details(favorite_ids, trace)
+            for row in tools.listing_details(favorite_ids, trace, user_id)
         ]
         state_input["favorites_context"] = favorites_context
 
@@ -457,6 +494,10 @@ async def run_property_chat_stream(payload: dict[str, Any]):
     last_tool_names: set[str] = set()
 
     def _producer() -> None:
+        # threading.Thread 不传播 asyncio 任务上下文里的 ContextVar（_llm_override/_llm_disabled），
+        # 在子线程里重新应用，否则线程内会回落到环境变量 DeepSeek 配置导致 401
+        set_llm_override(payload.get("llm"))
+        set_llm_disabled(bool(payload.get("llmDisabled")))
         try:
             for event in graph.stream(state_input, config=config, stream_mode="messages"):
                 bridge_queue.put(("event", event))
@@ -494,15 +535,19 @@ async def run_property_chat_stream(payload: dict[str, Any]):
             elif tool_call_chunks and not msg_chunk.content:
                 # 工具调用参数增量：无文本内容，跳过
                 continue
-            text = str(msg_chunk.content or "")
+            # content 可能是 str 或 List[dict]（DeepSeek 推理模型返回 thinking/text 内容块）：
+            # 只用 message_text 提取 text 部分，避免把 thinking 原始 JSON 当回答吐出去
+            text = message_text(msg_chunk)
             if text:
                 delta = _clean_stream_delta(text)
                 if delta:
                     yield json.dumps({"type": "content", "delta": delta}, ensure_ascii=False) + "\n"
     except Exception as exc:
         trace.append({"tool": "property_chat_agent", "status": "fallback",
-                      "summary": f"LangGraph 问答失败：{exc.__class__.__name__}: {str(exc)[:120]}"})
-        yield json.dumps({"type": "error", "summary": f"{exc.__class__.__name__}: {str(exc)[:200]}"}, ensure_ascii=False) + "\n"
+                      "summary": f"LangGraph 问答失败，已用本地回答兜底：{exc.__class__.__name__}: {str(exc)[:120]}"})
+        fallback = _fallback_chat_answer(question, listing, trace)
+        yield json.dumps({"type": "content", "delta": fallback.get("content", ""), "done": True}, ensure_ascii=False) + "\n"
+        yield json.dumps({"type": "final", **fallback}, ensure_ascii=False) + "\n"
         return
 
     try:
@@ -564,7 +609,7 @@ def run_property_chat(payload: dict[str, Any]) -> dict[str, Any]:
     if not question:
         return {"ok": False, "code": "message_required", "summary": "请输入要询问的问题。"}
     if not listing and listing_id:
-        listing = tools.listing_detail(listing_id, trace) or {}
+        listing = tools.listing_detail(listing_id, trace, user_id) or {}
     if not llm_configured():
         trace.append({"tool": "property_chat_agent", "status": "not_configured", "summary": "DeepSeek 未配置，使用本地回答。"})
         return _fallback_chat_answer(question, listing, trace)
@@ -595,11 +640,13 @@ def run_property_chat(payload: dict[str, Any]) -> dict[str, Any]:
         "user_id": user_id,
         "tool_rounds": 0,
         "trace": trace,
+        "web_search_enabled": bool(payload.get("webSearchEnabled")),
+        "data_scope": str(payload.get("dataScope") or "all"),
     }
     if favorite_ids:
         favorites_context = [
             _public_listing(row) | {"listingId": row.get("listingId") or row.get("id")}
-            for row in tools.listing_details(favorite_ids, trace)
+            for row in tools.listing_details(favorite_ids, trace, user_id)
         ]
         state_input["favorites_context"] = favorites_context
 

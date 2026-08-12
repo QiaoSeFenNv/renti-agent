@@ -62,10 +62,10 @@ public class ListingController {
         return payload;
     }
 
-    /** 房源详情：{ok, listing, detail(PropertyDetail)}，对齐旧 published_listing_detail_payload */
+    /** 房源详情：{ok, listing, detail(PropertyDetail)}；imp- 前缀经 Resolver 路由到用户导入库 */
     @GetMapping("/{listingId}")
     public Map<String, Object> detail(@PathVariable String listingId, @CurrentUser UserPrincipal user) {
-        return listingAdminService.publishedDetail(listingId);
+        return listingAdminService.publishedDetail(listingId, user.id());
     }
 
     /** 房源深度分析：高德补全通勤/周边并缓存（对齐旧 property_analysis.py） */

@@ -34,12 +34,17 @@ export const adminService = {
   updateNotification: (id, payload) => apiClient.put(`/api/admin/notifications/${id}`, payload),
   deleteNotification: (id) => apiClient.delete(`/api/admin/notifications/${id}`),
 
+  // 用户导入房源管理
+  getImportedListings: (params) => apiClient.get('/api/admin/imported-listings', { params }),
+  reindexImportedListing: (id) => apiClient.post(`/api/admin/imported-listings/${id}/reindex`, {}),
+
   // 系统集成配置
   getIntegrationsConfig: () => apiClient.get('/api/admin/system-integrations/config'),
   updateIntegrationsConfig: (payload) =>
     apiClient.put('/api/admin/system-integrations/config', payload),
   testLlmPool: () => apiClient.post('/api/admin/system-integrations/llm-test', {}),
   testRedis: () => apiClient.post('/api/admin/system-integrations/redis-test', {}),
+  testSearch: () => apiClient.post('/api/admin/system-integrations/search-test', {}),
 
   // 采集中心
   getIngestionOverview: () => apiClient.get('/api/admin/listing-ingestion/overview'),

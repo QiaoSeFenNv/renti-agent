@@ -77,6 +77,38 @@ public class IntegrationSettingsService {
     }
 
     /**
+     * 用户导入房源的独立基础设施（userImport 段）：与平台房源物理隔离。
+     * 所有用户导入的数据共用这一套 Qdrant + Neo4j，库内按 ownerUserId 过滤隔离。
+     */
+    public record UserImportSettings(
+            String qdrantUrl, String qdrantApiKey, String qdrantCollection,
+            String neo4jUri, String neo4jUsername, String neo4jPassword, String neo4jDatabase,
+            boolean enabled) {
+
+        public boolean configured() {
+            return enabled
+                    && !qdrantUrl.isBlank() && !qdrantApiKey.isBlank() && !qdrantCollection.isBlank()
+                    && !neo4jUri.isBlank();
+        }
+    }
+
+    /** 搜索引擎配置：一个引擎（Tavily 入池、LangSearch 免费直配）；monthlyQuota 用于 Tavily 额度限流 */
+    public record SearchEngine(String name, String provider, String apiKey, String endpoint,
+                               boolean enabled, long monthlyQuota) {
+    }
+
+    /**
+     * 搜索引擎配置（search 段）。引擎列表空 = 整个搜索工具禁用。
+     * apiKey 按密钥字段脱敏；monthlyQuota 单位为每月可用次数，0 = 不限。
+     */
+    public record SearchSettings(List<SearchEngine> engines, double timeoutSeconds) {
+
+        public boolean enabled() {
+            return engines != null && !engines.isEmpty();
+        }
+    }
+
+    /**
      * Redis 集群配置。Redis 是「可失去的热层」：整段留空即全局禁用，
      * 任一实例不可用时业务自动回落原路径（PG / 直连上游），只损性能不损功能。
      * 故不设 env 兜底——库里没配就是没有。
@@ -289,6 +321,50 @@ public class IntegrationSettingsService {
                 (long) num(ttl, "mapSeconds", 86400),
                 (long) num(ttl, "embeddingSeconds", 86400),
                 (long) num(ttl, "llmSeconds", 3600));
+    }
+
+    /** 搜索引擎配置（search 段）：空列表即禁用搜索工具 */
+    @SuppressWarnings("unchecked")
+    public SearchSettings search() {
+        var section = section("search");
+        var engines = new java.util.ArrayList<SearchEngine>();
+        if (section.get("engines") instanceof List<?> rows) {
+            for (var raw : rows) {
+                if (!(raw instanceof Map<?, ?> map)) {
+                    continue;
+                }
+                var item = (Map<String, Object>) map;
+                if (item.get("enabled") instanceof Boolean enabled && !enabled) {
+                    continue;
+                }
+                var provider = str(item.get("provider"), str(item.get("name"), ""));
+                if (provider.isBlank()) {
+                    continue;
+                }
+                engines.add(new SearchEngine(
+                        str(item.get("name"), provider),
+                        provider,
+                        str(item.get("apiKey"), ""),
+                        str(item.get("endpoint"), ""),
+                        true,
+                        item.get("monthlyQuota") instanceof Number n ? n.longValue() : 0L));
+            }
+        }
+        return new SearchSettings(List.copyOf(engines), num(section, "timeoutSeconds", 15.0));
+    }
+
+    /** 用户导入房源独立基础设施（userImport 段）：独立 Qdrant + Neo4j，与平台物理隔离 */
+    public UserImportSettings userImport() {
+        var section = section("userImport");
+        return new UserImportSettings(
+                str(section, "qdrantUrl", ""),
+                str(section, "qdrantApiKey", ""),
+                str(section, "qdrantCollection", "renti_user_imports"),
+                str(section, "neo4jUri", ""),
+                str(section, "neo4jUsername", "neo4j"),
+                str(section, "neo4jPassword", ""),
+                str(section, "neo4jDatabase", "neo4j"),
+                bool(section, "enabled", false));
     }
 
     public RagSettings rag() {

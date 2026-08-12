@@ -34,6 +34,7 @@ const NAV_GROUPS = [
     items: [
       { to: '/admin/ingestion', label: '采集中心', icon: 'M4 13h4l2 3h4l2-3h4M4 13l2-7h12l2 7M4 13v5a1 1 0 001 1h14a1 1 0 001-1v-5' },
       { to: '/admin/listings', label: '房源管理', icon: 'M3 11l9-7 9 7M5 10v9a1 1 0 001 1h4v-6h4v6h4a1 1 0 001-1v-9' },
+      { to: '/admin/imported-listings', label: '用户导入房源', icon: 'M16 19v-1a4 4 0 00-4-4H7a4 4 0 00-4 4v1m18 0v-1a4 4 0 00-3-3.87M13 7a3 3 0 11-6 0 3 3 0 016 0zm3-2.87a3 3 0 010 5.74' },
     ],
   },
   {
@@ -108,11 +109,12 @@ function SidebarContent({ onNavigate }) {
                     onClick={onNavigate}
                     className={({ isActive }) =>
                       [
-                        'relative flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm transition-colors',
+                        // CCR 的活动态是一张浮起的白卡片，而不是着色底 + 左侧色条
+                        'flex h-9 items-center gap-2.5 rounded-lg px-2.5 text-xs transition-colors',
                         isActive
                           ? isDark
-                            ? 'bg-white/[0.07] font-medium text-white before:absolute before:inset-y-1.5 before:left-0 before:w-1 before:rounded-full before:bg-brand-gradient'
-                            : 'bg-brand-500/10 font-medium text-brand-700 before:absolute before:inset-y-1.5 before:left-0 before:w-1 before:rounded-full before:bg-brand-gradient'
+                            ? 'bg-white/[0.08] font-medium text-white shadow-card'
+                            : 'bg-surface font-medium text-ink-900 shadow-card'
                           : isDark
                             ? 'text-ink-500 hover:bg-white/[0.05] hover:text-white'
                             : 'text-ink-600 hover:bg-ink-100 hover:text-ink-900',
@@ -178,14 +180,9 @@ function AdminLayout() {
   }, [])
 
   return (
-    <div className="flex min-h-screen bg-ink-50">
-      {/* 桌面侧边栏 */}
-      <aside
-        className={[
-          'fixed inset-y-0 left-0 z-30 hidden w-60 border-r lg:block',
-          isDark ? 'border-white/[0.06] bg-surface-deep' : 'border-ink-200/70 bg-surface shadow-card',
-        ].join(' ')}
-      >
+    <div data-ui="admin" className="flex min-h-screen bg-ink-50">
+      {/* 桌面侧边栏：CCR 观感——比页面底稍深、无右描边，靠色差分隔 */}
+      <aside className="fixed inset-y-0 left-0 z-30 hidden w-[248px] bg-surface-deep lg:block">
         <SidebarContent />
       </aside>
 
@@ -193,26 +190,21 @@ function AdminLayout() {
       {drawerOpen && (
         <div className="fixed inset-0 z-40 lg:hidden" role="dialog" aria-modal="true" aria-label="管理导航">
           <div className="absolute inset-0 bg-black/70 backdrop-blur-sm animate-fade-in" onClick={() => setDrawerOpen(false)} />
-          <aside
-            className={[
-              'absolute inset-y-0 left-0 w-60 shadow-float ring-1',
-              isDark ? 'bg-surface-deep ring-white/10' : 'bg-surface ring-ink-200/70',
-            ].join(' ')}
-          >
+          <aside className="absolute inset-y-0 left-0 w-[248px] bg-surface-deep shadow-float">
             <SidebarContent onNavigate={() => setDrawerOpen(false)} />
           </aside>
         </div>
       )}
 
-      <div className="flex min-w-0 flex-1 flex-col lg:pl-60">
-        {/* 顶部面包屑条：暗色下融入深底，亮色下用暖白玻璃避免生硬灰带 */}
+      <div className="flex min-w-0 flex-1 flex-col lg:pl-[248px]">
+        {/* 顶栏：与内容区同底，仅靠发丝描边分隔 */}
         <header
           className={[
-            'sticky top-0 z-20 flex h-14 items-center justify-between gap-3 border-b px-4 backdrop-blur-xl sm:px-6',
-            isDark ? 'border-white/[0.06] bg-surface-deep/70' : 'border-ink-200/70 bg-white/90 shadow-sm',
+            'sticky top-0 z-20 flex h-12 items-center justify-between gap-3 border-b px-4 backdrop-blur-xl sm:px-6',
+            isDark ? 'border-white/[0.06] bg-ink-50/80' : 'border-ink-200/70 bg-ink-50/85',
           ].join(' ')}
         >
-          <div className="flex items-center gap-2 text-sm">
+          <div className="flex items-center gap-2 text-xs">
             <button
               type="button"
               onClick={() => setDrawerOpen(true)}
@@ -234,11 +226,11 @@ function AdminLayout() {
               aria-label={themeLabel}
               title={themeLabel}
               className={[
-                'inline-flex h-8 w-8 items-center justify-center rounded-full text-ink-500 ring-1 ring-inset transition',
+                'inline-flex h-7 w-7 items-center justify-center rounded-lg text-ink-500 ring-[length:var(--hairline)] ring-inset transition',
                 'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-400',
                 isDark
                   ? 'ring-white/10 hover:bg-white/[0.06] hover:text-white'
-                  : 'ring-ink-900/10 hover:bg-ink-900/[0.05] hover:text-ink-900',
+                  : 'bg-surface ring-ink-200 hover:bg-ink-100 hover:text-ink-900',
               ].join(' ')}
             >
               {isDark ? (
@@ -257,10 +249,10 @@ function AdminLayout() {
               onClick={() => setRefreshKey((key) => key + 1)}
               aria-label="刷新当前页数据"
               className={[
-                'flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs text-ink-500 ring-1 ring-inset transition',
+                'flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs text-ink-500 ring-[length:var(--hairline)] ring-inset transition',
                 isDark
                   ? 'ring-white/10 hover:bg-white/[0.06] hover:text-white'
-                  : 'ring-ink-900/10 hover:bg-ink-900/[0.05] hover:text-ink-900',
+                  : 'bg-surface ring-ink-200 hover:bg-ink-100 hover:text-ink-900',
               ].join(' ')}
             >
               <svg className="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -272,7 +264,7 @@ function AdminLayout() {
         </header>
 
         {/* key 变化触发子页面整体重挂载，实现「刷新」 */}
-        <main className="min-w-0 flex-1 px-4 py-8 sm:px-8" key={refreshKey}>
+        <main className="min-w-0 flex-1 px-4 py-5 sm:px-6" key={refreshKey}>
           <Outlet />
         </main>
       </div>

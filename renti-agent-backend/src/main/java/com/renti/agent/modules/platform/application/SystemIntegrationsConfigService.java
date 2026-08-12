@@ -58,7 +58,7 @@ public class SystemIntegrationsConfigService {
     @Transactional
     public Map<String, Object> mergeAndSave(Map<String, Object> incoming) {
         var result = normalize(integrationSettingsService.rawConfig());
-        for (var section : List.of("rag", "neo4j", "llm", "auth", "mapProviders", "system", "redis")) {
+        for (var section : List.of("rag", "neo4j", "llm", "auth", "mapProviders", "system", "redis", "search", "userImport")) {
             if (!(incoming.get(section) instanceof Map<?, ?>)) {
                 continue;
             }
@@ -168,8 +168,61 @@ public class SystemIntegrationsConfigService {
         result.put("mapProviders", normalizeMapProviders(asMap(source.get("mapProviders"))));
         result.put("system", normalizeSystem(asMap(source.get("system"))));
         result.put("redis", normalizeRedis(asMap(source.get("redis"))));
+        result.put("search", normalizeSearch(asMap(source.get("search"))));
+        result.put("userImport", normalizeUserImport(asMap(source.get("userImport"))));
         // 认证/邮件段（游客登录开关 + SMTP）由 source 拷贝原样带出
         return result;
+    }
+
+    /**
+     * 用户导入房源独立基础设施段（userImport）：独立 Qdrant + Neo4j 连接。
+     * 密钥字段（qdrantApiKey / neo4jPassword）按 SECRET_KEYS 语义处理：空值不覆盖。
+     */
+    private Map<String, Object> normalizeUserImport(Map<String, Object> section) {
+        var out = new LinkedHashMap<>(section);
+        out.put("qdrantUrl", text(section.get("qdrantUrl"), ""));
+        out.put("qdrantApiKey", text(section.get("qdrantApiKey"), ""));
+        out.put("qdrantCollection", text(section.get("qdrantCollection"), "renti_user_imports"));
+        out.put("neo4jUri", text(section.get("neo4jUri"), ""));
+        out.put("neo4jUsername", text(section.get("neo4jUsername"), "neo4j"));
+        out.put("neo4jPassword", text(section.get("neo4jPassword"), ""));
+        out.put("neo4jDatabase", text(section.get("neo4jDatabase"), "neo4j"));
+        out.put("enabled", bool(section.get("enabled"), false));
+        return out;
+    }
+
+    /**
+     * 搜索引擎段：引擎表 + 超时。
+     * apiKey 按密钥字段脱敏处理（留空不覆盖、`-` 清空同其他密钥）。默认 Rationale：
+     * LangSearch 免费直配、Tavily 入池，故无 provider 的跳过，留待管理页补充。
+     */
+    private Map<String, Object> normalizeSearch(Map<String, Object> section) {
+        var out = new LinkedHashMap<>(section);
+        var engines = new java.util.ArrayList<Map<String, Object>>();
+        if (section.get("engines") instanceof List<?> rows) {
+            for (var raw : rows) {
+                if (!(raw instanceof Map<?, ?> map)) {
+                    continue;
+                }
+                var item = asMap(map);
+                var provider = text(item.get("provider"), text(item.get("name"), ""));
+                var name = text(item.get("name"), provider);
+                if (provider.isEmpty() && name.isEmpty()) {
+                    continue;
+                }
+                var engine = new LinkedHashMap<String, Object>();
+                engine.put("name", name.isEmpty() ? "engine-" + (engines.size() + 1) : name);
+                engine.put("provider", provider.isEmpty() ? "langsearch" : provider);
+                engine.put("apiKey", text(item.get("apiKey"), ""));
+                engine.put("endpoint", text(item.get("endpoint"), ""));
+                engine.put("enabled", bool(item.get("enabled"), true));
+                engine.put("monthlyQuota", boundedInt(item.get("monthlyQuota"), 0, 0, 100000));
+                engines.add(engine);
+            }
+        }
+        out.put("engines", engines);
+        out.put("timeoutSeconds", boundedDouble(section.get("timeoutSeconds"), 15.0, 1.0, 60.0));
+        return out;
     }
 
     /**
@@ -294,6 +347,8 @@ public class SystemIntegrationsConfigService {
         result.put("mapProviders", asMap(safe.get("mapProviders")));
         result.put("system", asMap(safe.get("system")));
         result.put("redis", asMap(safe.get("redis")));
+        result.put("search", asMap(safe.get("search")));
+        result.put("userImport", asMap(safe.get("userImport")));
         return result;
     }
 

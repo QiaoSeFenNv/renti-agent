@@ -17,14 +17,14 @@ export function TextField({
   return (
     <div className={className}>
       {label && (
-        <label htmlFor={id} className="mb-1.5 block text-sm font-medium text-ink-700">
+        <label htmlFor={id} className="mb-1.5 block text-[length:var(--label-fs)] font-medium text-ink-700">
           {label}
         </label>
       )}
       <input
         id={id}
         className={[
-          'h-11 w-full rounded-xl border-0 bg-surface px-3.5 text-sm text-ink-900 ring-1 ring-inset transition duration-200',
+          'h-[var(--field-h)] w-full rounded-[var(--radius-field)] border-0 bg-surface px-3 text-[length:var(--field-fs)] text-ink-900 ring-[length:var(--hairline)] ring-inset transition duration-200',
           'placeholder:text-ink-300 focus:bg-surface focus:ring-2',
           error ? 'ring-rose-500/50 focus:ring-rose-500' : 'ring-ink-200/70 focus:ring-brand-500/70',
           inputClassName,
@@ -69,7 +69,7 @@ export function SelectField({ label, error, className = '', id: idProp, children
   return (
     <div className={className}>
       {label && (
-        <label htmlFor={id} className="mb-1.5 block text-sm font-medium text-ink-700">
+        <label htmlFor={id} className="mb-1.5 block text-[length:var(--label-fs)] font-medium text-ink-700">
           {label}
         </label>
       )}
@@ -77,8 +77,8 @@ export function SelectField({ label, error, className = '', id: idProp, children
         <select
           id={id}
           className={[
-            'h-11 w-full cursor-pointer appearance-none truncate rounded-xl border-0 bg-surface pl-3.5 pr-9 text-sm text-ink-900',
-            'ring-1 ring-inset transition duration-200 focus:bg-surface focus:ring-2',
+            'h-[var(--field-h)] w-full cursor-pointer appearance-none truncate rounded-[var(--radius-field)] border-0 bg-surface pl-3 pr-9 text-[length:var(--field-fs)] text-ink-900',
+            'ring-[length:var(--hairline)] ring-inset transition duration-200 focus:bg-surface focus:ring-2',
             error ? 'ring-rose-500/50' : 'ring-ink-200/70 hover:ring-ink-300/80 focus:ring-brand-500/70',
           ].join(' ')}
           {...rest}

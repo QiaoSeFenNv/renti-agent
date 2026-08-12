@@ -52,6 +52,93 @@ function StatusSection() {
 
 /* ---------------- Qdrant 连接配置 ---------------- */
 
+/** 用户导入房源独立库：状态只读 + 连接可编辑（userImport 段），与平台库物理隔离 */
+function UserImportQdrantSection({ onFlash }) {
+  const { loading, error, data, reload } = useAsyncData(() => adminService.getIntegrationsConfig(), [])
+  const [draft, setDraft] = useState(null)
+  const [saving, setSaving] = useState(false)
+  const [saveError, setSaveError] = useState(null)
+
+  const config = read(data, 'userImport') ?? {}
+  const configured = Boolean(read(config, 'qdrantUrl')) && Boolean(read(config, 'neo4jUri'))
+  const enabled = read(config, 'enabled') !== false
+
+  if (!loading && !error && data && draft === null) {
+    setDraft({
+      qdrantUrl: read(config, 'qdrantUrl', ''),
+      qdrantCollection: read(config, 'qdrantCollection', 'renti_user_imports'),
+      qdrantApiKey: read(config, 'qdrantApiKey', ''),
+      neo4jUri: read(config, 'neo4jUri', ''),
+      neo4jUsername: read(config, 'neo4jUsername', 'neo4j'),
+      neo4jPassword: read(config, 'neo4jPassword', ''),
+      neo4jDatabase: read(config, 'neo4jDatabase', 'neo4j'),
+      enabled: enabled,
+    })
+  }
+
+  const setField = (key, value) => setDraft((prev) => ({ ...prev, [key]: value }))
+
+  const handleSave = async () => {
+    setSaving(true)
+    setSaveError(null)
+    try {
+      await adminService.updateIntegrationsConfig({
+        userImport: {
+          ...draft,
+          qdrantApiKey: draft.qdrantApiKey || undefined,
+          neo4jPassword: draft.neo4jPassword || undefined,
+        },
+      })
+      onFlash?.('用户导入库配置已保存')
+      setDraft(null)
+      reload()
+    } catch (err) {
+      setSaveError(err)
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  if (loading) return <LoadingBlock text="正在加载用户导入库配置…" className="py-8" />
+  if (error) return <ErrorBar error={error} onRetry={reload} />
+
+  return (
+    <div className="space-y-3">
+      <Card>
+        <CardHeader
+          title="用户导入库"
+          description="用户导入房源独立基础设施（Qdrant + Neo4j），与平台房源物理隔离；所有用户共用，库内按 ownerUserId 隔离"
+          actions={<Button size="sm" loading={saving} onClick={handleSave} disabled={!draft}>保存配置</Button>}
+        />
+        <CardBody className="space-y-4">
+          {saveError && <ErrorBar error={saveError} />}
+          <div className="flex flex-wrap items-center gap-2">
+            {enabled ? <Badge tone="success">已启用</Badge> : <Badge tone="danger">未启用</Badge>}
+            {configured ? <Badge tone="success">连接已配置</Badge> : <Badge tone="warning">连接未配置</Badge>}
+          </div>
+          {draft && (
+            <>
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <TextField label="Qdrant URL" value={draft.qdrantUrl} onChange={(e) => setField('qdrantUrl', e.target.value)} placeholder="https://…" />
+                <TextField label="Qdrant Collection" value={draft.qdrantCollection} onChange={(e) => setField('qdrantCollection', e.target.value)} />
+                <SecretField label="Qdrant API Key" value={draft.qdrantApiKey} onChange={(v) => setField('qdrantApiKey', v)} />
+                <TextField label="Neo4j URI" value={draft.neo4jUri} onChange={(e) => setField('neo4jUri', e.target.value)} placeholder="neo4j+s://…" />
+                <TextField label="Neo4j 用户名" value={draft.neo4jUsername} onChange={(e) => setField('neo4jUsername', e.target.value)} />
+                <SecretField label="Neo4j 密码" value={draft.neo4jPassword} onChange={(v) => setField('neo4jPassword', v)} />
+                <TextField label="Neo4j 数据库" value={draft.neo4jDatabase} onChange={(e) => setField('neo4jDatabase', e.target.value)} />
+              </div>
+              <label className="flex items-center gap-2 text-sm text-ink-700">
+                <input type="checkbox" checked={draft.enabled} onChange={(e) => setField('enabled', e.target.checked)} className="h-4 w-4 rounded accent-brand-500" />
+                启用用户导入向量化/图谱
+              </label>
+            </>
+          )}
+        </CardBody>
+      </Card>
+    </div>
+  )
+}
+
 function QdrantConfigSection({ onFlash }) {
   const { loading, error, data, reload } = useAsyncData(() => adminService.getRagConfig(), [])
   const [draft, setDraft] = useState(null)
@@ -598,6 +685,7 @@ function AdminVectorStorePage() {
 
       <StatusSection />
       <QdrantConfigSection onFlash={showFlash} />
+      <UserImportQdrantSection onFlash={showFlash} />
       <SearchSection />
       <PointsSection onFlash={showFlash} />
     </div>

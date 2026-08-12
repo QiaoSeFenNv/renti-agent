@@ -30,15 +30,18 @@ public class PropertyAnalysisService {
     private static final double DEFAULT_LAT = 31.2304;
 
     private final ListingRepository listingRepository;
+    private final com.renti.agent.modules.agent.application.ListingResolver listingResolver;
     private final MapProvider amapClient;
     private final com.renti.agent.modules.user.application.UserSavedPlaceService userSavedPlaceService;
 
     @Transactional
     public Map<String, Object> analyze(String listingId, Map<String, Object> payload) {
-        var entity = listingRepository.findById(listingId).orElse(null);
-        if (entity == null) {
+        // 统一 Resolver 路由：imp- 前缀 → 用户导入库（合成实体复用同一套分析逻辑，绝不落库为平台房源）
+        var resolved = listingResolver.resolve(listingId, userId(payload), null).orElse(null);
+        if (resolved == null) {
             return error("not_found", "房源不存在或已被删除。");
         }
+        var entity = listingResolver.viewEntity(resolved);
         var target = targetFrom(payload == null ? Map.of() : payload, entity);
         var targetKey = targetKey(target);
 
@@ -55,7 +58,7 @@ public class PropertyAnalysisService {
 
         var analysis = buildAnalysis(entity, target, userId(payload));
         cacheAnalysis(entity, analysis);
-        listingRepository.save(entity);
+        listingResolver.persistAnalysis(resolved, entity);
 
         return Map.of(
                 "ok", true,

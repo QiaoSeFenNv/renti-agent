@@ -319,11 +319,15 @@ function ImportsTab() {
   }
   const [form, setForm] = useState(emptyForm)
   const [geo, setGeo] = useState({ status: 'idle', message: '' })
-  const [parseUrl, setParseUrl] = useState('')
-  const [parseState, setParseState] = useState({ status: 'idle', message: '' })
   const [clearOpen, setClearOpen] = useState(false)
   const [clearing, setClearing] = useState(false)
   const [clearError, setClearError] = useState('')
+  const [semanticQuery, setSemanticQuery] = useState('')
+  const [semanticSearching, setSemanticSearching] = useState(false)
+  const [semanticResults, setSemanticResults] = useState([])
+  const [semanticMessage, setSemanticMessage] = useState('')
+  const [semanticError, setSemanticError] = useState(false)
+  const [enrichState, setEnrichState] = useState({ status: 'idle', message: '', warnings: [] })
 
   /** 城市下拉框选项：全部已开通城市（导入自有房源无限制） */
   useEffect(() => {
@@ -337,39 +341,6 @@ function ImportsTab() {
       cancelled = true
     }
   }, [])
-
-  /** URL → AI 抽取房源草稿并预填表单，剩余字段由用户核对补充 */
-  const handleParseUrl = async () => {
-    const url = parseUrl.trim()
-    if (!url || parseState.status === 'loading') return
-    setParseState({ status: 'loading', message: '' })
-    try {
-      const data = await userService.parseImportUrl(url)
-      if (data?.ok === false) throw new Error(data?.summary || '解析失败')
-      const draft = data?.draft || {}
-      setImportMode('form')
-      setForm((prev) => ({
-        ...prev,
-        title: String(draft.title || prev.title || ''),
-        rentPrice: Number(draft.rentPrice) > 0 ? String(draft.rentPrice) : prev.rentPrice,
-        layout: String(draft.layout || prev.layout || ''),
-        rentType: draft.rentType === '合租' ? '合租' : prev.rentType,
-        areaSqm: Number(draft.areaSqm) > 0 ? String(draft.areaSqm) : prev.areaSqm,
-        district: String(draft.district || prev.district || ''),
-        community: String(draft.community || prev.community || ''),
-        image: String(draft.image || prev.image || ''),
-      }))
-      const confidence = Number(draft.confidence)
-      setParseState({
-        status: 'success',
-        message:
-          `AI 已解析并预填表单${Number.isFinite(confidence) ? `（把握度 ${(confidence * 100).toFixed(0)}%）` : ''}` +
-          `${data?.usedPersonalLlm ? '，本次使用你的个人 LLM（不计平台额度）' : '，已计入平台 AI 额度'}。请核对每个字段并补充缺失信息后提交。`,
-      })
-    } catch (err) {
-      setParseState({ status: 'error', message: err?.message || '解析失败，请稍后重试或手动填写。' })
-    }
-  }
 
   const setField = (key, value) => {
     setForm((prev) => ({ ...prev, [key]: value }))
@@ -394,6 +365,71 @@ function ImportsTab() {
     load()
   }, [load])
 
+  /** 语义检索自己的导入房源（复用平台房源检索逻辑，仅数据源换成独立库 + ownerUserId 隔离） */
+  const handleSemanticSearch = async () => {
+    const query = semanticQuery.trim()
+    if (!query || semanticSearching) return
+    setSemanticSearching(true)
+    setSemanticError(false)
+    setSemanticMessage('')
+    try {
+      const data = await userService.searchImportedListings(query, city, 10)
+      if (data?.ok === false) throw new Error(data?.summary || '检索失败')
+      const matches = Array.isArray(data?.matches) ? data.matches : []
+      setSemanticResults(matches)
+      setSemanticMessage(`检索到 ${matches.length} 套你的导入房源。`)
+      if (matches.length === 0) setSemanticMessage('没有检索到匹配的导入房源，换个描述试试。')
+    } catch (err) {
+      setSemanticError(true)
+      setSemanticMessage(err?.message || '语义检索失败，请稍后重试。')
+      setSemanticResults([])
+    } finally {
+      setSemanticSearching(false)
+    }
+  }
+
+  const clearSemanticSearch = () => {
+    setSemanticQuery('')
+    setSemanticResults([])
+    setSemanticMessage('')
+    setSemanticError(false)
+  }
+
+  /** 列表展示：有语义检索结果时展示结果，否则展示全量导入 */
+  const displayedListings = semanticResults.length > 0 ? semanticResults : listings
+
+  /** AI 智能补全：LLM 调地图/POI 工具补齐坐标、行政区、周边配套，结果填回表单供审核 */
+  const handleEnrich = async () => {
+    const hasAny = [form.title, form.community, form.district].some((v) => String(v || '').trim())
+    if (!hasAny) {
+      setEnrichState({ status: 'error', message: '请至少填写标题或小区 / 地址，再执行 AI 补全。', warnings: [] })
+      return
+    }
+    setEnrichState({ status: 'loading', message: '', warnings: [] })
+    try {
+      const data = await userService.enrichImported(form, city)
+      if (data?.ok === false) throw new Error(data?.summary || 'AI 补全失败')
+      const enriched = data?.enriched || {}
+      // 只回填工具真正补出的字段，保留用户已填值
+      setForm((prev) => ({
+        ...prev,
+        longitude: prev.longitude || enriched.longitude || '',
+        latitude: prev.latitude || enriched.latitude || '',
+        district: prev.district || enriched.district || '',
+        community: prev.community || enriched.community || '',
+        nearbyPois: enriched.nearbyPois || prev.nearbyPois || [],
+      }))
+      setGeo({ status: 'success', message: `已补全坐标（${Number(enriched.longitude)?.toFixed?.(4) ?? ''}, ${Number(enriched.latitude)?.toFixed?.(4) ?? ''}）与 ${enriched.nearbyPois?.length ?? 0} 个周边配套。` })
+      setEnrichState({
+        status: 'success',
+        message: data?.summary || 'AI 补全完成，请核对后导入。',
+        warnings: Array.isArray(enriched._warnings) ? enriched._warnings : [],
+      })
+    } catch (err) {
+      setEnrichState({ status: 'error', message: err?.message || 'AI 补全失败，请稍后重试。', warnings: [] })
+    }
+  }
+
   const handleImport = async (event) => {
     event.preventDefault()
     let parsed
@@ -408,7 +444,12 @@ function ImportsTab() {
       const items = Array.isArray(parsed) ? parsed : [parsed]
       for (const listing of items) {
         // eslint-disable-next-line no-await-in-loop
-        await userService.saveImportedListing({ city, listing })
+        const data = await userService.saveImportedListing({ city, listing })
+        if (data?.ok === false) {
+          const fields = data.fieldErrors && typeof data.fieldErrors === 'object' ? Object.values(data.fieldErrors) : []
+          const fieldMsg = fields.filter(Boolean).join('；')
+          throw new Error(`${data.summary || '导入失败'}${fieldMsg ? `：${fieldMsg}` : ''}`)
+        }
       }
       setImportState({ status: 'success', message: `成功导入 ${items.length} 条房源。` })
       setJsonText('')
@@ -477,6 +518,10 @@ function ImportsTab() {
 
     const rentPrice = Number(form.rentPrice)
     const areaSqm = Number(form.areaSqm)
+    if (!(Number.isFinite(rentPrice) && rentPrice > 0)) {
+      setImportState({ status: 'error', message: '请填写月租金（必填），再导入。' })
+      return
+    }
     const listing = {
       id: `my-${Date.now().toString(36)}`,
       title,
@@ -498,13 +543,21 @@ function ImportsTab() {
       listing.position = [longitude, latitude]
     }
 
+    if (!hasCoords) {
+      setImportState({ status: 'error', message: '未能获取到位置坐标。请点「AI 补全」自动定位，或手动填写经纬度后再导入。' })
+      return
+    }
+
     try {
-      await userService.saveImportedListing({ city, listing })
+      const data = await userService.saveImportedListing({ city, listing })
+      if (data?.ok === false) {
+        const fields = data.fieldErrors && typeof data.fieldErrors === 'object' ? Object.values(data.fieldErrors) : []
+        const fieldMsg = fields.filter(Boolean).join('；')
+        throw new Error(`${data.summary || '导入失败'}${fieldMsg ? `：${fieldMsg}` : ''}`)
+      }
       setImportState({
         status: 'success',
-        message: hasCoords
-          ? '导入成功，已带坐标，可在地图工作台的「自有房源」模式查看。'
-          : '导入成功，但未获取到坐标——该房源暂时无法在地图上标点，可补填经纬度后重新导入。',
+        message: '导入成功，该房源可在「自有房源」模式与详情页查看，AI 分析与问答直接可用。',
       })
       setForm((prev) => ({ ...emptyForm, district: prev.district, rentType: prev.rentType }))
       setGeo({ status: 'idle', message: '' })
@@ -547,42 +600,6 @@ function ImportsTab() {
             ))}
           </SelectField>
           <p className="text-xs text-ink-400">导入的房源按城市隔离，当前查看：{city}</p>
-        </CardBody>
-      </Card>
-
-      {/* URL 智能解析 */}
-      <Card>
-        <CardHeader
-          title="URL 智能解析（AI）"
-          description="粘贴房源页面链接，AI 抽取标题/租金/户型等并预填下方表单；解析消耗 AI 额度（自备 LLM 不计），剩余信息请人工核对补充。"
-        />
-        <CardBody>
-          <div className="flex flex-wrap items-end gap-3">
-            <TextField
-              label="房源页面 URL"
-              value={parseUrl}
-              onChange={(event) => setParseUrl(event.target.value)}
-              placeholder="https://…"
-              className="min-w-64 flex-1"
-            />
-            <Button
-              onClick={handleParseUrl}
-              loading={parseState.status === 'loading'}
-              disabled={!parseUrl.trim() || parseState.status === 'loading'}
-            >
-              ✨ AI 解析并预填
-            </Button>
-          </div>
-          {parseState.message && (
-            <p
-              className={[
-                'mt-2 text-xs leading-5',
-                parseState.status === 'error' ? 'text-rose-600' : 'text-emerald-600',
-              ].join(' ')}
-            >
-              {parseState.message}
-            </p>
-          )}
         </CardBody>
       </Card>
 
@@ -688,6 +705,14 @@ function ImportsTab() {
                 >
                   查询坐标
                 </Button>
+                <Button
+                  type="button"
+                  className="sm:mt-8 !bg-[linear-gradient(135deg,#1678c2_0%,#0f9aa8_100%)]"
+                  loading={enrichState.status === 'loading'}
+                  onClick={handleEnrich}
+                >
+                  ✨ AI 智能补全
+                </Button>
               </div>
               {geo.message && (
                 <p
@@ -696,6 +721,23 @@ function ImportsTab() {
                 >
                   {geo.message}
                 </p>
+              )}
+              {enrichState.message && (
+                <div className="rounded-xl bg-white/[0.03] p-3 ring-1 ring-white/[0.06]">
+                  <p
+                    className={['text-xs leading-5', enrichState.status === 'error' ? 'text-rose-500' : 'text-emerald-600'].join(' ')}
+                    role="status"
+                  >
+                    {enrichState.message}
+                  </p>
+                  {enrichState.warnings.length > 0 && (
+                    <ul className="mt-1.5 space-y-0.5">
+                      {enrichState.warnings.map((warn, index) => (
+                        <li key={index} className="text-xs text-amber-500">· {warn}</li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
               )}
               <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
                 <TextField
@@ -782,6 +824,34 @@ function ImportsTab() {
           }
         />
         <CardBody>
+          <form
+            className="mb-4 flex flex-wrap items-end gap-2"
+            onSubmit={(event) => {
+              event.preventDefault()
+              handleSemanticSearch()
+            }}
+          >
+            <TextField
+              label="语义检索自己的导入房源"
+              value={semanticQuery}
+              onChange={(event) => setSemanticQuery(event.target.value)}
+              placeholder="例如：张江 2 室 5000 以内"
+              className="min-w-64 flex-1"
+            />
+            <Button type="submit" size="sm" loading={semanticSearching} disabled={!semanticQuery.trim() || semanticSearching}>
+              检索
+            </Button>
+            {semanticQuery && (
+              <Button type="button" size="sm" variant="ghost" onClick={clearSemanticSearch}>
+                清除
+              </Button>
+            )}
+          </form>
+          {semanticMessage && (
+            <p className={['mb-3 text-xs leading-5', semanticError ? 'text-rose-600' : 'text-emerald-600'].join(' ')}>
+              {semanticMessage}
+            </p>
+          )}
           {loading ? (
             <LoadingBlock text="正在加载导入房源…" className="py-10" />
           ) : error ? (
@@ -792,28 +862,33 @@ function ImportsTab() {
               className="py-10"
               action={<Button variant="secondary" size="sm" onClick={load}>重试</Button>}
             />
-          ) : listings.length === 0 ? (
+          ) : displayedListings.length === 0 ? (
             <EmptyState
               icon="📥"
-              title="该城市暂无导入房源"
-              description="通过上方 JSON 表单导入自有候选房源，即可在 user_import 模式下分析。"
+              title={semanticQuery ? '未检索到匹配的导入房源' : '该城市暂无导入房源'}
+              description={semanticQuery
+                ? '换个描述试试，检索只覆盖你自己的导入房源。'
+                : '通过上方 JSON 表单导入自有候选房源，即可在 user_import 模式下分析。'}
               className="py-10"
             />
           ) : (
             <ul className="divide-y divide-ink-100">
-              {listings.map((item) => {
-                const listing = item.listing || {}
+              {displayedListings.map((item) => {
+                // 语义检索结果结构与全量列表不同：match 是平铺字段，列表是 {listing, createdAt}
+                const isMatch = item.score !== undefined
+                const title = item.title || item.listing?.title || item.listingId
+                const meta = isMatch
+                  ? [item.community, item.layout, item.rentPrice ? `${item.rentPrice}元` : ''].filter(Boolean).join(' · ')
+                  : [item.listing?.price, item.listing?.location].filter(Boolean).join(' · ')
                 return (
                   <li key={item.listingId} className="flex items-center justify-between gap-3 py-3">
                     <div className="min-w-0">
-                      <p className="truncate text-sm font-medium text-ink-900">
-                        {listing.title || item.listingId}
-                      </p>
-                      <p className="mt-0.5 truncate text-xs text-ink-500">
-                        {[listing.price, listing.location].filter(Boolean).join(' · ') || '—'}
-                      </p>
+                      <p className="truncate text-sm font-medium text-ink-900">{title}</p>
+                      <p className="mt-0.5 truncate text-xs text-ink-500">{meta || '—'}</p>
                     </div>
-                    <span className="shrink-0 text-xs text-ink-400">{formatTime(item.createdAt)}</span>
+                    <span className="shrink-0 text-xs text-ink-400">
+                      {isMatch ? `相关度 ${Math.round((item.score || 0) * 100)}%` : formatTime(item.createdAt)}
+                    </span>
                   </li>
                 )
               })}

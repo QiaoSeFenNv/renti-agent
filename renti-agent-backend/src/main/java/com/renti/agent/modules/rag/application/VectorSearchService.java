@@ -127,8 +127,9 @@ public class VectorSearchService {
 
     // ------------------------------------------------------------------ 查询扩展
 
-    /** 对齐旧 _expanded_search_queries：LLM 优先（可用时），否则本地模板 */
-    List<Map<String, String>> expandedSearchQueries(String text, Map<String, Object> rag) {
+    /** 对齐旧 _expanded_search_queries：LLM 优先（可用时），否则本地模板。
+     *  public：用户导入房源的检索复用同一套 MQE/HyDE 查询扩展。 */
+    public List<Map<String, String>> expandedSearchQueries(String text, Map<String, Object> rag) {
         var mqeEnabled = Boolean.TRUE.equals(rag.get("mqeEnabled"));
         var hydeEnabled = Boolean.TRUE.equals(rag.get("hydeEnabled"));
         var mqeQueryCount = boundedInt(rag.get("mqeQueryCount"), 3, 1, 8);

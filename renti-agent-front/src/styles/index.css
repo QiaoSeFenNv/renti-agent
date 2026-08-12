@@ -185,6 +185,158 @@ html.vt-switching *::after {
     color-scheme: light;
   }
 
+  /*
+   * ─── 管理后台专属主题 ────────────────────────────────────────────────
+   * 参照 Claude Code Router 控制台：青色主色、发丝级描边、小圆角、紧凑尺度。
+   *
+   * 只作用于带 data-ui="admin" 的子树（AdminLayout 根节点），面向用户的前台
+   * 页面继续用上面的 :root / [data-theme='light'] 取值，不受影响。
+   *
+   * 几何量也做成变量（--ctl-* / --radius-*），共用组件读变量而非写死尺寸，
+   * 这样「后台紧凑、前台宽松」只需要一处覆盖，组件仍然只有一份。
+   */
+  :root {
+    /* 前台默认尺度（沿用现状：控件 40px / 14px 字、按钮胶囊形、卡片 16px 圆角） */
+    --ctl-h-sm: 2rem;
+    --ctl-h-md: 2.5rem;
+    --ctl-h-lg: 3rem;
+    --ctl-fs-sm: 0.75rem;
+    --ctl-fs-md: 0.875rem;
+    --ctl-fs-lg: 1rem;
+    --ctl-px-sm: 0.875rem;
+    --ctl-px-md: 1.25rem;
+    --ctl-px-lg: 1.75rem;
+    --radius-control: 9999px;
+    --radius-field: 0.75rem;
+    --radius-card: 1rem;
+    --hairline: 1px;
+    --field-h: 2.75rem;
+    --field-fs: 0.875rem;
+    --label-fs: 0.875rem;
+  }
+
+  [data-ui='admin'] {
+    /* 紧凑尺度：控件 32px / 12px 字，与 CCR 一致 */
+    --ctl-h-sm: 1.75rem;
+    --ctl-h-md: 2rem;
+    --ctl-h-lg: 2.25rem;
+    --ctl-fs-sm: 0.6875rem;
+    --ctl-fs-md: 0.75rem;
+    --ctl-fs-lg: 0.8125rem;
+    --ctl-px-sm: 0.625rem;
+    --ctl-px-md: 0.75rem;
+    --ctl-px-lg: 1rem;
+    --radius-control: 0.5rem;
+    --radius-field: 0.5rem;
+    --radius-card: 0.625rem;
+    --hairline: 0.8px;
+    --field-h: 2rem;
+    --field-fs: 0.75rem;
+    --label-fs: 0.6875rem;
+
+    /* 暗色变体（:root 本身是暗色）：青色主色 + 中性灰 */
+    --color-brand-50: 8 38 36;
+    --color-brand-100: 11 52 49;
+    --color-brand-200: 15 70 66;
+    --color-brand-300: 45 212 191;
+    --color-brand-400: 20 184 166;
+    --color-brand-500: 13 148 136;
+    --color-brand-600: 15 118 110;
+    --color-brand-700: 17 94 89;
+    --color-brand-800: 19 78 74;
+    --color-brand-900: 19 63 61;
+    --color-brand-950: 8 38 36;
+    --color-ink-50: 24 27 31;
+    --color-ink-100: 32 36 42;
+    --color-ink-200: 45 50 58;
+    --color-ink-300: 68 75 86;
+    --color-ink-400: 120 130 145;
+    --color-ink-500: 150 160 175;
+    --color-ink-600: 185 193 205;
+    --color-ink-700: 210 216 225;
+    --color-ink-800: 230 234 240;
+    --color-ink-900: 243 245 248;
+    --color-ink-950: 252 253 254;
+    --color-surface: 30 34 40;
+    --color-surface-raised: 38 43 50;
+    --color-surface-deep: 20 23 27;
+    --shadow-card: 0 1px 2px rgba(0,0,0,0.30), inset 0 1px 0 rgba(255,255,255,0.04);
+    --shadow-float: 0 8px 24px -12px rgba(0,0,0,0.55), inset 0 1px 0 rgba(255,255,255,0.05);
+  }
+
+  html[data-theme='light'] [data-ui='admin'] {
+    /* CCR 亮色取值：页面 #f6f7f8、卡片纯白、主色 teal #0f766e */
+    --color-brand-50: 230 243 241;
+    --color-brand-100: 204 232 229;
+    --color-brand-200: 165 214 209;
+    --color-brand-300: 94 178 170;
+    --color-brand-400: 33 152 143;
+    --color-brand-500: 15 118 110;
+    --color-brand-600: 13 105 98;
+    --color-brand-700: 12 88 83;
+    --color-brand-800: 10 71 67;
+    --color-brand-900: 9 58 55;
+    --color-brand-950: 5 34 32;
+    /* 中性色：页面底 #f6f7f8、描边 #dfe3e8、次级文字 #5f6b7a、正文 #23272f */
+    --color-ink-50: 246 247 248;
+    --color-ink-100: 237 240 244;
+    --color-ink-200: 223 227 232;
+    --color-ink-300: 199 205 213;
+    --color-ink-400: 138 148 161;
+    --color-ink-500: 95 107 122;
+    --color-ink-600: 74 84 97;
+    --color-ink-700: 55 63 74;
+    --color-ink-800: 42 48 57;
+    --color-ink-900: 35 39 47;
+    --color-ink-950: 20 23 28;
+    --color-surface: 255 255 255;
+    --color-surface-raised: 250 251 252;
+    --color-surface-deep: 242 244 246;
+    /* CCR 的极淡多层阴影 + 顶部内高光 */
+    --shadow-card: 0 1px 2px rgba(0,0,0,0.04), 0 1px 3px rgba(0,0,0,0.02), inset 0 1px 0 rgba(255,255,255,0.5);
+    --shadow-float: 0 4px 16px -6px rgba(23,39,47,0.14), 0 1px 3px rgba(0,0,0,0.04);
+  }
+
+  /*
+   * 后台的主按钮是纯色青，不是前台的品牌渐变——CCR 的按钮观感更"工具化"。
+   * 渐变类名来自 tailwind config，只能在作用域内把它压平。
+   */
+  [data-ui='admin'] .bg-brand-gradient {
+    background-image: none;
+    background-color: rgb(var(--color-brand-500));
+    box-shadow: 0 1px 2px rgb(var(--color-brand-500) / 0.2), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  }
+
+  [data-ui='admin'] .bg-brand-gradient:hover {
+    background-color: rgb(var(--color-brand-600));
+  }
+
+  /*
+   * 紧凑字号：CCR 正文 12px，而站内组件普遍写 text-sm(14px)/text-xl(20px)。
+   * 逐页改 15 个后台页面既冗长又容易漏，这里在后台作用域内重定义这几个工具类
+   * （选择器权重 0,2,0 > 工具类自身 0,1,0）。前台不受影响。
+   * 代价：后台里 text-sm 不再等于 14px——依赖绝对字号的地方要改用具体值。
+   */
+  [data-ui='admin'] .text-xl {
+    font-size: 1rem;
+    line-height: 1.5rem;
+  }
+
+  [data-ui='admin'] .text-lg {
+    font-size: 0.875rem;
+    line-height: 1.25rem;
+  }
+
+  [data-ui='admin'] .text-base {
+    font-size: 0.8125rem;
+    line-height: 1.25rem;
+  }
+
+  [data-ui='admin'] .text-sm {
+    font-size: 0.75rem;
+    line-height: 1.125rem;
+  }
+
   body {
     @apply bg-ink-50 font-sans text-ink-700;
   }

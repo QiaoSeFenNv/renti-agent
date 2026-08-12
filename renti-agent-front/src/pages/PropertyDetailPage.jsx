@@ -142,6 +142,7 @@ function PropertyDetailPage() {
     setDetailState({ status: 'loading', error: '', listing: null, detail: null })
     setAnalysis({ status: 'idle', error: '', payload: null })
     try {
+      // 统一详情端点：imp- 前缀由后端 ListingResolver 路由到用户导入库
       const data = await listingService.getDetail(listingId)
       if (seq !== seqRef.current) return
       if (data?.ok === false || (!data?.detail && !data?.listing)) {
@@ -152,7 +153,7 @@ function PropertyDetailPage() {
       if (seq !== seqRef.current) return
       setDetailState({ status: 'error', error: err?.message || '房源详情加载失败', listing: null, detail: null })
     }
-  }, [listingId])
+  }, [listingId, lastCity])
 
   useEffect(() => {
     loadDetail()
@@ -230,7 +231,7 @@ function PropertyDetailPage() {
       setStreamInsightText('')
       try {
         const focus = readField(settings || {}, 'analysisFocus', 'analysis_focus') || 'balanced'
-        // 流式请求：AI 分析过程中逐字输出，前端实时展示打字机效果
+        // 流式请求：AI 分析过程中逐字输出；后端 Resolver 按 listingId 前缀路由（imp- → 用户导入库）
         const response = await fetch('/api/agent/property-insight-stream', {
           method: 'POST',
           credentials: 'include',
@@ -716,6 +717,7 @@ function PropertyDetailPage() {
         onClose={() => setChatOpen(false)}
         contextTitle={detail.title}
         contextMeta={detail.price}
+        listingSnapshot={detailState.listing || null}
       />
     </div>
   )

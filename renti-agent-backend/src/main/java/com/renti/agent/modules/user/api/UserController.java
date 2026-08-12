@@ -35,7 +35,7 @@ public class UserController {
     private final SearchHistoryService searchHistoryService;
     private final NotificationService notificationService;
     private final UserSavedPlaceService userSavedPlaceService;
-    private final com.renti.agent.modules.user.application.ImportUrlParseService importUrlParseService;
+    private final com.renti.agent.modules.user.application.UserImportedListingSearchService userImportedListingSearchService;
 
     // ---------------------------------------------------------------- settings
 
@@ -120,20 +120,35 @@ public class UserController {
         return userWorkspaceService.listImportedPayload(user.id(), city);
     }
 
+    /** 语义检索用户自己的导入房源（只查独立 Qdrant，ownerUserId 隔离；平台房源互不相见） */
+    @GetMapping("/imported-listings/search")
+    public Map<String, Object> searchImported(@CurrentUser UserPrincipal user,
+                                              @RequestParam String text,
+                                              @RequestParam(defaultValue = "上海") String city,
+                                              @RequestParam(required = false) Integer limit) {
+        return userImportedListingSearchService.search(user.id(), text, city, limit);
+    }
+
+    /** 导入房源 AI 补全：LLM 调用地图/POI 工具补齐缺失字段，返回前端审核 */
+    @PostMapping("/imported-listings/enrich")
+    public Map<String, Object> enrichImported(@CurrentUser UserPrincipal user,
+                                              @RequestBody(required = false) Map<String, Object> payload) {
+        return userWorkspaceService.enrichImported(user.id(), payload);
+    }
+
+    /** 导入房源单条详情：与平台 /api/listings/{id} 同形状，详情页按 ?source=user_import 分流调用 */
+    @GetMapping("/imported-listings/{listingId}")
+    public Map<String, Object> importedDetail(@CurrentUser UserPrincipal user,
+                                              @PathVariable String listingId,
+                                              @RequestParam(defaultValue = "上海") String city) {
+        return userWorkspaceService.importedDetailPayload(user.id(), city, listingId);
+    }
+
     @PostMapping("/imported-listings")
     public Map<String, Object> saveImported(@CurrentUser UserPrincipal user,
                                             @RequestBody(required = false) Map<String, Object> payload) {
         var result = userWorkspaceService.saveImportedPayload(user.id(), payload);
         log.info("user imported-listing save userId={} ok={}", user.id(), result.get("ok"));
-        return result;
-    }
-
-    /** URL → LLM 抽取房源草稿（走 AI 额度；自备 LLM 不计） */
-    @PostMapping("/imported-listings/parse-url")
-    public Map<String, Object> parseImportUrl(@CurrentUser UserPrincipal user,
-                                              @RequestBody(required = false) Map<String, Object> payload) {
-        var result = importUrlParseService.parse(user.id(), payload);
-        log.info("user import parse-url userId={} ok={}", user.id(), result.get("ok"));
         return result;
     }
 

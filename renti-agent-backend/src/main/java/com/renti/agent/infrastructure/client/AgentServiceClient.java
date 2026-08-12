@@ -50,11 +50,17 @@ public class AgentServiceClient {
      */
     private Map<String, Object> withRuntimeConfig(Map<String, Object> payload) {
         var redis = com.renti.agent.modules.agent.application.AgentPayloads.redisConfig(integrationSettings);
-        if (redis.isEmpty()) {
+        var search = com.renti.agent.modules.agent.application.AgentPayloads.searchConfig(integrationSettings);
+        if (redis.isEmpty() && search.isEmpty()) {
             return payload;
         }
         var enriched = new java.util.LinkedHashMap<String, Object>(payload == null ? Map.of() : payload);
-        enriched.put("redis", redis);
+        if (!redis.isEmpty()) {
+            enriched.put("redis", redis);
+        }
+        if (!search.isEmpty()) {
+            enriched.put("search", search);
+        }
         return enriched;
     }
 
@@ -73,6 +79,11 @@ public class AgentServiceClient {
 
     public Map<String, Object> propertyInsight(Map<String, Object> payload) {
         return post("/agent/property-insight", payload);
+    }
+
+    /** 导入房源 AI 补全：转发到 Python agent，LLM 调用地图/POI 工具补齐缺失字段 */
+    public Map<String, Object> importEnrich(Map<String, Object> payload) {
+        return post("/agent/import-enrich", payload);
     }
 
     public Map<String, Object> propertyChat(Map<String, Object> payload) {

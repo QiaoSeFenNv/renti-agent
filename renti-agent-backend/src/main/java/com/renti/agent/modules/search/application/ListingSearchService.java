@@ -128,6 +128,15 @@ public class ListingSearchService {
     public Map<String, Object> internalSqlSearchPayload(Map<String, Object> payload) {
         var source = payload == null ? Map.<String, Object>of() : payload;
         var city = cleanText(source.get("city"), 40).isEmpty() ? DEFAULT_CITY : cleanText(source.get("city"), 40);
+        return internalSqlSearchPayload(source, loadByCity(city));
+    }
+
+    /**
+     * 带候选源的 SQL 检索：dataScope 决定平台/导入房源候选集合（两表字段已对齐共用同一过滤）。
+     */
+    public Map<String, Object> internalSqlSearchPayload(Map<String, Object> payload, List<Map<String, Object>> candidates) {
+        var source = payload == null ? Map.<String, Object>of() : payload;
+        var city = cleanText(source.get("city"), 40).isEmpty() ? DEFAULT_CITY : cleanText(source.get("city"), 40);
         var centerLongitude = optionalDouble(source.get("centerLongitude"));
         var centerLatitude = optionalDouble(source.get("centerLatitude"));
         var radiusMeters = optionalInt(source.get("radiusMeters"));
@@ -138,7 +147,7 @@ public class ListingSearchService {
         boolean hasCenter = centerLongitude != null && centerLatitude != null;
 
         var rows = new ArrayList<Map<String, Object>>();
-        for (var listing : loadByCity(city)) {
+        for (var listing : candidates) {
             if (budgetMax != null && intOr(listing.get("rentPrice"), 0) > budgetMax) {
                 continue;
             }

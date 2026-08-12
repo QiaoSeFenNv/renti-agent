@@ -12,12 +12,15 @@ from typing import Any
 
 from fastapi import FastAPI, Request
 from fastapi.responses import StreamingResponse
+import anyio
 
+from app.graphs.import_enrich import enrich as enrich_import
 from app.graphs.property_chat import run_property_chat, run_property_chat_stream
 from app.graphs.property_insight import run_property_insight, run_property_insight_stream
 from app.graphs.rental_search import run_rental_search
 from app.redis_shard import set_redis_config
 from app.relay import router as relay_router
+from app.search import set_search_config
 
 logger = logging.getLogger("renti.agent")
 logging.basicConfig(level=logging.INFO)
@@ -31,6 +34,17 @@ app.include_router(relay_router)
 @app.get("/health")
 def health() -> dict[str, str]:
     return {"status": "ok", "graph": "rental-search-v2"}
+
+
+@app.post("/agent/import-enrich")
+async def import_enrich(request: Request) -> dict[str, Any]:
+    payload = await _json_body(request)
+    try:
+        # 同步补全（geocode/POI/LLM）丢线程池，避免阻塞 event loop 导致工具超时
+        return await anyio.to_thread.run_sync(enrich_import, payload)
+    except Exception as exc:
+        logger.exception("import-enrich failed")
+        return _agent_error(exc)
 
 
 @app.post("/agent/rental-search")
@@ -104,8 +118,9 @@ async def _json_body(request: Request) -> dict[str, Any]:
         return {}
     if not isinstance(payload, dict):
         return {}
-    # Redis 分片配置由 Java 随每个请求透传；在这个唯一入口设置，所有端点自动生效
+    # Redis 分片与搜索引擎配置由 Java 随每个请求透传；在这个唯一入口设置，所有端点自动生效
     set_redis_config(payload.get("redis"))
+    set_search_config(payload.get("search"))
     return payload
 
 

@@ -263,7 +263,7 @@ function ChatMessage({ message }) {
 /**
  * 房源问答抽屉：恢复最近会话、发送消息、清空会话（二次确认）。
  */
-function ChatDrawer({ listingId, open, onClose, contextTitle, contextMeta }) {
+function ChatDrawer({ listingId, open, onClose, contextTitle, contextMeta, listingSnapshot = null }) {
   const reduce = useReducedMotion()
   const [loadState, setLoadState] = useState({ status: 'idle', error: '' })
   const [sessions, setSessions] = useState([])
@@ -277,6 +277,8 @@ function ChatDrawer({ listingId, open, onClose, contextTitle, contextMeta }) {
   const [confirmClear, setConfirmClear] = useState(false)
   const [clearing, setClearing] = useState(false)
   const [favoritePickerOpen, setFavoritePickerOpen] = useState(false)
+  const [webSearchEnabled, setWebSearchEnabled] = useState(false)
+  const [dataScope, setDataScope] = useState('all')
   const [favorites, setFavorites] = useState([])
   const [favoritesLoading, setFavoritesLoading] = useState(false)
   const [selectedFavoriteIds, setSelectedFavoriteIds] = useState([])
@@ -334,7 +336,11 @@ function ChatDrawer({ listingId, open, onClose, contextTitle, contextMeta }) {
     setSendError('')
     setLoadState((prev) => ({ ...prev, status: 'loading' }))
     try {
-      const data = await agentService.createChatSession({ listingId })
+      const data = await agentService.createChatSession(
+        listingSnapshot && Object.keys(listingSnapshot).length > 0
+          ? { listingId, property: listingSnapshot }
+          : { listingId },
+      )
       if (data?.ok === false || !data?.session) throw new Error(data?.summary || '创建会话失败')
       upsertSession(data.session)
       setLoadState({ status: 'ready', error: '' })
@@ -345,8 +351,8 @@ function ChatDrawer({ listingId, open, onClose, contextTitle, contextMeta }) {
     }
   }
 
-  const sendMessage = async () => {
-    const message = input.trim()
+  const sendMessage = async (overrideMessage) => {
+    const message = (overrideMessage ?? input).trim()
     if (!message || sending) return
 
     let sessionId = activeId
@@ -359,7 +365,11 @@ function ChatDrawer({ listingId, open, onClose, contextTitle, contextMeta }) {
 
     try {
       if (!sessionId) {
-        const created = await agentService.createChatSession({ listingId })
+        const created = await agentService.createChatSession(
+          listingSnapshot && Object.keys(listingSnapshot).length > 0
+            ? { listingId, property: listingSnapshot }
+            : { listingId },
+        )
         if (created?.ok === false || !created?.session) throw new Error(created?.summary || '创建会话失败')
         upsertSession(created.session)
         sessionId = created.session.id
@@ -374,6 +384,8 @@ function ChatDrawer({ listingId, open, onClose, contextTitle, contextMeta }) {
         },
         body: JSON.stringify({
           message,
+          webSearchEnabled,
+          dataScope,
           ...(selectedFavoriteIds.length > 0 ? { favoriteListingIds: selectedFavoriteIds } : {}),
         }),
       })
@@ -617,10 +629,11 @@ function ChatDrawer({ listingId, open, onClose, contextTitle, contextMeta }) {
                   key={question}
                   type="button"
                   onClick={() => {
+                    // 点击即发送（同时回填输入框，便于用户改写后再发）
                     setInput(question)
-                    inputRef.current?.focus()
+                    sendMessage(question)
                   }}
-                  className="flex w-full items-center gap-2 rounded-xl bg-white/[0.05] px-3 py-2.5 text-left text-xs text-ink-600 ring-1 ring-white/10 transition duration-200 hover:-translate-y-0.5 hover:bg-white/[0.08] hover:text-ink-900 hover:ring-brand-400/40"
+                  className="flex w-full items-center gap-2 rounded-xl bg-white/60 px-3 py-2.5 text-left text-xs text-ink-700 ring-1 ring-ink-200 transition duration-200 hover:-translate-y-0.5 hover:bg-white hover:text-ink-900 hover:ring-brand-400/60"
                 >
                   <span className="shrink-0 text-brand-400" aria-hidden="true">✦</span>
                   <span className="min-w-0 flex-1 truncate">{question}</span>
@@ -716,6 +729,42 @@ function ChatDrawer({ listingId, open, onClose, contextTitle, contextMeta }) {
             <Button size="sm" onClick={sendMessage} loading={sending} disabled={!input.trim() || sending} aria-label="发送">
               发送
             </Button>
+          </div>
+          <label className="mt-2 flex w-fit cursor-pointer items-center gap-2 text-xs text-ink-400">
+            <input
+              type="checkbox"
+              checked={webSearchEnabled}
+              onChange={(event) => setWebSearchEnabled(event.target.checked)}
+              className="h-3.5 w-3.5 rounded accent-brand-500"
+            />
+            联网查询（查询小区口碑、片区行情等外部信息；本房源价格/通勤仍用内部数据）
+          </label>
+          <div className="mt-2 flex items-center gap-1.5 text-xs">
+            <span className="text-ink-500">检索范围</span>
+            <button
+              type="button"
+              onClick={() => setDataScope('all')}
+              className={[
+                'rounded-full px-2.5 py-1 font-medium transition',
+                dataScope === 'all'
+                  ? 'bg-brand-600 text-white shadow-sm ring-1 ring-brand-700/40'
+                  : 'bg-white/70 text-ink-700 ring-1 ring-ink-200 hover:bg-white hover:text-ink-900',
+              ].join(' ')}
+            >
+              导入 + 平台
+            </button>
+            <button
+              type="button"
+              onClick={() => setDataScope('mine')}
+              className={[
+                'rounded-full px-2.5 py-1 font-medium transition',
+                dataScope === 'mine'
+                  ? 'bg-brand-600 text-white shadow-sm ring-1 ring-brand-700/40'
+                  : 'bg-white/70 text-ink-700 ring-1 ring-ink-200 hover:bg-white hover:text-ink-900',
+              ].join(' ')}
+            >
+              仅我的导入
+            </button>
           </div>
         </div>
       </motion.section>

@@ -36,8 +36,7 @@ public class PropertyInsightService {
 
     private final AgentServiceClient agentServiceClient;
     private final DeepSeekClient deepSeekClient;
-    private final ListingQueryService listingQueryService;
-    private final ListingRepository listingRepository;
+    private final ListingResolver listingResolver;
     private final AgentTraceService agentTraceService;
     private final UserInteractionService userInteractionService;
     private final com.renti.agent.modules.user.application.UserSettingsService userSettingsService;
@@ -52,21 +51,33 @@ public class PropertyInsightService {
         if (listingId.isEmpty()) {
             return Map.of("ok", false, "code", "listing_id_required", "summary", "请提供 listingId。");
         }
-        var entity = listingQueryService.findActive(listingId).orElse(null);
-        if (entity == null) {
-            return Map.of("ok", false, "code", "not_found", "summary", "房源不存在或已下架。");
-        }
-
-        var listing = AgentPayloads.listingMap(entity);
         var focus = AgentPayloads.text(payload.get("focus"), "balanced");
         var cacheKey = focus + "|" + (userId == null ? 0 : userId);
         var refresh = Boolean.TRUE.equals(payload.get("refresh"));
-        if (!refresh) {
+
+        // 统一 Resolver 路由：imp- 前缀 → 用户导入库（合成实体），读侧共用同一套逻辑
+        var resolved = listingResolver.resolve(listingId, userId, null).orElse(null);
+        ListingEntity entity = resolved == null ? null : listingResolver.viewEntity(resolved);
+        // 前端透传快照时优先使用；仍解析实体作为缓存载体
+        Map<String, Object> listing;
+        var provided = payload.get("listing");
+        if (provided instanceof Map<?, ?> map) {
+            listing = new java.util.LinkedHashMap<>((Map<String, Object>) map);
+        } else if (entity != null) {
+            listing = AgentPayloads.listingMap(entity);
+        } else {
+            return Map.of("ok", false, "code", "not_found", "summary", "房源不存在或已下架。");
+        }
+        if (entity != null && !refresh) {
             var cached = cachedInsight(entity, cacheKey);
             if (cached != null) {
                 cached.put("cacheHit", true);
                 return cached;
             }
+        }
+        if (listing.isEmpty() || listing.get("title") == null) {
+            listing.put("title", listingId);
+            listing.put("id", listingId);
         }
         Map<String, Object> request = new LinkedHashMap<>();
         request.put("userId", userId);
@@ -105,11 +116,14 @@ public class PropertyInsightService {
         }
 
         long durationMs = System.currentTimeMillis() - started;
-        agentTraceService.record(userId, "房源详情分析：" + AgentPayloads.text(entity.getTitle(), listingId),
-                AgentPayloads.text(entity.getCity(), "上海"), "property_insight", request, result, durationMs, errorMessage);
+        agentTraceService.record(userId, "房源详情分析：" + AgentPayloads.text(entity != null ? entity.getTitle() : null, listingId),
+                AgentPayloads.text(entity != null ? entity.getCity() : null, "上海"), "property_insight", request, result, durationMs, errorMessage);
         userInteractionService.record(userId, ENDPOINT, request, result, durationMs, errorMessage);
-        if (errorMessage == null && Boolean.TRUE.equals(result.get("ok"))) {
+        if (errorMessage == null && Boolean.TRUE.equals(result.get("ok")) && entity != null) {
             cacheInsight(entity, cacheKey, result);
+            if (resolved != null) {
+                listingResolver.persistAnalysis(resolved, entity);
+            }
         }
         return result;
     }
@@ -124,12 +138,23 @@ public class PropertyInsightService {
             emitter.completeWithError(new RuntimeException("缺少 listingId"));
             return emitter;
         }
-        var entity = listingQueryService.findActive(listingId).orElse(null);
-        if (entity == null) {
+        var resolved = listingResolver.resolve(listingId, userId, null).orElse(null);
+        var entity = resolved == null ? null : listingResolver.viewEntity(resolved);
+        // 前端透传快照时优先使用；仍解析实体作为缓存载体（imp- 前缀 → 用户导入库）
+        Map<String, Object> listing;
+        var provided = payload.get("listing");
+        if (provided instanceof Map<?, ?> map) {
+            listing = new java.util.LinkedHashMap<>((Map<String, Object>) map);
+            if (listing.isEmpty() || listing.get("title") == null) {
+                listing.put("title", listingId);
+                listing.put("id", listingId);
+            }
+        } else if (entity == null) {
             emitter.completeWithError(new RuntimeException("房源不存在或已下架"));
             return emitter;
+        } else {
+            listing = AgentPayloads.listingMap(entity);
         }
-        var listing = AgentPayloads.listingMap(entity);
         var focus = AgentPayloads.text(payload.get("focus"), "balanced");
 
         Map<String, Object> request = new LinkedHashMap<>();
@@ -162,10 +187,13 @@ public class PropertyInsightService {
                     try {
                         var event = objectMapper.readValue(line, Map.class);
                         emitter.send(SseEmitter.event().data(line));
-                        // 收到 final 事件时写入缓存（供后续非流式命中）
-                        if ("final".equals(String.valueOf(event.get("type")))) {
+                        // 收到 final 事件时写入缓存（供后续非流式命中）；经 Resolver 落回正确库
+                        if ("final".equals(String.valueOf(event.get("type"))) && entity != null) {
                             event.remove("type");
                             cacheInsight(entity, focus + "|" + (userId == null ? 0 : userId), event);
+                            if (resolved != null) {
+                                listingResolver.persistAnalysis(resolved, entity);
+                            }
                         }
                     } catch (Exception e) {
                         log.warn("流式洞察事件转发失败: {}", e.getMessage());
@@ -183,7 +211,8 @@ public class PropertyInsightService {
         return emitter;
     }
 
-    /** 缓存写入 listing raw（含 anchorCommutes，故按 focus+userId 分键，仅保留最近一份） */
+    /** 缓存写入 view 实体 raw（含 anchorCommutes，故按 focus+userId 分键，仅保留最近一份）；
+     *  持久化由调用方经 ListingResolver.persistAnalysis 落回正确库。 */
     private void cacheInsight(ListingEntity entity, String cacheKey, Map<String, Object> result) {
         try {
             var stored = new LinkedHashMap<>(result);
@@ -192,9 +221,8 @@ public class PropertyInsightService {
             var raw = entity.getRaw() == null ? new LinkedHashMap<String, Object>() : new LinkedHashMap<>(entity.getRaw());
             raw.put(CACHE_FIELD, stored);
             entity.setRaw(raw);
-            listingRepository.save(entity);
         } catch (Exception e) {
-            log.warn("property-insight 缓存写入失败 listingId={}: {}", entity.getListingId(), e.getMessage());
+            log.warn("property-insight 缓存组装失败 listingId={}: {}", entity.getListingId(), e.getMessage());
         }
     }
 
@@ -237,10 +265,11 @@ public class PropertyInsightService {
             }
         }
 
-        int environmentScore = environmentScore(entity);
-        int commuteScore = commuteScore(entity);
+        int environmentScore = entity != null ? environmentScore(entity) : 0;
+        int commuteScore = entity != null ? commuteScore(entity) : 0;
         int valueScore = valueScore(entity, environmentScore, commuteScore);
-        var title = AgentPayloads.text(entity.getTitle(), "当前房源");
+        var title = entity != null ? AgentPayloads.text(entity.getTitle(), "当前房源")
+                : AgentPayloads.text(listing.get("title"), "当前房源");
         if (insightText == null || insightText.isBlank()) {
             insightText = title + " 的分析已按规则生成：综合评分 " + valueScore + " 分（环境 " + environmentScore
                     + " 分、通勤 " + commuteScore + " 分）。建议重点核验来源链接、可租状态与合同细节。";
@@ -340,6 +369,9 @@ public class PropertyInsightService {
 
     private int valueScore(ListingEntity entity, int environmentScore, int commuteScore) {
         int base = (int) Math.round(environmentScore * 0.42 + commuteScore * 0.34 + 55 * 0.24);
+        if (entity == null) {
+            return Math.max(20, Math.min(96, base));
+        }
         int price = entity.getRentPrice();
         var area = entity.getAreaSqm();
         if (price > 0 && area != null && area > 0) {

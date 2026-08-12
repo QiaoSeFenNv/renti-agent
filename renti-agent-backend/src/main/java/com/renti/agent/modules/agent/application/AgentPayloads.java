@@ -122,6 +122,32 @@ public final class AgentPayloads {
         return payload;
     }
 
+    /**
+     * 搜索引擎配置透传给 Python：启用的引擎表 + 超时。
+     * 与 redisConfig 相同的透传模式——改配置立刻对两侧同时生效，Python 不自己连库。
+     * 未启用时返回空表，Python 侧视为禁用搜索工具。
+     */
+    public static Map<String, Object> searchConfig(
+            com.renti.agent.modules.platform.application.IntegrationSettingsService integrationSettings) {
+        var config = integrationSettings.search();
+        if (!config.enabled()) {
+            return Map.of();
+        }
+        var engines = new java.util.ArrayList<Map<String, Object>>();
+        for (var engine : config.engines()) {
+            engines.add(Map.of(
+                    "name", engine.name(),
+                    "provider", engine.provider(),
+                    "apiKey", engine.apiKey(),
+                    "endpoint", engine.endpoint(),
+                    "monthlyQuota", engine.monthlyQuota()));
+        }
+        Map<String, Object> payload = new java.util.LinkedHashMap<>();
+        payload.put("engines", engines);
+        payload.put("timeoutSeconds", config.timeoutSeconds());
+        return payload;
+    }
+
     public static String text(Object value) {
         return value == null ? "" : String.valueOf(value).trim();
     }

@@ -32,6 +32,54 @@ function Section({ title, description, defaultOpen = true, children }) {
   )
 }
 
+/** 空白搜索引擎 */
+const emptySearchEngine = () => ({ name: '', provider: 'langsearch', apiKey: '', endpoint: '', enabled: true, monthlyQuota: 0 })
+
+/** 搜索引擎编辑器：并发调用各家、LLM 综合判断；空表 = 禁用搜索工具 */
+function SearchEnginePool({ rows, onChange }) {
+  const update = (index, key, value) =>
+    onChange(rows.map((row, i) => (i === index ? { ...row, [key]: value } : row)))
+  const remove = (index) => onChange(rows.filter((_, i) => i !== index))
+
+  return (
+    <div className="space-y-3">
+      {rows.length === 0 && (
+        <p className="text-xs text-ink-400">
+          未配置引擎 = 聊天页「联网查询」开关不会生效（LLM 看不到 web_search 工具）。
+        </p>
+      )}
+      {rows.map((row, index) => (
+        <div key={index} className="rounded-xl bg-white/[0.02] p-4 ring-1 ring-white/[0.06]">
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Badge tone={row.enabled === false ? 'muted' : 'success'}>引擎 {index + 1}</Badge>
+              <span className="text-sm font-medium text-ink-800">{row.name || row.provider || '未命名'}</span>
+            </div>
+            <div className="flex items-center gap-2">
+              <label className="flex items-center gap-1.5 text-xs text-ink-600">
+                <input type="checkbox" checked={row.enabled !== false} onChange={(e) => update(index, 'enabled', e.target.checked)} className="h-4 w-4 rounded accent-brand-500" />
+                启用
+              </label>
+              <Button size="sm" variant="ghost" onClick={() => remove(index)}>删除</Button>
+            </div>
+          </div>
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <TextField label="名称" value={row.name} onChange={(e) => update(index, 'name', e.target.value)} placeholder="tavily-main" />
+            <SelectField label="Provider" value={row.provider} onChange={(e) => update(index, 'provider', e.target.value)}>
+              <option value="langsearch">langsearch（免费）</option>
+              <option value="tavily">tavily（有额度）</option>
+            </SelectField>
+            <SecretField label="API Key" value={row.apiKey} onChange={(v) => update(index, 'apiKey', v)} />
+            <TextField label="端点（留空用默认）" value={row.endpoint} onChange={(e) => update(index, 'endpoint', e.target.value)} placeholder="https://api.tavily.com/search" />
+            <TextField label="月配额（仅 Tavily，0=不限）" type="number" value={row.monthlyQuota} onChange={(e) => update(index, 'monthlyQuota', e.target.value)} />
+          </div>
+        </div>
+      ))}
+      <Button size="sm" variant="secondary" onClick={() => onChange([...rows, emptySearchEngine()])}>+ 添加引擎</Button>
+    </div>
+  )
+}
+
 /** 空白 Redis 实例 */
 const emptyRedisInstance = () => ({ name: '', url: '', enabled: true })
 
@@ -170,6 +218,8 @@ function IntegrationsSection() {
   const [testResults, setTestResults] = useState(null)
   const [redisTesting, setRedisTesting] = useState(false)
   const [redisResults, setRedisResults] = useState(null)
+  const [searchTesting, setSearchTesting] = useState(false)
+  const [searchResults, setSearchResults] = useState(null)
   const [flash, showFlash] = useFlash(2000)
 
   const llm = pick(data, 'llm') ?? {}
@@ -179,6 +229,7 @@ function IntegrationsSection() {
   const smtp = pick(auth, 'smtp') ?? {}
   const system = pick(data, 'system') ?? {}
   const redis = pick(data, 'redis') ?? {}
+  const search = pick(data, 'search') ?? {}
   // 旧版响应的 LLM 字段带 deepseek 前缀，新版为 baseUrl/chatModel/...，按响应实际形态选择提交字段名
   const legacyLlm = 'deepseekBaseUrl' in llm || 'deepseek_base_url' in llm
 
@@ -196,6 +247,10 @@ function IntegrationsSection() {
       redisInstances: Array.isArray(read(redis, 'instances'))
         ? read(redis, 'instances').map((row) => ({ ...emptyRedisInstance(), ...row }))
         : [],
+      searchEngines: Array.isArray(read(search, 'engines'))
+        ? read(search, 'engines').map((row) => ({ ...emptySearchEngine(), ...row }))
+        : [],
+      searchTimeout: read(search, 'timeoutSeconds', 15),
       redis: {
         keyPrefix: read(redis, 'keyPrefix', 'renti:'),
         timeoutSeconds: read(redis, 'timeoutSeconds', 3),
@@ -291,6 +346,19 @@ function IntegrationsSection() {
     }
   }
 
+  const handleSearchTest = async () => {
+    setSearchTesting(true)
+    setSearchResults(null)
+    try {
+      const result = await adminService.testSearch()
+      setSearchResults(Array.isArray(result?.results) ? result.results : [])
+    } catch (err) {
+      setSaveError(err)
+    } finally {
+      setSearchTesting(false)
+    }
+  }
+
   const handleSave = async () => {
     setSaving(true)
     setSaveError(null)
@@ -337,6 +405,10 @@ function IntegrationsSection() {
           },
         },
         system: draft.system,
+        search: {
+          engines: draft.searchEngines.map((row) => ({ ...row, enabled: row.enabled !== false, monthlyQuota: Number(row.monthlyQuota) || 0 })),
+          timeoutSeconds: Number(draft.searchTimeout) || 15,
+        },
         redis: {
           instances: draft.redisInstances.map((row) => ({ ...row, enabled: row.enabled !== false })),
           keyPrefix: draft.redis.keyPrefix,
@@ -477,6 +549,40 @@ function IntegrationsSection() {
           />
           <TextField label="超时（秒）" type="number" min="1" max="120" value={draft.llm.timeoutSeconds} onChange={(e) => setField('llm', 'timeoutSeconds', e.target.value)} />
         </div>
+      </Section>
+
+      <Section
+        title="搜索引擎"
+        description="联网查询工具：同 URL 多 key 轮询分摊额度，不同引擎并发、LLM 综合判断；空表则搜索工具禁用"
+      >
+        <SearchEnginePool
+          rows={draft.searchEngines}
+          onChange={(rows) => setDraft((prev) => ({ ...prev, searchEngines: rows }))}
+        />
+        <div className="mt-4 flex flex-wrap items-center gap-3">
+          <TextField label="引擎超时（秒）" type="number" min="1" max="60" className="w-44" value={draft.searchTimeout} onChange={(e) => setField('searchTimeout', e.target.value)} />
+          <Button size="sm" variant="secondary" loading={searchTesting} onClick={handleSearchTest}>测试全部引擎</Button>
+          <span className="text-xs text-ink-400">测试的是已保存的配置</span>
+        </div>
+        {searchResults && (
+          <div className="mt-3 space-y-1.5">
+            {searchResults.length === 0 && <p className="text-xs text-ink-400">未配置引擎。</p>}
+            {searchResults.map((row, index) => (
+              <div key={index} className="flex flex-wrap items-center gap-2 text-xs">
+                <Badge tone={row.ok ? 'success' : 'danger'}>{row.ok ? '可用' : '失败'}</Badge>
+                <span className="text-ink-700">{row.name}</span>
+                <span className="font-mono text-ink-400">{row.latencyMs}ms{typeof row.results === 'number' ? ` · ${row.results} 条` : ''}</span>
+                {!row.ok && <span className="text-rose-500">{row.error}</span>}
+              </div>
+            ))}
+          </div>
+        )}
+        <p className="mt-3 text-xs leading-5 text-ink-400">
+          LangSearch 免费直配；Tavily 有免费额度。同 Provider + 同端点的多行 key 会按轮询分摊调用，
+          天然适合「多个 Tavily key」——每次查询只用一个 key，额度用尽那张自动跳过、换下一张。
+          建议给每张 Tavily key 配「月配额」由后台计数。点击「测试全部引擎」会消耗各引擎少量查询额度。
+          真实搜索由 Python 经 curl_cffi 发出，个别网络下 JVM 探活可能失败但实际可用，以实际搜索为准。
+        </p>
       </Section>
 
       <Section

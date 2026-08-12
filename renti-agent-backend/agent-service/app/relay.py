@@ -61,6 +61,53 @@ def relay_redis(req: RedisRelayRequest) -> dict:
     return _post_json(req.url, req.apiKey, req.command, req.timeout)
 
 
+class Neo4jRelayRequest(BaseModel):
+    """Neo4j HTTP Query API 中继：Cypher 经 curl_cffi 转发（Basic 认证）。"""
+
+    url: str = Field(min_length=1)
+    username: str = Field(default="neo4j")
+    password: str = Field(min_length=1)
+    statement: str = Field(min_length=1)
+    parameters: dict = Field(default_factory=dict)
+    timeout: float | None = None
+
+
+@router.post("/neo4j")
+def relay_neo4j(req: Neo4jRelayRequest) -> dict:
+    """转发一条 Cypher 到 Neo4j Query API（/db/{db}/query/v2）。
+
+    存在的理由与 embedding 中继相同：JVM 直连 Aura 会被 TLS 握手掐断，
+    curl_cffi 的 Chrome 指纹不受影响。
+    """
+    import base64
+
+    token = base64.b64encode(f"{req.username}:{req.password}".encode()).decode()
+    payload = {"statement": req.statement, "parameters": req.parameters}
+    headers = {
+        "Authorization": f"Basic {token}",
+        "Content-Type": "application/json",
+        "Accept": "application/json",
+    }
+    effective_timeout = req.timeout if req.timeout and req.timeout > 0 else DEFAULT_TIMEOUT_SECONDS
+    try:
+        resp = cffi_requests.post(
+            req.url,
+            headers=headers,
+            json=payload,
+            impersonate="chrome",
+            timeout=effective_timeout,
+        )
+    except Exception as exc:
+        logger.warning("relay neo4j connection failed to %s: %s", req.url, exc)
+        raise HTTPException(status_code=502, detail=f"relay connection failed: {exc.__class__.__name__}: {str(exc)[:300]}")
+
+    if resp.status_code >= 400:
+        logger.warning("relay neo4j upstream %s returned HTTP %s", req.url, resp.status_code)
+        raise HTTPException(status_code=502, detail=f"upstream HTTP {resp.status_code}: {resp.text[:300]}")
+
+    return {"results": resp.json()}
+
+
 def _forward(req: RelayRequest) -> dict:
     return _post_json(req.url, req.apiKey, req.payload, req.timeout)
 

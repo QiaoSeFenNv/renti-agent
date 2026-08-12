@@ -423,6 +423,32 @@ function CityWorkspacePage() {
     }
   }, [setSearchParams])
 
+  /** 导入房源检索结果 → 平台 result 形状（recommendations + 匹配理由），复用下游渲染 */
+  const normalizeImportResult = (data) => {
+    const matches = Array.isArray(data?.matches) ? data.matches : []
+    const recommendations = matches.map((m) => ({
+      id: m.listingId,
+      title: m.title,
+      community: m.community,
+      district: m.district,
+      layout: m.layout,
+      rentPrice: m.rentPrice,
+      score: m.score,
+      match: m.matchedQuery || '',
+      reasons: [],
+      tags: [],
+      longitude: m.longitude,
+      latitude: m.latitude,
+    }))
+    return {
+      ok: data?.ok !== false,
+      summary: data?.summary || `检索到 ${recommendations.length} 套导入房源。`,
+      total: recommendations.length,
+      recommendations,
+      graphContext: data?.graphContext || [],
+    }
+  }
+
   const runSearch = useCallback(
     async (params = {}) => {
       const { queryText: qArg, source = 'text', center = null, label = '' } = params
@@ -472,10 +498,13 @@ function CityWorkspacePage() {
       }
 
       try {
-        const data = await agentService.rentalSearch(payload)
+        // 导入房源模式：复用平台检索链路（MQE/HyDE 查询扩展 + 独立库），仅换数据源
+        const data = isImportMode
+          ? await userService.searchImportedListings(searchText, current.city, 10)
+          : await agentService.rentalSearch(payload)
         if (seq !== seqRef.current) return
         lastSearchRef.current = { queryText: q, source, center, label }
-        setSearch({ status: 'ready', error: '', result: data || null, engine: 'agent' })
+        setSearch({ status: 'ready', error: '', result: normalizeImportResult(data), engine: 'agent' })
         const next = new URLSearchParams()
         if (q) next.set('q', q)
         next.set('mode', current.mode)
@@ -620,6 +649,10 @@ function CityWorkspacePage() {
 
   const listings = useMemo(() => {
     if (isImportMode) {
+      // 语义检索（智能检索）命中时用其结果；否则按关键词过滤全量导入列表
+      if (Array.isArray(result?.recommendations) && result.recommendations.length > 0) {
+        return sortListings(result.recommendations, sort)
+      }
       const keyword = queryText.trim().toLowerCase()
       const rows = keyword
         ? imported.items.filter((item) => `${item.title} ${item.location} ${item.community}`.toLowerCase().includes(keyword))
@@ -627,7 +660,7 @@ function CityWorkspacePage() {
       return sortListings(rows, sort)
     }
     return sortListings(recommendations, sort)
-  }, [isImportMode, imported.items, queryText, recommendations, sort])
+  }, [isImportMode, imported.items, queryText, recommendations, sort, result])
 
   useEffect(() => {
     listingIndexRef.current = new Map(listings.map((item) => [item.id, item]))
@@ -775,11 +808,9 @@ function CityWorkspacePage() {
     }
   }, [mapReady, engineRef, targetCenter, resultRadius])
 
-  /** 地图点击 → 弹出选择：设为搜索目标点 / 标记为家/公司/其他锚点 */
+  /** 地图点击 → 弹出选择：设为搜索目标点 / 标记为家/公司/其他锚点（导入模式同样可用） */
   const handleMapClickRef = useRef(null)
   handleMapClickRef.current = (lng, lat) => {
-    const current = stateRef.current
-    if (current.mode === 'user_import') return
     setCustomAnchorOpen(false)
     setCustomAnchorLabel('')
     setMapPick({ lng, lat })
@@ -818,7 +849,6 @@ function CityWorkspacePage() {
 
   const handleRadiusChange = (value) => {
     setRadius(value)
-    if (stateRef.current.mode === 'user_import') return
     const last = lastSearchRef.current
     if (last) {
       runSearch({
@@ -1443,7 +1473,7 @@ function CityWorkspacePage() {
                         active={selectedId === item.id}
                         favorite={favoriteIds.has(item.id)}
                         onSelect={handleSelectListing}
-                        onDetail={(listing) => navigate(`/property/${encodeURIComponent(listing.id)}`)}
+                        onDetail={(listing) => navigate(`/property/${encodeURIComponent(listing.id)}${isImportMode ? '?source=user_import' : ''}`)}
                         onToggleFavorite={handleToggleFavorite}
                       />
                     ))}

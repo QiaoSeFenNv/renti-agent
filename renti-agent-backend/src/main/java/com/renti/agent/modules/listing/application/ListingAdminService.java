@@ -34,6 +34,8 @@ public class ListingAdminService {
     private final ListingRepository listingRepository;
     private final ListingCandidateRepository candidateRepository;
     private final ListingPayloadMapper payloadMapper;
+    private final com.renti.agent.modules.agent.application.ListingResolver listingResolver;
+    private final ImportedListingMapper importedListingMapper;
 
     @Transactional(readOnly = true)
     public Map<String, Object> listPublished(Integer limit, Integer page, String status, String query, String city) {
@@ -62,20 +64,40 @@ public class ListingAdminService {
                 .orElseGet(() -> error("not_found", "房源不存在或已被删除。"));
     }
 
-    /** 用户端详情：仅 active 房源，含 PropertyDetail */
+    /** 用户端详情：仅 active 房源，含 PropertyDetail；imp- 前缀经统一 Resolver 路由到用户导入库 */
     @Transactional(readOnly = true)
-    public Map<String, Object> publishedDetail(String listingId) {
+    public Map<String, Object> publishedDetail(String listingId, Long userId) {
         var cleanId = ListingNormalizer.cleanText(listingId, 120);
-        var entity = listingRepository.findById(cleanId)
-                .filter(listing -> "active".equals(listing.getStatus()))
-                .orElse(null);
-        if (entity == null) {
+        var resolved = listingResolver.resolve(cleanId, userId, null).orElse(null);
+        if (resolved == null) {
             return error("not_found", "房源不存在或当前不可用。");
         }
+        var entity = listingResolver.viewEntity(resolved);
         var payload = new LinkedHashMap<String, Object>();
         payload.put("ok", true);
-        payload.put("listing", payloadMapper.publishedPayload(entity));
+        payload.put("listing", resolved.isImported()
+                ? importedPublishedPayload(resolved) : payloadMapper.publishedPayload(entity));
         payload.put("detail", payloadMapper.propertyDetail(entity));
+        return payload;
+    }
+
+    /** 导入房源 published 外层：与平台 publishedPayload 同构，source/provider 标 user_import */
+    private Map<String, Object> importedPublishedPayload(com.renti.agent.modules.agent.application.ListingResolver.ResolvedListing resolved) {
+        var imported = resolved.imported();
+        var payload = new LinkedHashMap<String, Object>();
+        payload.put("listingId", resolved.listingId());
+        payload.put("candidateId", null);
+        payload.put("city", imported.getCity());
+        payload.put("listing", resolved.listing());
+        payload.put("provider", ImportedListingMapper.USER_IMPORT_SOURCE);
+        payload.put("sourceName", "用户导入");
+        payload.put("sourceUrl", imported.getSourceUrl() == null ? "" : imported.getSourceUrl());
+        payload.put("status", imported.getStatus() == null ? "active" : imported.getStatus());
+        payload.put("publishedAt", imported.getPublishedAt() == null ? "" : imported.getPublishedAt().toString());
+        payload.put("updatedAt", imported.getUpdatedAt() == null ? "" : imported.getUpdatedAt().toString());
+        payload.put("lastSeenAt", "");
+        payload.put("unavailableAt", "");
+        payload.put("unavailableReason", "");
         return payload;
     }
 

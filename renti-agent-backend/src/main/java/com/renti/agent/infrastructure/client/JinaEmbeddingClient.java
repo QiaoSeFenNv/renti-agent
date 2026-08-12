@@ -78,60 +78,15 @@ public class JinaEmbeddingClient {
         return embedMany(texts, "retrieval.passage");
     }
 
-    /** 严格批量嵌入：链式走远程（jina → openai 兼容），失败自动重试；全部失败抛错（全量重建专用） */
+    /**
+     * 严格批量嵌入（全量重建专用）：按 embeddingProviders 列表顺序尝试，任一成功即返回。
+     *
+     * <p>与 {@link #embedMany} 同一条路径——列表里第一个可用的 openai 兼容链（如 router.tumuer.me）
+     * 直接生效，不再硬编码 jina-first。列表为空时回落旧字段按 embeddingChainOrder 依次尝试。
+     * 全部失败抛错。</p>
+     */
     public List<List<Double>> embedDocumentsStrict(List<String> texts) {
-        var clean = new ArrayList<String>();
-        for (var text : texts) {
-            var cleanText = String.join(" ", (text == null ? "" : text).strip().split("\\s+"));
-            if (!cleanText.isEmpty()) {
-                clean.add(cleanText);
-            }
-        }
-        if (clean.isEmpty()) {
-            throw new IllegalArgumentException("embedding text is empty");
-        }
-        var rag = settings.rag();
-        var jinaConfigured = !rag.jinaApiKey().isBlank() && !rag.jinaUrl().isBlank() && !rag.jinaModel().isBlank();
-        var oaiConfigured = !rag.embeddingApiKey().isBlank() && !rag.embeddingBaseUrl().isBlank() && !rag.embeddingModel().isBlank();
-        if (!jinaConfigured && !oaiConfigured) {
-            throw new IllegalStateException("远程嵌入（jina / openai 兼容）均未配置，无法执行全量重建。");
-        }
-        if (jinaConfigured) {
-            try {
-                return remoteWithRetry(clean, "retrieval.passage", rag.jinaUrl(), rag.jinaApiKey(), rag.jinaModel(), true);
-            } catch (RuntimeException exception) {
-                log.warn("jina 严格批量嵌入失败，切 openai 兼容：{}", exception.getMessage());
-            }
-        }
-        if (oaiConfigured) {
-            try {
-                return remoteWithRetry(clean, "retrieval.passage", rag.embeddingBaseUrl(), rag.embeddingApiKey(), rag.embeddingModel(), false);
-            } catch (RuntimeException exception) {
-                log.warn("openai 兼容严格批量嵌入失败：{}", exception.getMessage());
-            }
-        }
-        throw new IllegalStateException("远程嵌入多次失败，无法执行全量重建。");
-    }
-
-    private List<List<Double>> remoteWithRetry(List<String> clean, String task,
-                                               String url, String apiKey, String model, boolean sendTask) {
-        Exception last = null;
-        for (int attempt = 0; attempt < 8; attempt++) {
-            try {
-                return remoteEmbedding(clean, task, url, apiKey, model, sendTask);
-            } catch (Exception exception) {
-                last = exception;
-                log.warn("批量嵌入失败（第 {} 次，退避后重试）：{}", attempt + 1, exception.getMessage());
-                try {
-                    Thread.sleep(4000L * (attempt + 1));
-                } catch (InterruptedException interrupted) {
-                    Thread.currentThread().interrupt();
-                    break;
-                }
-            }
-        }
-        var message = last == null ? "unknown" : last.getMessage();
-        throw new IllegalStateException("批量嵌入多次失败：" + message, last);
+        return embedMany(new ArrayList<>(texts), "retrieval.passage");
     }
 
     private List<Double> embedSingle(String text, String task) {

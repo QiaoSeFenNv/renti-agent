@@ -38,7 +38,7 @@ public class PropertyChatService {
     private final PropertyChatMessageRepository messageRepository;
     private final AgentServiceClient agentServiceClient;
     private final DeepSeekClient deepSeekClient;
-    private final ListingQueryService listingQueryService;
+    private final ListingResolver listingResolver;
     private final UserInteractionService userInteractionService;
     private final com.renti.agent.modules.user.application.UserSettingsService userSettingsService;
     private final com.renti.agent.modules.user.application.LlmQuotaService llmQuotaService;
@@ -69,7 +69,8 @@ public class PropertyChatService {
         session.setModelProfile(AgentPayloads.text(payload.get("modelProfile"), "balanced"));
         var snapshot = AgentPayloads.mapValue(payload.get("property"));
         if (snapshot.isEmpty()) {
-            snapshot = listingQueryService.findActive(listingId).map(AgentPayloads::listingMap).orElse(Map.of());
+            snapshot = listingResolver.resolve(listingId, userId, null)
+                    .map(ListingResolver.ResolvedListing::listing).orElse(Map.of());
         }
         session.setPropertySnapshot(new LinkedHashMap<>(snapshot));
         sessionRepository.save(session);
@@ -89,8 +90,8 @@ public class PropertyChatService {
         }
 
         var listingId = AgentPayloads.text(payload.get("listingId"), session.getListingId());
-        var listing = listingQueryService.findActive(listingId)
-                .map(AgentPayloads::listingMap)
+        var listing = listingResolver.resolve(listingId, userId, null)
+                .map(ListingResolver.ResolvedListing::listing)
                 .orElseGet(() -> new LinkedHashMap<>(session.getPropertySnapshot()));
         var previousMessages = messageRepository.findTop120BySessionIdOrderByCreatedAtAscIdAsc(session.getId());
         var history = previousMessages.stream()
@@ -108,6 +109,7 @@ public class PropertyChatService {
         request.put("message", question);
         request.put("modelProfile", AgentPayloads.text(payload.get("modelProfile"), session.getModelProfile()));
         request.put("threadId", "chat-session-" + session.getId());
+        request.put("dataScope", AgentPayloads.text(payload.get("dataScope"), "all"));
         var favoriteListingIds = com.renti.agent.modules.search.application.SearchSupport.stringList(
                 payload.get("favoriteListingIds"));
         if (!favoriteListingIds.isEmpty()) {
@@ -247,8 +249,8 @@ public class PropertyChatService {
         }
 
         var listingId = AgentPayloads.text(payload.get("listingId"), session.getListingId());
-        var listing = listingQueryService.findActive(listingId)
-                .map(AgentPayloads::listingMap)
+        var listing = listingResolver.resolve(listingId, userId, null)
+                .map(ListingResolver.ResolvedListing::listing)
                 .orElseGet(() -> new LinkedHashMap<>(session.getPropertySnapshot()));
         var previousMessages = messageRepository.findTop120BySessionIdOrderByCreatedAtAscIdAsc(session.getId());
         var history = previousMessages.stream()
@@ -267,6 +269,7 @@ public class PropertyChatService {
         request.put("message", question);
         request.put("modelProfile", AgentPayloads.text(payload.get("modelProfile"), session.getModelProfile()));
         request.put("threadId", "chat-session-" + session.getId());
+        request.put("dataScope", AgentPayloads.text(payload.get("dataScope"), "all"));
         var favoriteListingIds = com.renti.agent.modules.search.application.SearchSupport.stringList(
                 payload.get("favoriteListingIds"));
         if (!favoriteListingIds.isEmpty()) {

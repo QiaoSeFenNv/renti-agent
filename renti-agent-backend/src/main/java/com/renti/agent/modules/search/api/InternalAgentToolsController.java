@@ -6,9 +6,8 @@ import java.util.Map;
 
 import com.renti.agent.infrastructure.client.AmapClient;
 import com.renti.agent.infrastructure.client.MapProvider;
+import com.renti.agent.modules.agent.application.ListingResolver;
 import com.renti.agent.modules.graph.application.GraphQueryService;
-import com.renti.agent.modules.listing.application.ListingPayloadMapper;
-import com.renti.agent.modules.listing.application.ListingQueryService;
 import com.renti.agent.modules.rag.application.VectorSearchService;
 import com.renti.agent.modules.search.application.ListingSearchService;
 import com.renti.agent.modules.search.application.PlaceService;
@@ -42,8 +41,8 @@ public class InternalAgentToolsController {
     private final ListingSearchService listingSearchService;
     private final VectorSearchService vectorSearchService;
     private final GraphQueryService graphQueryService;
-    private final ListingQueryService listingQueryService;
-    private final ListingPayloadMapper listingPayloadMapper;
+    private final com.renti.agent.modules.agent.application.ListingResolver listingResolver;
+    private final com.renti.agent.modules.user.application.UserImportedListingSearchService userImportedListingSearchService;
     private final MapProvider amapClient;
     private final com.renti.agent.modules.user.application.UserSavedPlaceService userSavedPlaceService;
     private final com.renti.agent.modules.user.application.UserWorkspaceService userWorkspaceService;
@@ -84,21 +83,77 @@ public class InternalAgentToolsController {
         return body;
     }
 
-    /** 主库条件检索 → {listings, total} */
+    /** 条件检索（dataScope 决定平台/导入候选集） → {listings, total} */
     @PostMapping("/search-listings-sql")
     public Map<String, Object> searchListingsSql(@RequestBody(required = false) Map<String, Object> payload) {
-        return listingSearchService.internalSqlSearchPayload(orEmpty(payload));
+        var source = orEmpty(payload);
+        var dataScope = cleanText(source.get("dataScope"), 16);
+        var userId = longOrNull(source.get("userId"));
+        if ("mine".equals(dataScope)) {
+            return listingSearchService.internalSqlSearchPayload(source, importedCandidates(userId, source));
+        }
+        if ("all".equals(dataScope)) {
+            // 用户导入房源数量远少于平台：置于候选集头部，避免被平台前 50 条淹没
+            var merged = new java.util.ArrayList<Map<String, Object>>(importedCandidates(userId, source));
+            merged.addAll(listingSearchService.loadByCity(cleanText(source.get("city"), 40)));
+            return listingSearchService.internalSqlSearchPayload(source, merged);
+        }
+        return listingSearchService.internalSqlSearchPayload(source);
     }
 
-    /** {text, city, limit} → {hits:[{listingId, score, ...}]} */
+    /** 当前用户在目标城市的导入房源标准视图（dataScope=mine/all 候选） */
+    private List<Map<String, Object>> importedCandidates(Long userId, Map<String, Object> source) {
+        if (userId == null || userId <= 0) {
+            return List.of();
+        }
+        var city = cleanText(source.get("city"), 40);
+        return listingResolver.userImports(userId).stream()
+                .filter(resolved -> city.isEmpty() || city.equals(resolved.city()))
+                .map(ListingResolver.ResolvedListing::listing)
+                .toList();
+    }
+
+    /**
+     * {text, city, limit, dataScope, userId} → {hits:[{listingId, score, ...}]}
+     * dataScope=mine 只查用户导入向量库；all 合并平台 + 用户导入；默认只查平台。
+     */
     @PostMapping("/search-listings-vector")
     public Map<String, Object> searchListingsVector(@RequestBody(required = false) Map<String, Object> payload) {
         var source = orEmpty(payload);
+        var dataScope = cleanText(source.get("dataScope"), 16);
+        var userId = longOrNull(source.get("userId"));
+        var text = str(source.get("text"));
+        var city = cleanText(source.get("city"), 40);
+        int limit = Math.max(1, Math.min(intOr(source.get("limit"), 20), 50));
         var body = new LinkedHashMap<String, Object>();
         try {
-            body.put("hits", vectorSearchService.search(
-                    str(source.get("text")), cleanText(source.get("city"), 40),
-                    Math.max(1, Math.min(intOr(source.get("limit"), 20), 50))));
+            if ("mine".equals(dataScope)) {
+                var result = userImportedListingSearchService.search(userId, text, city, limit);
+                var matches = result.get("matches") instanceof List<?> list ? list : List.of();
+                body.put("hits", matches.stream().filter(item -> item instanceof Map<?, ?>).toList());
+                body.put("scope", "user_imports");
+                return body;
+            }
+            var hits = new LinkedHashMap<String, Map<String, Object>>();
+            for (var hit : vectorSearchService.search(text, city, limit)) {
+                putBest(hits, hit);
+            }
+            if ("all".equals(dataScope) && userId != null && userId > 0) {
+                var result = userImportedListingSearchService.search(userId, text, city, limit);
+                if (result.get("matches") instanceof List<?> list) {
+                    for (var item : list) {
+                        if (item instanceof Map<?, ?> map) {
+                            putBest(hits, new LinkedHashMap<>((Map<String, Object>) map));
+                        }
+                    }
+                }
+            }
+            var sorted = hits.values().stream()
+                    .sorted((left, right) -> Double.compare(score(right), score(left)))
+                    .limit(limit)
+                    .toList();
+            body.put("hits", sorted);
+            body.put("scope", "all".equals(dataScope) ? "all" : "platform");
         } catch (Exception exception) {
             log.warn("internal vector search failed: {}", exception.getMessage());
             body.put("hits", List.of());
@@ -107,16 +162,27 @@ public class InternalAgentToolsController {
         return body;
     }
 
-    /** {listingIds, city} → {related:[{listingId, neighbors, relatedListings}]} */
+    /** {listingIds, city, dataScope, userId} → {related:[{listingId, neighbors, relatedListings}]} */
     @PostMapping("/search-listings-graph")
     public Map<String, Object> searchListingsGraph(@RequestBody(required = false) Map<String, Object> payload) {
         var source = orEmpty(payload);
+        var dataScope = cleanText(source.get("dataScope"), 16);
+        var userId = longOrNull(source.get("userId"));
+        var ids = stringList(source.get("listingIds"));
         var body = new LinkedHashMap<String, Object>();
         try {
-            var result = graphQueryService.related(stringList(source.get("listingIds")),
-                    cleanText(source.get("city"), 40));
-            body.put("related", result.get("items") instanceof List<?> items ? items : List.of());
-            body.put("summary", str(result.get("summary")));
+            var related = new java.util.ArrayList<Object>();
+            if (!"mine".equals(dataScope)) {
+                var result = graphQueryService.related(ids, cleanText(source.get("city"), 40));
+                if (result.get("items") instanceof List<?> items) {
+                    related.addAll(items);
+                }
+                body.put("summary", str(result.get("summary")));
+            }
+            if (("mine".equals(dataScope) || "all".equals(dataScope)) && userId != null && userId > 0) {
+                related.addAll(userImportedListingSearchService.graphContext(userId, ids));
+            }
+            body.put("related", related);
         } catch (Exception exception) {
             log.warn("internal graph search failed: {}", exception.getMessage());
             body.put("related", List.of());
@@ -125,39 +191,51 @@ public class InternalAgentToolsController {
         return body;
     }
 
-    /** {listingId} → {ok, listing} */
+    /** {listingId, userId} → {ok, listing}；imp- 前缀经 Resolver 路由到用户导入库 */
     @PostMapping("/listing-detail")
     public Map<String, Object> listingDetail(@RequestBody(required = false) Map<String, Object> payload) {
-        var listingId = cleanText(orEmpty(payload).get("listingId"), 64);
+        var source = orEmpty(payload);
+        var listingId = cleanText(source.get("listingId"), 64);
         var body = new LinkedHashMap<String, Object>();
-        var entity = listingQueryService.findActive(listingId).orElse(null);
-        if (entity == null) {
+        var resolved = listingResolver.resolve(listingId, longOrNull(source.get("userId")), null).orElse(null);
+        if (resolved == null) {
             body.put("ok", false);
             body.put("code", "not_found");
             return body;
         }
         body.put("ok", true);
-        body.put("listing", listingPayloadMapper.listingPayload(entity));
+        body.put("listing", resolved.listing());
         return body;
     }
 
-    /** {listingIds} → {listings:[...]}，一次最多 10 套 */
+    /** {listingIds, userId} → {listings:[...]}，一次最多 10 套 */
     @PostMapping("/listing-details")
     public Map<String, Object> listingDetails(@RequestBody(required = false) Map<String, Object> payload) {
-        var ids = stringList(orEmpty(payload).get("listingIds"));
-        var listings = new java.util.ArrayList<Map<String, Object>>();
-        for (var id : ids) {
-            if (listings.size() >= 10) {
-                break;
-            }
-            listingQueryService.findActive(cleanText(id, 64))
-                    .ifPresent(entity -> listings.add(listingPayloadMapper.listingPayload(entity)));
-        }
+        var source = orEmpty(payload);
+        var ids = stringList(source.get("listingIds"));
+        var listings = listingResolver.resolveAll(ids, longOrNull(source.get("userId")), 10).stream()
+                .map(ListingResolver.ResolvedListing::listing)
+                .toList();
         var body = new LinkedHashMap<String, Object>();
         body.put("ok", true);
         body.put("listings", listings);
         body.put("truncated", ids.size() > 10);
         return body;
+    }
+
+    private void putBest(Map<String, Map<String, Object>> merged, Map<String, Object> hit) {
+        var listingId = str(hit.get("listingId"));
+        if (listingId.isEmpty()) {
+            return;
+        }
+        var current = merged.get(listingId);
+        if (current == null || score(hit) > score(current)) {
+            merged.put(listingId, hit);
+        }
+    }
+
+    private static double score(Map<String, Object> hit) {
+        return hit.get("score") instanceof Number number ? number.doubleValue() : 0.0;
     }
 
     /** {longitude,latitude | locationText, city, keywords, radiusM, limit} → {ok, pois} */

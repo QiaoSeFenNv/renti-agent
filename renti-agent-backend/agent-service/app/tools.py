@@ -22,7 +22,9 @@ def _post(path: str, payload: dict[str, Any]) -> dict[str, Any]:
     url = settings.spring_base_url.rstrip("/") + path
     headers = {"X-Internal-Token": settings.internal_token}
     try:
-        response = httpx.post(url, json=payload, headers=headers, timeout=settings.tool_timeout_seconds)
+        # 工具端点是本机 Spring 服务：显式不走代理，避免父进程 HTTP_PROXY 劫持本地请求
+        with httpx.Client(proxy=None, timeout=settings.tool_timeout_seconds) as client:
+            response = client.post(url, json=payload, headers=headers)
         response.raise_for_status()
         data = response.json()
     except Exception as exc:
@@ -70,20 +72,39 @@ def search_listings_sql(params: dict[str, Any], trace: list[dict[str, str]]) -> 
         return []
 
 
-def search_listings_vector(text: str, city: str, limit: int, trace: list[dict[str, str]]) -> list[dict[str, Any]]:
+def search_listings_vector(
+    text: str,
+    city: str,
+    limit: int,
+    trace: list[dict[str, str]],
+    data_scope: str = "all",
+    user_id: int = 0,
+) -> list[dict[str, Any]]:
     try:
-        data = _post("/internal/agent-tools/search-listings-vector", {"text": text, "city": city, "limit": limit})
+        data = _post("/internal/agent-tools/search-listings-vector", {
+            "text": text, "city": city, "limit": limit,
+            "dataScope": data_scope, "userId": user_id,
+        })
         hits = data.get("hits") if isinstance(data.get("hits"), list) else []
-        _trace(trace, "search_listings_vector", "ok", f"向量检索命中 {len(hits)} 条。")
+        _trace(trace, "search_listings_vector", "ok", f"向量检索命中 {len(hits)} 条（范围：{data_scope}）。")
         return [row for row in hits if isinstance(row, dict)]
     except ToolError as exc:
         _trace(trace, "search_listings_vector", "error", f"向量检索失败：{exc}")
         return []
 
 
-def search_listings_graph(listing_ids: list[str], city: str, trace: list[dict[str, str]]) -> list[dict[str, Any]]:
+def search_listings_graph(
+    listing_ids: list[str],
+    city: str,
+    trace: list[dict[str, str]],
+    data_scope: str = "all",
+    user_id: int = 0,
+) -> list[dict[str, Any]]:
     try:
-        data = _post("/internal/agent-tools/search-listings-graph", {"listingIds": listing_ids, "city": city})
+        data = _post("/internal/agent-tools/search-listings-graph", {
+            "listingIds": listing_ids, "city": city,
+            "dataScope": data_scope, "userId": user_id,
+        })
         related = data.get("related") if isinstance(data.get("related"), list) else []
         _trace(trace, "search_listings_graph", "ok", f"图谱补充 {len(related)} 条关系上下文。")
         return [row for row in related if isinstance(row, dict)]
@@ -92,9 +113,9 @@ def search_listings_graph(listing_ids: list[str], city: str, trace: list[dict[st
         return []
 
 
-def listing_detail(listing_id: str, trace: list[dict[str, str]]) -> dict[str, Any] | None:
+def listing_detail(listing_id: str, trace: list[dict[str, str]], user_id: int = 0) -> dict[str, Any] | None:
     try:
-        data = _post("/internal/agent-tools/listing-detail", {"listingId": listing_id})
+        data = _post("/internal/agent-tools/listing-detail", {"listingId": listing_id, "userId": user_id})
     except ToolError as exc:
         _trace(trace, "listing_detail", "error", f"房源详情读取失败：{exc}")
         return None
@@ -105,10 +126,10 @@ def listing_detail(listing_id: str, trace: list[dict[str, str]]) -> dict[str, An
     return data.get("listing") if isinstance(data.get("listing"), dict) else None
 
 
-def listing_details(listing_ids: list[str], trace: list[dict[str, str]]) -> list[dict[str, Any]]:
+def listing_details(listing_ids: list[str], trace: list[dict[str, str]], user_id: int = 0) -> list[dict[str, Any]]:
     """批量读取房源详情（≤10 套，用于收藏对比）。"""
     try:
-        data = _post("/internal/agent-tools/listing-details", {"listingIds": listing_ids})
+        data = _post("/internal/agent-tools/listing-details", {"listingIds": listing_ids, "userId": user_id})
         listings = data.get("listings") if isinstance(data.get("listings"), list) else []
         _trace(trace, "listing_details", "ok", f"批量读取 {len(listings)} 套房源详情。")
         return [row for row in listings if isinstance(row, dict)]

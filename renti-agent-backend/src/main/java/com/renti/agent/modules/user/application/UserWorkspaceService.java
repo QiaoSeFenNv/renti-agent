@@ -1,7 +1,9 @@
 package com.renti.agent.modules.user.application;
 
 import java.time.OffsetDateTime;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
@@ -9,6 +11,8 @@ import com.renti.agent.infrastructure.persistence.entity.ImportedListingEntity;
 import com.renti.agent.infrastructure.persistence.entity.UserFavoriteEntity;
 import com.renti.agent.infrastructure.persistence.repository.ImportedListingRepository;
 import com.renti.agent.infrastructure.persistence.repository.UserFavoriteRepository;
+import com.renti.agent.modules.agent.application.ListingResolver;
+import com.renti.agent.modules.listing.application.ImportedListingMapper;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -26,18 +30,17 @@ public class UserWorkspaceService {
             "rent_price", "rentPrice", "district", "business_area", "businessArea",
             "community", "distance_m", "distanceM", "within_radius", "withinRadius");
 
-    private static final Set<String> IMPORTED_SNAPSHOT_KEYS = Set.of(
-            "id", "title", "price", "location", "match", "note", "tone",
-            "image", "images", "position", "detail",
-            // 表单导入的结构化字段：坐标用于地图工作台标点，其余用于卡片展示与排序
-            "longitude", "latitude", "rentPrice", "rent_price", "layout",
-            "areaSqm", "area_sqm", "rentType", "rent_type",
-            "district", "businessArea", "business_area", "community");
-
     private static final String DEFAULT_CITY = "上海";
 
     private final UserFavoriteRepository userFavoriteRepository;
     private final ImportedListingRepository importedListingRepository;
+    private final ImportedListingIndexService importedListingIndexService;
+    private final ImportedListingMapper importedListingMapper;
+    private final ListingResolver listingResolver;
+    private final com.renti.agent.infrastructure.client.AgentServiceClient agentServiceClient;
+    private final UserSettingsService userSettingsService;
+    private final LlmQuotaService llmQuotaService;
+    private final com.renti.agent.modules.platform.application.IntegrationSettingsService integrationSettings;
 
     // ---------------------------------------------------------------- favorites
 
@@ -109,6 +112,79 @@ public class UserWorkspaceService {
         return body;
     }
 
+    /** 导入房源 AI 补全：把用户填的基础字段转发 Python agent，LLM 调地图/POI 工具补齐缺失字段 */
+    public Map<String, Object> enrichImported(Long userId, Map<String, Object> payload) {
+        var source = payload == null ? Map.<String, Object>of() : payload;
+        var listing = source.get("listing") instanceof Map<?, ?> map ? (Map<String, Object>) map : source;
+        var request = new LinkedHashMap<>(listing);
+        request.put("city", cleanCity(source.get("city") == null ? null : String.valueOf(source.get("city"))));
+
+        // LLM override 随请求透传（个人 LLM 优先；平台 LLM 先扣额度），Python 侧据此生成补全说明
+        var userSettings = userSettingsService.getSettings(userId);
+        var llm = com.renti.agent.modules.agent.application.AgentPayloads.resolveLlm(
+                integrationSettings, userSettings, "chatModel", "balanced");
+        if (!llm.isEmpty()) {
+            if (!com.renti.agent.modules.agent.application.AgentPayloads.personalLlm(userSettings).isEmpty()) {
+                request.put("llm", llm);
+            } else if (llmQuotaService.tryConsume(userId)) {
+                request.put("llm", llm);
+            } else {
+                request.put("llmDisabled", true);
+            }
+        }
+        try {
+            return agentServiceClient.importEnrich(request);
+        } catch (Exception exception) {
+            var body = new LinkedHashMap<String, Object>();
+            body.put("ok", false);
+            body.put("code", "enrich_failed");
+            body.put("summary", "AI 补全失败：" + exception.getMessage());
+            return body;
+        }
+    }
+
+    /**
+     * 导入房源单条详情：与平台 {@code /api/listings/{id}} 同形状 {listing, detail}，
+     * 前端 {@code normalizeDetail} 直接可渲染。经统一 ListingResolver 路由（imp- 前缀 → 本库）。
+     */
+    @Transactional(readOnly = true)
+    public Map<String, Object> importedDetailPayload(Long userId, String city, String listingId) {
+        var cleanId = listingId == null ? "" : listingId.strip();
+        if (cleanId.isEmpty()) {
+            return invalidListing("缺少房源 ID。");
+        }
+        var resolved = listingResolver.resolve(cleanId, userId, cleanCity(city)).orElse(null);
+        if (resolved == null || !resolved.isImported()) {
+            var miss = new LinkedHashMap<String, Object>();
+            miss.put("ok", false);
+            miss.put("code", "not_found");
+            miss.put("summary", "导入房源不存在或不属于当前用户。");
+            return miss;
+        }
+        var listing = new LinkedHashMap<>(resolved.listing());
+        listing.put("source", ImportedListingMapper.USER_IMPORT_SOURCE);
+        listing.put("provider", ImportedListingMapper.USER_IMPORT_SOURCE);
+        var body = new LinkedHashMap<String, Object>();
+        body.put("ok", true);
+        body.put("listing", listing);
+        var detail = new LinkedHashMap<String, Object>();
+        detail.put("source", ImportedListingMapper.USER_IMPORT_SOURCE);
+        detail.put("provider", ImportedListingMapper.USER_IMPORT_SOURCE);
+        detail.put("sourceUrl", listing.getOrDefault("sourceUrl", ""));
+        detail.put("dataSource", Map.of("provider", ImportedListingMapper.USER_IMPORT_SOURCE, "label", "用户导入"));
+        body.put("detail", detail);
+        return body;
+    }
+
+    /**
+     * 保存导入房源：写入与平台一致的结构化列 + payload 快照。
+     *
+     * <p><b>ID 前缀路由</b>：已带 {@code imp-} 前缀视为既有房源（编辑补全原地更新），
+     * 否则生成新的 {@code imp-} 业务 ID（原 id 保留为 externalId）。</p>
+     *
+     * <p><b>必填校验</b>：标题、城市缺失阻断保存；坐标 / 租金缺失不阻断，返回
+     * {@code needsCompletion=true} 引导用户后续补全（详情页完整度卡片）。</p>
+     */
     @Transactional
     public Map<String, Object> saveImportedPayload(Long userId, Map<String, Object> payload) {
         var request = payload == null ? Map.<String, Object>of() : payload;
@@ -117,26 +193,66 @@ public class UserWorkspaceService {
         if (snapshot == null) {
             return invalidListing("缺少可保存的自有房源信息。");
         }
-        var listingId = truncate(listingIdFrom(snapshot, request), 96);
-        if (listingId.isEmpty()) {
-            return invalidListing("缺少自有房源 ID。");
+        var title = String.valueOf(snapshot.getOrDefault("title", "")).strip();
+        if (title.isEmpty()) {
+            return fieldError("title_required", "请填写房源标题。");
+        }
+        var providedId = truncate(listingIdFrom(snapshot, request), 96);
+        var isUpdate = ListingResolver.isUserImport(providedId);
+
+        var listing = isUpdate
+                ? importedListingRepository.findByUserIdAndListingId(userId, providedId)
+                        .orElseGet(() -> newEntity(userId, selectedCity, providedId))
+                : newEntity(userId, selectedCity, nextImportId());
+
+        importedListingMapper.applyPayload(listing, snapshot);
+        // snapshot 不含 city（按城市工作台分组），applyPayload 不会写；这里回设请求作用域城市
+        listing.setCity(selectedCity);
+        if (listing.getSource().isEmpty() || ImportedListingMapper.USER_IMPORT_SOURCE.equals(listing.getSource())) {
+            listing.setSource(ImportedListingMapper.USER_IMPORT_SOURCE);
+            listing.setProvider(ImportedListingMapper.USER_IMPORT_SOURCE);
+        }
+        if (listing.getExternalId() == null || listing.getExternalId().isEmpty()) {
+            if (!providedId.isEmpty() && !providedId.equals(listing.getListingId())) {
+                listing.setExternalId(providedId);
+            }
+        }
+        if (listing.getStatus() == null || listing.getStatus().isBlank()) {
+            listing.setStatus("active");
+        }
+        if (listing.getPublishedAt() == null) {
+            listing.setPublishedAt(OffsetDateTime.now());
         }
 
-        var listing = importedListingRepository.findByUserIdAndCityAndListingId(userId, selectedCity, listingId)
-                .orElseGet(() -> {
-                    var created = new ImportedListingEntity();
-                    created.setUserId(userId);
-                    created.setCity(selectedCity);
-                    created.setListingId(listingId);
-                    return created;
-                });
-        listing.setPayload(filterKeys(snapshot, IMPORTED_SNAPSHOT_KEYS));
+        // 必填校验（补全发生在导入环节）：标题/城市/坐标/租金 缺失即阻断保存
+        var missing = requiredFieldErrors(listing);
+        if (!missing.isEmpty()) {
+            var body = new LinkedHashMap<String, Object>();
+            body.put("ok", false);
+            body.put("code", "required_fields_missing");
+            body.put("summary", "以下必填信息缺失，请在导入表单中补齐后再保存：");
+            body.put("fieldErrors", missing);
+            return body;
+        }
+
+        importedListingMapper.applySnapshot(listing, snapshot);
         listing.setUpdatedAt(OffsetDateTime.now());
         importedListingRepository.save(listing);
+        // 异步向量化入独立 Qdrant（userImport 段）：等事务提交后再触发，
+        // 否则异步线程读不到刚插入的记录（READ COMMITTED 下主事务未提交不可见）。
+        final var savedCity = listing.getCity();
+        final var savedListingId = listing.getListingId();
+        org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(
+                new org.springframework.transaction.support.TransactionSynchronization() {
+                    @Override
+                    public void afterCommit() {
+                        importedListingIndexService.indexAsync(userId, savedCity, savedListingId);
+                    }
+                });
 
         var body = new LinkedHashMap<String, Object>();
         body.put("ok", true);
-        body.put("city", selectedCity);
+        body.put("city", listing.getCity());
         body.put("listing", importedToMap(listing));
         body.put("summary", "自有房源已保存到当前城市工作台。");
         return body;
@@ -145,6 +261,11 @@ public class UserWorkspaceService {
     @Transactional
     public Map<String, Object> clearImportedPayload(Long userId, String city) {
         var selectedCity = cleanCity(city);
+        // 先逐条清理独立 Qdrant 中的向量点，再删 PG 记录
+        var existing = importedListingRepository.findByUserIdAndCityOrderByUpdatedAtDesc(userId, selectedCity);
+        for (var row : existing) {
+            importedListingIndexService.removeIndex(userId, selectedCity, row.getListingId());
+        }
         var removed = importedListingRepository.deleteByUserIdAndCity(userId, selectedCity);
         var body = new LinkedHashMap<String, Object>();
         body.put("ok", true);
@@ -199,16 +320,63 @@ public class UserWorkspaceService {
         var row = new LinkedHashMap<String, Object>();
         row.put("listingId", entity.getListingId());
         row.put("city", entity.getCity());
-        row.put("listing", entity.getPayload());
+        row.put("listing", importedListingMapper.listingPayload(entity));
+        row.put("indexStatus", entity.getIndexStatus());
         row.put("createdAt", entity.getCreatedAt());
         row.put("updatedAt", entity.getUpdatedAt());
         return row;
+    }
+
+    /** 新导入房源：默认来源标识 + 未核验状态 */
+    private ImportedListingEntity newEntity(Long userId, String city, String listingId) {
+        var created = new ImportedListingEntity();
+        created.setUserId(userId);
+        created.setCity(city);
+        created.setListingId(listingId);
+        created.setSource(ImportedListingMapper.USER_IMPORT_SOURCE);
+        created.setProvider(ImportedListingMapper.USER_IMPORT_SOURCE);
+        created.setStatus("active");
+        created.setVerified("unverified");
+        return created;
+    }
+
+    /** 生成 imp- 前缀业务 ID（ID 前缀路由决策），8 位十六进制 + 时间随机因子防碰撞 */
+    private String nextImportId() {
+        var random = java.util.concurrent.ThreadLocalRandom.current();
+        var suffix = Integer.toHexString(random.nextInt(0x10000)) + Long.toHexString(System.nanoTime() % 0x1000000L);
+        return ListingResolver.USER_IMPORT_PREFIX + suffix;
+    }
+
+    /** 必填校验：标题/城市/坐标/租金 缺失时返回字段级错误（补全发生在导入环节，缺失阻断保存） */
+    private Map<String, Object> requiredFieldErrors(ImportedListingEntity entity) {
+        var missing = new LinkedHashMap<String, Object>();
+        if (entity.getTitle() == null || entity.getTitle().isBlank()) {
+            missing.put("title", "请填写房源标题。");
+        }
+        if (entity.getCity() == null || entity.getCity().isBlank()) {
+            missing.put("city", "请选择城市。");
+        }
+        if (entity.getLongitude() == 0.0 && entity.getLatitude() == 0.0) {
+            missing.put("longitude", "请提供房源位置坐标（可点「AI 补全」或手动填写经纬度）。");
+        }
+        if (entity.getRentPrice() <= 0) {
+            missing.put("rentPrice", "请填写月租金。");
+        }
+        return missing;
     }
 
     private Map<String, Object> invalidListing(String summary) {
         var body = new LinkedHashMap<String, Object>();
         body.put("ok", false);
         body.put("code", "invalid_listing");
+        body.put("summary", summary);
+        return body;
+    }
+
+    private Map<String, Object> fieldError(String code, String summary) {
+        var body = new LinkedHashMap<String, Object>();
+        body.put("ok", false);
+        body.put("code", code);
         body.put("summary", summary);
         return body;
     }

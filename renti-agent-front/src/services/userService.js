@@ -25,8 +25,13 @@ export const userService = {
   clearHistory: () => apiClient.delete('/api/user/history'),
 
   getImportedListings: (city) => apiClient.get('/api/user/imported-listings', { params: { city } }),
+  searchImportedListings: (text, city, limit) =>
+    apiClient.get('/api/user/imported-listings/search', { params: { text, city, limit } }),
+  getImportedListingDetail: (listingId, city) =>
+    apiClient.get(`/api/user/imported-listings/${encodeURIComponent(listingId)}`, { params: { city } }),
+  enrichImported: (listing, city) =>
+    apiClient.post('/api/user/imported-listings/enrich', { listing, city }),
   saveImportedListing: (payload) => apiClient.post('/api/user/imported-listings', payload),
-  parseImportUrl: (url) => apiClient.post('/api/user/imported-listings/parse-url', { url }),
   clearImportedListings: (city) =>
     apiClient.delete('/api/user/imported-listings', { params: { city } }),
 }
