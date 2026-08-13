@@ -47,6 +47,17 @@ export const adminService = {
   testLlmPool: () => apiClient.post('/api/admin/system-integrations/llm-test', {}),
   testRedis: () => apiClient.post('/api/admin/system-integrations/redis-test', {}),
   testSearch: () => apiClient.post('/api/admin/system-integrations/search-test', {}),
+  testEmbedding: () => apiClient.post('/api/admin/system-integrations/embedding-test', {}),
+  testRerank: () => apiClient.post('/api/admin/system-integrations/rerank-test', {}),
+  testMap: () => apiClient.post('/api/admin/system-integrations/map-test', {}),
+
+  // Redis 集群（独立页）
+  getRedisConfig: () => apiClient.get('/api/admin/redis/config'),
+  updateRedisConfig: (payload) => apiClient.put('/api/admin/redis/config', payload),
+  getRedisStatus: () => apiClient.get('/api/admin/redis/status'),
+  testRedisAll: () => apiClient.post('/api/admin/redis/test', {}),
+  testRedisOne: (name) => apiClient.post(`/api/admin/redis/test/${encodeURIComponent(name)}`, {}),
+  deleteRedisInstance: (name) => apiClient.delete(`/api/admin/redis/instances/${encodeURIComponent(name)}`),
 
   // 采集中心
   getIngestionOverview: () => apiClient.get('/api/admin/listing-ingestion/overview'),
@@ -83,7 +94,25 @@ export const adminService = {
   addQdrantPoints: (listingIds) => apiClient.post('/api/admin/vector-stores/platform/points/batch', { listingIds }),
   searchQdrant: (store, payload) => apiClient.post(`/api/admin/vector-stores/${store}/search`, payload),
 
-  // Neo4j 图谱
+  // Neo4j 图谱（platform / userImport 统一接口，store 参数后端路由）
+  getGraphStatus: (store, city) => apiClient.get(`/api/admin/graph-stores/${store}/status`, { params: { city } }),
+  getGraphConfig: (store) => apiClient.get(`/api/admin/graph-stores/${store}/config`),
+  updateGraphConfig: (store, payload) => apiClient.put(`/api/admin/graph-stores/${store}/config`, payload),
+  updateGraphInstance: (store, city, payload) => apiClient.put(`/api/admin/graph-stores/${store}/instances/${encodeURIComponent(city)}`, payload),
+  deleteGraphInstance: (store, city) => apiClient.delete(`/api/admin/graph-stores/${store}/instances/${encodeURIComponent(city)}`),
+  getGraphNodes: (store, params) => apiClient.get(`/api/admin/graph-stores/${store}/nodes`, { params }),
+  getGraphNode: (store, nodeId, city) => apiClient.get(`/api/admin/graph-stores/${store}/nodes/${nodeId}`, { params: { city } }),
+  createGraphNode: (store, payload) => apiClient.post(`/api/admin/graph-stores/${store}/nodes`, payload),
+  updateGraphNode: (store, nodeId, payload) => apiClient.put(`/api/admin/graph-stores/${store}/nodes/${nodeId}`, payload),
+  deleteGraphNode: (store, nodeId, city) => apiClient.delete(`/api/admin/graph-stores/${store}/nodes/${nodeId}`, { params: { city } }),
+  queryGraph: (store, payload) => apiClient.post(`/api/admin/graph-stores/${store}/query`, payload),
+  syncGraphListings: (store, payload) => apiClient.post(`/api/admin/graph-stores/${store}/sync-listings`, payload),
+  syncGraphAll: (store) => apiClient.post(`/api/admin/graph-stores/${store}/sync-all`, {}),
+  syncGraphCity: (store, city) => apiClient.post(`/api/admin/graph-stores/${store}/sync-city/${encodeURIComponent(city)}`, {}),
+  getGraphSyncStatus: (store) => apiClient.get(`/api/admin/graph-stores/${store}/sync-status`),
+  clearGraph: (store, city) => apiClient.post(`/api/admin/graph-stores/${store}/clear`, {}, { params: { city } }),
+
+  // 保留旧接口向后兼容
   getNeo4jConfig: () => apiClient.get('/api/admin/graph/neo4j/config'),
   updateNeo4jConfig: (payload) => apiClient.put('/api/admin/graph/neo4j/config', payload),
   updateNeo4jInstance: (city, payload) => apiClient.put(`/api/admin/graph/neo4j/instances/${encodeURIComponent(city)}`, payload),

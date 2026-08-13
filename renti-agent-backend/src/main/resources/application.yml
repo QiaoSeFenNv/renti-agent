@@ -45,35 +45,34 @@ renti:
     base-url: ${AGENT_SERVICE_URL:http://127.0.0.1:8001}
     timeout-seconds: 120
   amap:
-    web-service-key: ${AMAP_WEB_SERVICE_KEY:69eb0aba98f26bf8d055ebcc45bf54de}
+    web-service-key: ${AMAP_WEB_SERVICE_KEY:}
     base-url: https://restapi.amap.com
-  # 地图供应商：tianditu（默认，免费公益）/ amap；主选失败自动降级另一家
-  map-provider: ${MAP_PROVIDER:tianditu}
+  # 地图供应商：tianditu（默认）/ amap；主选失败自动降级另一家（DB mapProviders 段可覆盖）
+  map-provider: tianditu
   tianditu:
-    server-key: ${TIANDITU_SERVER_KEY:7416f40106cd3ea0e7dbc45ec1a38e96}
+    server-key: ${TIANDITU_SERVER_KEY:}
     base-url: http://api.tianditu.gov.cn
+  # 外部服务凭据由数据库 platform_config(system_integrations) 配置，.env 不再兜底（部署只需配置 DATABASE_*）
   deepseek:
     api-key: ${DEEPSEEK_API_KEY:}
-    base-url: ${DEEPSEEK_BASE_URL:https://api.deepseek.com}
-    chat-model: ${DEEPSEEK_CHAT_MODEL:deepseek-chat}
+    base-url: ${DEEPSEEK_BASE_URL:}
+    chat-model: ${DEEPSEEK_CHAT_MODEL:}
   qdrant:
     url: ${QDRANT_URL:}
     api-key: ${QDRANT_API_KEY:}
-    collection: ${QDRANT_COLLECTION:renti_listings_v2}
+    collection: ${QDRANT_COLLECTION:}
   jina:
-    url: ${JINA_URL:https://api.jina.ai/v1/embeddings}
+    url: ${JINA_URL:}
     api-key: ${JINA_APIKEY:}
-    model: ${JINA_MODEL:jina-embeddings-v3}
+    model: ${JINA_MODEL:}
   neo4j:
     uri: ${NEO4J_URI:}
     username: ${NEO4J_USERNAME:}
     password: ${NEO4J_PASSWORD:}
-    database: ${NEO4J_DATABASE:neo4j}
+    database: ${NEO4J_DATABASE:}
     proxy-url: ${NEO4J_PROXY_URL:}
     insecure-skip-verify: ${NEO4J_INSECURE_SKIP_VERIFY:false}
-  # curl_cffi 转发中继（agent-service 的 /internal/embedding|rerank，Chrome TLS 指纹绕 Cloudflare JA3）；空=禁用，Java 直连上游
+  # curl_cffi 转发中继（agent-service 的 /internal/embedding|rerank）；DB system 段可覆盖
   curl-helper-url: ${RENTI_CURL_HELPER_URL:}
-  # 房源图片磁盘缓存目录（相对 CWD 或绝对路径）
   image-cache-dir: ${RENTI_IMAGE_CACHE_DIR:data/listing-images}
-  # 图片回源出站代理；off/none/direct 关闭。默认本机 7897，与 Node 爬虫一致
   image-proxy: ${RENTI_IMAGE_PROXY:http://127.0.0.1:7897}

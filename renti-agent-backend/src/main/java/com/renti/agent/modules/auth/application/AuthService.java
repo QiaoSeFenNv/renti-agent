@@ -52,6 +52,7 @@ public class AuthService {
     private final SessionService sessionService;
     private final EmailOutboxService emailOutboxService;
     private final RentiProperties properties;
+    private final com.renti.agent.modules.platform.application.CaptchaService captchaService;
 
     /** 登录结果：body 为响应载荷，sessionToken 非空时由 Controller 写 Cookie */
     public record LoginOutcome(Map<String, Object> body, String sessionToken) {
@@ -152,6 +153,9 @@ public class AuthService {
 
     @Transactional
     public LoginOutcome login(LoginRequest request, String clientId) {
+        if (!captchaService.verify(request.captchaId(), request.captchaCode())) {
+            return new LoginOutcome(error("captcha_invalid", "验证码错误或已过期，请刷新重试。", Map.of()), null);
+        }
         var email = normalizeEmail(request.email());
         var password = orEmpty(request.password());
 

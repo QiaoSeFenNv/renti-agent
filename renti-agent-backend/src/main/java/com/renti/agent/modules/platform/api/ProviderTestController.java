@@ -1,0 +1,123 @@
+package com.renti.agent.modules.platform.api;
+
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+import com.renti.agent.common.annotation.CurrentAdmin;
+import com.renti.agent.infrastructure.client.JinaEmbeddingClient;
+import com.renti.agent.infrastructure.client.MapProviderRouter;
+import com.renti.agent.infrastructure.client.RerankClient;
+import com.renti.agent.infrastructure.client.AmapClient;
+import com.renti.agent.infrastructure.client.TiandituClient;
+import com.renti.agent.modules.auth.application.AdminPrincipal;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+/**
+ * 接口提供商页：剩余三类外部能力（嵌入 / 重排 / 地图）的连通性测试。
+ * LLM 配置池测试见 LlmPoolTestController，搜索见 SearchAdminController——前端直接复用现有端点。
+ */
+@Slf4j
+@RestController
+@RequestMapping("/api/admin/system-integrations")
+@RequiredArgsConstructor
+public class ProviderTestController {
+
+    private final JinaEmbeddingClient jinaEmbeddingClient;
+    private final RerankClient rerankClient;
+    private final MapProviderRouter mapRouter;
+    private final AmapClient amapClient;
+    private final TiandituClient tiandituClient;
+
+    /** 嵌入测试：用固定短文本按当前生效链做一次嵌入，返回是否可用、向量维数、延迟 */
+    @PostMapping("/embedding-test")
+    public Map<String, Object> embeddingTest(@CurrentAdmin AdminPrincipal admin) {
+        var row = new LinkedHashMap<String, Object>();
+        row.put("name", "embedding 链");
+        var startedAt = System.nanoTime();
+        try {
+            var vector = jinaEmbeddingClient.embedQuery("上海 世纪公园 附近 一居室 租房");
+            row.put("ok", vector != null && !vector.isEmpty());
+            row.put("dimensions", vector == null ? 0 : vector.size());
+        } catch (RuntimeException exception) {
+            row.put("ok", false);
+            row.put("error", snippet(exception.getMessage()));
+        }
+        row.put("latencyMs", (System.nanoTime() - startedAt) / 1_000_000);
+        var body = new LinkedHashMap<String, Object>();
+        body.put("ok", true);
+        body.put("results", List.of(row));
+        body.put("summary", "嵌入链" + (Boolean.TRUE.equals(row.get("ok")) ? "可用。" : "失败。" + row.get("error")));
+        return body;
+    }
+
+    /** 重排测试：用固定 query + 两个文档调用当前重排配置，返回是否可用、score 数 */
+    @PostMapping("/rerank-test")
+    public Map<String, Object> rerankTest(@CurrentAdmin AdminPrincipal admin) {
+        var row = new LinkedHashMap<String, Object>();
+        row.put("name", "rerank 链");
+        var startedAt = System.nanoTime();
+        try {
+            var result = rerankClient.rerank("上海租房", List.of("静安一居室", "浦东两居室"), 2);
+            row.put("ok", result != null && !result.isEmpty());
+            row.put("scores", result.get("results") == null ? 0 : ((List<?>) result.get("results")).size());
+        } catch (RuntimeException exception) {
+            row.put("ok", false);
+            row.put("error", snippet(exception.getMessage()));
+        }
+        row.put("latencyMs", (System.nanoTime() - startedAt) / 1_000_000);
+        var body = new LinkedHashMap<String, Object>();
+        body.put("ok", true);
+        body.put("results", List.of(row));
+        body.put("summary", "重排链" + (Boolean.TRUE.equals(row.get("ok")) ? "可用。" : "失败。" + row.get("error")));
+        return body;
+    }
+
+    /** 地图测试：逐个 geocode 探活（有缓存走缓存），返回各家可用性、坐标、延迟 */
+    @PostMapping("/map-test")
+    public Map<String, Object> mapTest(@CurrentAdmin AdminPrincipal admin) {
+        var rows = new java.util.ArrayList<Map<String, Object>>();
+        for (var provider : List.<com.renti.agent.infrastructure.client.MapProvider>of(tiandituClient, amapClient)) {
+            var row = new LinkedHashMap<String, Object>();
+            row.put("name", provider.name());
+            row.put("available", provider.available());
+            var startedAt = System.nanoTime();
+            try {
+                if (!provider.available()) {
+                    row.put("ok", false);
+                    row.put("error", "未配置 Key / 不可用");
+                } else {
+                    var result = mapRouter.geocode("陆家嘴", "上海");
+                    if (result.isSuccess()) {
+                        row.put("ok", true);
+                        row.put("source", result.dataMap().get("source"));
+                    } else {
+                        row.put("ok", false);
+                        row.put("status", result.status());
+                        row.put("message", result.message());
+                    }
+                }
+            } catch (RuntimeException exception) {
+                row.put("ok", false);
+                row.put("error", snippet(exception.getMessage()));
+            }
+            row.put("latencyMs", (System.nanoTime() - startedAt) / 1_000_000);
+            rows.add(row);
+        }
+        var okCount = rows.stream().filter(r -> Boolean.TRUE.equals(r.get("ok"))).count();
+        var body = new LinkedHashMap<String, Object>();
+        body.put("ok", true);
+        body.put("results", rows);
+        body.put("summary", "已测试 " + rows.size() + " 个地图渠道，" + okCount + " 个可用。");
+        return body;
+    }
+
+    private static String snippet(String text) {
+        var clean = text == null ? "" : text.strip();
+        return clean.length() > 200 ? clean.substring(0, 200) : clean;
+    }
+}

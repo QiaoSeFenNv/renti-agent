@@ -11,6 +11,7 @@ import com.renti.agent.infrastructure.persistence.repository.AdminUserRepository
 import com.renti.agent.modules.auth.application.AdminPrincipal;
 import com.renti.agent.modules.auth.application.PasswordService;
 import com.renti.agent.modules.auth.application.SessionService;
+import com.renti.agent.modules.platform.application.CaptchaService;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.RequiredArgsConstructor;
@@ -32,10 +33,16 @@ public class AdminAuthService {
     private final SessionService sessionService;
     private final PasswordService passwordService;
     private final RentiProperties properties;
+    private final CaptchaService captchaService;
 
-    /** POST /api/admin/login：成功写 Cookie，失败返回 ok:false（HTTP 200，对齐旧版） */
+    /** POST /api/admin/login：校验验证码 → 校验账密 → 成功写 Cookie；失败返回 ok:false */
     @Transactional
-    public Map<String, Object> login(String username, String password, HttpServletResponse response) {
+    public Map<String, Object> login(String username, String password,
+                                     String captchaId, String captchaCode,
+                                     HttpServletResponse response) {
+        if (!captchaService.verify(captchaId, captchaCode)) {
+            return error("captcha_invalid", "验证码错误或已过期，请刷新重试。");
+        }
         var cleanUsername = username == null ? "" : username.strip();
         var cleanPassword = password == null ? "" : password;
         if (cleanUsername.isEmpty() || cleanPassword.length() < 8) {

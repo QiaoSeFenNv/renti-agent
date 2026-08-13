@@ -27,6 +27,7 @@ const AdminImportedListingsPage = lazy(() => import('./pages/admin/AdminImported
 const AdminVectorStorePage = lazy(() => import('./pages/admin/AdminVectorStorePage.jsx'))
 const AdminRagStrategyPage = lazy(() => import('./pages/admin/AdminRagStrategyPage.jsx'))
 const AdminGraphStorePage = lazy(() => import('./pages/admin/AdminGraphStorePage.jsx'))
+const AdminRedisClusterPage = lazy(() => import('./pages/admin/AdminRedisClusterPage.jsx'))
 const AdminAuditsPage = lazy(() => import('./pages/admin/AdminAuditsPage.jsx'))
 const AdminTracesPage = lazy(() => import('./pages/admin/AdminTracesPage.jsx'))
 const AdminLogsPage = lazy(() => import('./pages/admin/AdminLogsPage.jsx'))
@@ -117,6 +118,7 @@ function App() {
             <Route path="vector-store" element={<AdminVectorStorePage />} />
             <Route path="rag-strategy" element={<AdminRagStrategyPage />} />
             <Route path="graph-store" element={<AdminGraphStorePage />} />
+            <Route path="redis-cluster" element={<AdminRedisClusterPage />} />
             <Route path="providers" element={<AdminProvidersPage />} />
             <Route path="audits" element={<AdminAuditsPage />} />
             <Route path="traces" element={<AdminTracesPage />} />

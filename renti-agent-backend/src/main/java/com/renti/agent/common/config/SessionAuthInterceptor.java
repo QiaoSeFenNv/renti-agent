@@ -38,7 +38,7 @@ public class SessionAuthInterceptor implements HandlerInterceptor {
             "/api/user/", "/api/search/", "/api/agent/", "/api/listings/", "/api/places/",
             "/api/locations/", "/api/requirements/", "/api/recommendations/");
     private static final List<String> ADMIN_PUBLIC_PATHS = List.of(
-            "/api/admin/login", "/api/admin/session", "/api/admin/logout");
+            "/api/admin/login", "/api/admin/session", "/api/admin/logout", "/api/admin/captcha");
 
     private final SessionService sessionService;
 

@@ -80,63 +80,6 @@ function SearchEnginePool({ rows, onChange }) {
   )
 }
 
-/** 空白 Redis 实例 */
-const emptyRedisInstance = () => ({ name: '', url: '', enabled: true })
-
-/**
- * Redis 集群实例编辑器：key 按一致性哈希分片到各实例，容量与带宽按实例数叠加。
- * 增删实例只迁移约 1/N 的 key，剩余缓存仍然命中。
- */
-function RedisInstancePool({ rows, onChange }) {
-  const update = (index, key, value) =>
-    onChange(rows.map((row, i) => (i === index ? { ...row, [key]: value } : row)))
-  const remove = (index) => onChange(rows.filter((_, i) => i !== index))
-
-  return (
-    <div className="space-y-3">
-      {rows.length === 0 && (
-        <p className="text-xs text-ink-400">
-          未配置实例 = 缓存/限流全部禁用，业务走原路径（PG / 直连上游），功能不受影响。
-        </p>
-      )}
-      {rows.map((row, index) => (
-        <div key={index} className="rounded-xl bg-white/[0.02] p-4 ring-1 ring-white/[0.06]">
-          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <Badge tone={row.enabled === false ? 'muted' : 'success'}>分片 {index + 1}</Badge>
-              <span className="text-sm font-medium text-ink-800">{row.name || '未命名实例'}</span>
-            </div>
-            <div className="flex items-center gap-2">
-              <label className="flex items-center gap-1.5 text-xs text-ink-600">
-                <input
-                  type="checkbox"
-                  checked={row.enabled !== false}
-                  onChange={(e) => update(index, 'enabled', e.target.checked)}
-                  className="h-4 w-4 rounded accent-brand-500"
-                />
-                启用
-              </label>
-              <Button size="sm" variant="ghost" onClick={() => remove(index)}>删除</Button>
-            </div>
-          </div>
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <TextField
-              label="实例名（改名会让该实例上的缓存失效）"
-              value={row.name}
-              onChange={(e) => update(index, 'name', e.target.value)}
-              placeholder="shining-pup"
-            />
-            <SecretField label="连接串" value={row.url} onChange={(v) => update(index, 'url', v)} />
-          </div>
-        </div>
-      ))}
-      <Button size="sm" variant="secondary" onClick={() => onChange([...rows, emptyRedisInstance()])}>
-        + 添加实例
-      </Button>
-    </div>
-  )
-}
-
 /** 空白池成员 */
 const emptyProvider = () => ({
   name: '', provider: 'openai', baseUrl: '', apiKey: '', chatModel: '', enabled: true, timeoutSeconds: 30,
@@ -216,8 +159,6 @@ function IntegrationsSection() {
   const [saveError, setSaveError] = useState(null)
   const [testing, setTesting] = useState(false)
   const [testResults, setTestResults] = useState(null)
-  const [redisTesting, setRedisTesting] = useState(false)
-  const [redisResults, setRedisResults] = useState(null)
   const [searchTesting, setSearchTesting] = useState(false)
   const [searchResults, setSearchResults] = useState(null)
   const [flash, showFlash] = useFlash(2000)
@@ -228,7 +169,6 @@ function IntegrationsSection() {
   const auth = pick(data, 'auth') ?? {}
   const smtp = pick(auth, 'smtp') ?? {}
   const system = pick(data, 'system') ?? {}
-  const redis = pick(data, 'redis') ?? {}
   const search = pick(data, 'search') ?? {}
   // 旧版响应的 LLM 字段带 deepseek 前缀，新版为 baseUrl/chatModel/...，按响应实际形态选择提交字段名
   const legacyLlm = 'deepseekBaseUrl' in llm || 'deepseek_base_url' in llm
@@ -244,24 +184,10 @@ function IntegrationsSection() {
         agentBaseUrl: read(system, 'agentBaseUrl', ''),
         imageCacheDir: read(system, 'imageCacheDir', ''),
       },
-      redisInstances: Array.isArray(read(redis, 'instances'))
-        ? read(redis, 'instances').map((row) => ({ ...emptyRedisInstance(), ...row }))
-        : [],
       searchEngines: Array.isArray(read(search, 'engines'))
         ? read(search, 'engines').map((row) => ({ ...emptySearchEngine(), ...row }))
         : [],
       searchTimeout: read(search, 'timeoutSeconds', 15),
-      redis: {
-        keyPrefix: read(redis, 'keyPrefix', 'renti:'),
-        timeoutSeconds: read(redis, 'timeoutSeconds', 3),
-        upstreamCache: read(pick(redis, 'features') ?? {}, 'upstreamCache') !== false,
-        llmCache: read(pick(redis, 'features') ?? {}, 'llmCache') !== false,
-        rateLimit: read(pick(redis, 'features') ?? {}, 'rateLimit') !== false,
-        sessionCache: Boolean(read(pick(redis, 'features') ?? {}, 'sessionCache')),
-        mapSeconds: read(pick(redis, 'ttl') ?? {}, 'mapSeconds', 86400),
-        embeddingSeconds: read(pick(redis, 'ttl') ?? {}, 'embeddingSeconds', 86400),
-        llmSeconds: read(pick(redis, 'ttl') ?? {}, 'llmSeconds', 3600),
-      },
       llm: {
         baseUrl: read(llm, 'baseUrl') ?? read(llm, 'deepseekBaseUrl') ?? '',
         chatModel: read(llm, 'chatModel') ?? read(llm, 'deepseekChatModel') ?? 'deepseek-chat',
@@ -333,19 +259,6 @@ function IntegrationsSection() {
     }
   }
 
-  const handleRedisTest = async () => {
-    setRedisTesting(true)
-    setRedisResults(null)
-    try {
-      const result = await adminService.testRedis()
-      setRedisResults(Array.isArray(result?.results) ? result.results : [])
-    } catch (err) {
-      setSaveError(err)
-    } finally {
-      setRedisTesting(false)
-    }
-  }
-
   const handleSearchTest = async () => {
     setSearchTesting(true)
     setSearchResults(null)
@@ -408,22 +321,6 @@ function IntegrationsSection() {
         search: {
           engines: draft.searchEngines.map((row) => ({ ...row, enabled: row.enabled !== false, monthlyQuota: Number(row.monthlyQuota) || 0 })),
           timeoutSeconds: Number(draft.searchTimeout) || 15,
-        },
-        redis: {
-          instances: draft.redisInstances.map((row) => ({ ...row, enabled: row.enabled !== false })),
-          keyPrefix: draft.redis.keyPrefix,
-          timeoutSeconds: Number(draft.redis.timeoutSeconds) || 3,
-          features: {
-            upstreamCache: Boolean(draft.redis.upstreamCache),
-            llmCache: Boolean(draft.redis.llmCache),
-            rateLimit: Boolean(draft.redis.rateLimit),
-            sessionCache: Boolean(draft.redis.sessionCache),
-          },
-          ttl: {
-            mapSeconds: Number(draft.redis.mapSeconds) || 86400,
-            embeddingSeconds: Number(draft.redis.embeddingSeconds) || 86400,
-            llmSeconds: Number(draft.redis.llmSeconds) || 3600,
-          },
         },
       })
       showFlash('配置已保存，已即时生效')
@@ -582,75 +479,6 @@ function IntegrationsSection() {
           天然适合「多个 Tavily key」——每次查询只用一个 key，额度用尽那张自动跳过、换下一张。
           建议给每张 Tavily key 配「月配额」由后台计数。点击「测试全部引擎」会消耗各引擎少量查询额度。
           真实搜索由 Python 经 curl_cffi 发出，个别网络下 JVM 探活可能失败但实际可用，以实际搜索为准。
-        </p>
-      </Section>
-
-      <Section
-        title="Redis 集群"
-        description="key 按一致性哈希分片到各实例，容量与带宽按实例数叠加；缓存失效不影响功能"
-      >
-        <RedisInstancePool
-          rows={draft.redisInstances}
-          onChange={(rows) => setDraft((prev) => ({ ...prev, redisInstances: rows }))}
-        />
-
-        <div className="mt-5 grid grid-cols-1 gap-4 sm:grid-cols-2">
-          <TextField label="键前缀" value={draft.redis.keyPrefix} onChange={(e) => setField('redis', 'keyPrefix', e.target.value)} placeholder="renti:" />
-          <TextField label="命令超时（秒）" type="number" min="0.5" max="30" step="0.5" value={draft.redis.timeoutSeconds} onChange={(e) => setField('redis', 'timeoutSeconds', e.target.value)} />
-        </div>
-
-        <div className="mt-5">
-          <p className="mb-2 text-xs font-medium text-ink-600">启用的功能</p>
-          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-            {[
-              ['upstreamCache', '上游结果缓存（地图 POI / 通勤 / 查询向量）'],
-              ['llmCache', 'LLM 确定性回答缓存（不含聊天）'],
-              ['rateLimit', '限流与任务锁'],
-              ['sessionCache', '会话热层（读 Redis、miss 回落 PG）'],
-            ].map(([key, label]) => (
-              <label key={key} className="flex items-center gap-2 text-sm text-ink-700">
-                <input
-                  type="checkbox"
-                  checked={Boolean(draft.redis[key])}
-                  onChange={(e) => setField('redis', key, e.target.checked)}
-                  className="h-4 w-4 rounded accent-brand-500"
-                />
-                {label}
-              </label>
-            ))}
-          </div>
-        </div>
-
-        <div className="mt-5 grid grid-cols-1 gap-4 sm:grid-cols-3">
-          <TextField label="地图缓存 TTL（秒）" type="number" value={draft.redis.mapSeconds} onChange={(e) => setField('redis', 'mapSeconds', e.target.value)} />
-          <TextField label="向量缓存 TTL（秒）" type="number" value={draft.redis.embeddingSeconds} onChange={(e) => setField('redis', 'embeddingSeconds', e.target.value)} />
-          <TextField label="LLM 缓存 TTL（秒）" type="number" value={draft.redis.llmSeconds} onChange={(e) => setField('redis', 'llmSeconds', e.target.value)} />
-        </div>
-
-        <div className="mt-4 flex flex-wrap items-center gap-3">
-          <Button size="sm" variant="secondary" loading={redisTesting} onClick={handleRedisTest}>
-            测试全部实例
-          </Button>
-          <span className="text-xs text-ink-400">测试的是已保存的配置，改动请先保存</span>
-        </div>
-        {redisResults && (
-          <div className="mt-3 space-y-1.5">
-            {redisResults.length === 0 && <p className="text-xs text-ink-400">未配置实例。</p>}
-            {redisResults.map((row, index) => (
-              <div key={index} className="flex flex-wrap items-center gap-2 text-xs">
-                <Badge tone={row.ok ? 'success' : 'danger'}>{row.ok ? '可用' : '失败'}</Badge>
-                <span className="text-ink-700">{row.name}</span>
-                <span className="font-mono text-ink-400">{row.host} · {row.latencyMs}ms</span>
-                {row.ok && <span className="font-mono text-ink-400">{row.keys} keys · {row.memory}</span>}
-                {!row.ok && <span className="text-rose-500">{row.error}</span>}
-              </div>
-            ))}
-          </div>
-        )}
-        <p className="mt-3 text-xs leading-5 text-ink-400">
-          Redis 是可失去的热层：某个实例挂掉或额度耗尽时，落在它上面的 key 自动按未命中处理，
-          业务回落 PG / 直连上游，只损性能不损功能。Upstash 免费库实测单个上限 64MB，
-          分片后按实例数叠加，用「测试全部实例」盯各库水位。
         </p>
       </Section>
 

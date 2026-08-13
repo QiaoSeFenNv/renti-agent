@@ -24,8 +24,9 @@ public class AdminAuthController {
 
     private final AdminAuthService adminAuthService;
 
-    /** 登录请求（兼容 username/email 字段名） */
-    public record AdminLoginRequest(String username, String email, String password) {
+    /** 登录请求（兼容 username/email 字段名 + 验证码） */
+    public record AdminLoginRequest(String username, String email, String password,
+                                    String captchaId, String captchaCode) {
 
         public String account() {
             return username != null && !username.isBlank() ? username : email;
@@ -34,7 +35,8 @@ public class AdminAuthController {
 
     @PostMapping("/login")
     public Map<String, Object> login(@RequestBody AdminLoginRequest request, HttpServletResponse response) {
-        return adminAuthService.login(request.account(), request.password(), response);
+        return adminAuthService.login(request.account(), request.password(),
+                request.captchaId(), request.captchaCode(), response);
     }
 
     @GetMapping("/session")

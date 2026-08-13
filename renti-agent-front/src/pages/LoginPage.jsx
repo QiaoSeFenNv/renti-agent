@@ -21,10 +21,25 @@ function LoginPage() {
 
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
+  const [captchaId, setCaptchaId] = useState('')
+  const [captchaImg, setCaptchaImg] = useState('')
+  const [captchaCode, setCaptchaCode] = useState('')
   const [fieldErrors, setFieldErrors] = useState({})
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
   const [guestLoading, setGuestLoading] = useState(false)
+
+  const loadCaptcha = async () => {
+    try {
+      const { captchaId, captchaImage } = await apiClient.get('/api/auth/captcha')
+      setCaptchaId(captchaId)
+      setCaptchaImg(captchaImage)  // 后端已带 data:image/png;base64, 前缀
+      setCaptchaCode('')
+    } catch {
+      setCaptchaImg('')
+    }
+  }
+  useEffect(() => { loadCaptcha() }, [])
 
   const goVerify = (verifyEmail, devCode) => {
     navigate('/register', {
@@ -43,7 +58,7 @@ function LoginPage() {
 
     setLoading(true)
     try {
-      const data = await login({ email: email.trim(), password })
+      const data = await login({ email: email.trim(), password, captchaId, captchaCode })
       if (data?.requiresVerification) {
         setError('该邮箱尚未完成验证，请先输入验证码完成验证。')
         goVerify(data.email, data.devVerificationCode)
@@ -55,6 +70,7 @@ function LoginPage() {
       }
       setFieldErrors(data?.fieldErrors || {})
       setError(data?.summary || data?.message || '登录失败，请检查邮箱与密码。')
+      loadCaptcha()
     } catch (err) {
       if (err?.code === 'email_unverified' || err?.payload?.requiresVerification) {
         setError('该邮箱尚未完成验证，请先输入验证码完成验证。')
@@ -63,6 +79,7 @@ function LoginPage() {
       }
       setFieldErrors(err?.payload?.fieldErrors || {})
       setError(err.message || '登录失败，请稍后重试。')
+      loadCaptcha()
     } finally {
       setLoading(false)
     }
@@ -99,6 +116,29 @@ function LoginPage() {
               onChange={(event) => setPassword(event.target.value)}
               error={fieldErrors.password}
             />
+
+            {/* 验证码 */}
+            <div>
+              <span className="mb-1.5 block text-sm font-medium text-ink-700">验证码</span>
+              <div className="flex items-center gap-3">
+                <input
+                  type="text"
+                  value={captchaCode}
+                  onChange={(e) => setCaptchaCode(e.target.value)}
+                  placeholder="输入图上字符"
+                  aria-label="验证码"
+                  autoComplete="off"
+                  className="h-11 w-full flex-1 rounded-xl border-2 border-abyss bg-hull px-3.5 font-mono text-sm text-ink-900 outline-none transition placeholder:text-ink-400 focus:border-track"
+                />
+                {captchaImg ? (
+                  <button type="button" onClick={loadCaptcha} title="点击刷新" className="shrink-0 overflow-hidden rounded-xl border-2 border-abyss">
+                    <img src={captchaImg} alt="验证码" className="h-11 w-[110px] object-cover" />
+                  </button>
+                ) : (
+                  <button type="button" onClick={loadCaptcha} className="shrink-0 rounded-xl border-2 border-brand-300/40 px-3 text-xs text-brand-300">加载</button>
+                )}
+              </div>
+            </div>
 
             {error && (
               <p className="rounded-xl bg-rose-50 px-3.5 py-2.5 text-sm text-rose-700 ring-1 ring-inset ring-rose-100" role="alert">

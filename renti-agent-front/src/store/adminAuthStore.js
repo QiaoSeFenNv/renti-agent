@@ -24,8 +24,8 @@ export const useAdminAuthStore = create((set, get) => ({
     return get().admin
   },
 
-  login: async ({ username, password }) => {
-    const data = await apiClient.post('/api/admin/login', { username, password })
+  login: async ({ username, password, captchaId, captchaCode }) => {
+    const data = await apiClient.post('/api/admin/login', { username, password, captchaId, captchaCode })
     if (data?.ok && data?.admin) {
       set({ status: 'authenticated', admin: data.admin })
     }

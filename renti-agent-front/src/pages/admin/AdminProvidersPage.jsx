@@ -1,11 +1,12 @@
 import { useState } from 'react'
+import Badge from '../../components/ui/Badge.jsx'
 import Button from '../../components/ui/Button.jsx'
 import { Card, CardBody, CardHeader } from '../../components/ui/Card.jsx'
 import { SelectField, TextField } from '../../components/ui/Input.jsx'
 import SecretField from '../../features/admin/components/SecretField.jsx'
 import { ErrorBar, SuccessBar } from '../../features/admin/components/Notice.jsx'
 import { useAsyncData, useFlash } from '../../features/admin/hooks.js'
-import { read } from '../../features/admin/utils.js'
+import { pick, read } from '../../features/admin/utils.js'
 import apiClient from '../../services/apiClient.js'
 import { adminService } from '../../services/adminService.js'
 
@@ -101,6 +102,9 @@ function AdminProvidersPage() {
   const [flash, showFlash] = useFlash()
   const [saveError, setSaveError] = useState(null)
   const [saving, setSaving] = useState(false)
+  const [testing, setTesting] = useState('')   // 'llm' | 'embedding' | 'rerank' | 'map' | 'search'
+  const [testResult, setTestResult] = useState(null)
+  const [testErr, setTestErr] = useState(null)
 
   const { data: integrations, reload: reloadIntegrations } = useAsyncData(() => adminService.getIntegrationsConfig(), [])
   const { data: rag, reload: reloadRag } = useAsyncData(() => adminService.getRagConfig(), [])
@@ -163,6 +167,30 @@ function AdminProvidersPage() {
   const saveHandlers = { llm: saveLlm, embedding: saveEmbedding, rerank: saveRerank, map: saveMap, search: saveSearch }
   const active = TABS.find((c) => c.key === tab)
 
+  // 各能力测试方法
+  const testHandlers = {
+    llm: adminService.testLlmPool,
+    embedding: adminService.testEmbedding,
+    rerank: adminService.testRerank,
+    search: adminService.testSearch,
+    map: adminService.testMap,
+  }
+  const handleTest = async () => {
+    setTesting(tab)
+    setTestResult(null)
+    setTestErr(null)
+    try {
+      const res = await testHandlers[tab]()
+      setTestResult(res)
+    } catch (e) {
+      setTestErr(e)
+    } finally {
+      setTesting('')
+    }
+  }
+  // 测试结果行渲染（LLM/嵌入/重排/搜索都返回 {results:[...]}）
+  const testLines = pick(testResult, 'results') ?? []
+
   const toggleMap = (name) => setMapDraft(mapProviders.map((r) => (r.name === name ? { ...r, enabled: !r.enabled } : r)))
   const moveMap = (index, delta) => {
     const target = index + delta
@@ -202,7 +230,12 @@ function AdminProvidersPage() {
         <CardHeader
           title={active.label}
           description={active.desc}
-          actions={<Button size="sm" loading={saving} onClick={saveHandlers[tab]}>保存配置</Button>}
+          actions={
+            <div className="flex gap-2">
+              <Button size="sm" loading={saving} onClick={saveHandlers[tab]}>保存配置</Button>
+              <Button size="sm" variant="secondary" loading={testing === tab} onClick={handleTest}>测试连通</Button>
+            </div>
+          }
         />
         <CardBody>
           {tab === 'llm' && <PoolEditor rows={llmProviders} onChange={setLlmDraft} fields={LLM_FIELDS} empty={{ name: '', provider: 'openai', baseUrl: '', chatModel: '', apiKey: '', enabled: true, timeoutSeconds: 30 }} />}
@@ -230,6 +263,27 @@ function AdminProvidersPage() {
                     onChange={(v) => setMapKeys((prev) => ({ ...prev, [row.name]: v }))}
                     placeholder="留空则不修改；填 - 表示清空并回落 .env"
                   />
+                </div>
+              ))}
+            </div>
+          )}
+
+          {/* 测试结果区 */}
+          {testErr && <ErrorBar error={testErr} className="mt-4" />}
+          {testResult && (
+            <div className="mt-4 space-y-1.5 rounded-xl bg-white/[0.02] p-3 ring-1 ring-white/[0.06]">
+              <p className="mb-2 text-xs font-medium text-ink-600">{read(testResult, 'summary')}</p>
+              {testLines.length === 0 && <p className="text-xs text-ink-400">未配置渠道。</p>}
+              {testLines.map((row, index) => (
+                <div key={index} className="flex flex-wrap items-center gap-2 text-xs">
+                  <Badge tone={row.ok ? 'success' : 'danger'}>{row.ok ? '可用' : '失败'}</Badge>
+                  <span className="text-ink-700">{row.name ?? row.model ?? row.url ?? '渠道'}</span>
+                  {(row.dimensions != null) && <span className="font-mono text-ink-400">dim={row.dimensions}</span>}
+                  {(row.scores != null) && <span className="font-mono text-ink-400">{row.scores} score</span>}
+                  {(row.source != null) && <span className="font-mono text-ink-400">{row.source}</span>}
+                  <span className="font-mono text-ink-400">{row.latencyMs}ms</span>
+                  {row.chatModel && <span className="font-mono text-ink-400">{row.chatModel}</span>}
+                  {!row.ok && <span className="text-rose-500">{row.error ?? row.message ?? ''}</span>}
                 </div>
               ))}
             </div>
