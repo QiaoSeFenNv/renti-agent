@@ -80,7 +80,7 @@ function AdminSettingsPage() {
   return (
     <div className="space-y-6 animate-fade-up">
       <div>
-        <h1 className="text-xl font-semibold text-ink-900">账号与安全</h1>
+        <h1 className="font-display text-xl uppercase tracking-wide">账号与安全</h1>
         <p className="mt-1 text-sm text-ink-400">修改当前登录的管理员密码（{accountName}）</p>
       </div>
 

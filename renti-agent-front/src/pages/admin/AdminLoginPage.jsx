@@ -6,7 +6,7 @@ import { TextField } from '../../components/ui/Input.jsx'
 import { useAdminAuthStore } from '../../store/adminAuthStore.js'
 
 /**
- * 管理后台登录页：全屏深色渐变背景 + 居中白卡。
+ * 管理后台登录页：黄昏天空带 + 太阳 hero，居中泡沫白卡片。
  */
 function AdminLoginPage() {
   const navigate = useNavigate()
@@ -41,19 +41,12 @@ function AdminLoginPage() {
   }
 
   return (
-    <div className="relative flex min-h-screen items-center justify-center overflow-hidden bg-ink-50 px-4">
-      {/* 网格 + 辅助光斑 */}
-      <div className="bg-grid bg-grid-fade absolute inset-0" aria-hidden="true" />
-      <div className="pointer-events-none absolute -left-32 -top-32 h-96 w-96 rounded-full bg-brand-500/20 blur-3xl animate-float-slow" aria-hidden="true" />
-      <div className="pointer-events-none absolute -bottom-40 -right-24 h-[28rem] w-[28rem] rounded-full bg-cyan-400/10 blur-3xl" aria-hidden="true" />
-
-      <div className="glass-strong relative w-full max-w-sm animate-fade-up rounded-2xl p-8 shadow-float">
+    <div data-ui="admin" className="relative flex min-h-screen flex-col items-center justify-center overflow-hidden bg-hull px-4">
+      <div className="cel-panel relative z-10 w-full max-w-sm p-8">
         <div className="mb-6 flex flex-col items-center gap-3">
-          <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-brand-gradient text-lg font-bold text-white shadow-glow">
-            R
-          </span>
+          <span className="cel-ink flex h-12 w-12 items-center justify-center bg-mid font-display text-xl leading-none text-foam shadow-ink" aria-hidden="true">R</span>
           <div className="text-center">
-            <h1 className="font-display text-lg font-semibold text-ink-900">管理控制台</h1>
+            <h1 className="font-display text-lg uppercase tracking-wide text-ink-900">管理控制台</h1>
             <p className="mt-0.5 font-mono text-xs uppercase tracking-wider text-ink-400">Authorized Access Only</p>
           </div>
         </div>
@@ -75,7 +68,7 @@ function AdminLoginPage() {
             onChange={(event) => setPassword(event.target.value)}
           />
           {error && (
-            <p className="rounded-xl bg-rose-50 px-3 py-2 text-xs text-rose-700 ring-1 ring-inset ring-rose-200" role="alert">
+            <p className="cel-ink bg-coral px-3 py-2 text-xs text-foam" role="alert">
               {error}
             </p>
           )}

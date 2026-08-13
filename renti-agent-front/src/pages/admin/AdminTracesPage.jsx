@@ -187,8 +187,8 @@ function AdminTracesPage() {
   return (
     <div className="space-y-4 animate-fade-up">
       <div>
-        <h1 className="text-xl font-semibold text-ink-900">Agent 追踪</h1>
-        <p className="mt-1 text-sm text-ink-400">Agent 执行链路与步骤时间线</p>
+        <h1 className="font-display text-xl uppercase tracking-wide">Agent 追踪</h1>
+        <p className="mt-1 text-sm text-crest/70">Agent 执行链路与步骤时间线</p>
       </div>
 
       <FilterBar

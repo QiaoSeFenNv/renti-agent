@@ -345,8 +345,8 @@ function AdminIngestionPage() {
   return (
     <div className="space-y-8 animate-fade-up">
       <div>
-        <h1 className="text-xl font-semibold text-ink-900">采集中心</h1>
-        <p className="mt-1 text-sm text-ink-400">爬虫插件运行与定时调度</p>
+        <h1 className="font-display text-xl uppercase tracking-wide">采集中心</h1>
+        <p className="mt-1 text-sm text-crest/70">数据接入：爬虫插件运行与定时调度</p>
       </div>
 
       <SuccessBar message={flash} />

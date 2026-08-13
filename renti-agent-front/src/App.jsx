@@ -25,14 +25,15 @@ const AdminIngestionPage = lazy(() => import('./pages/admin/AdminIngestionPage.j
 const AdminListingsPage = lazy(() => import('./pages/admin/AdminListingsPage.jsx'))
 const AdminImportedListingsPage = lazy(() => import('./pages/admin/AdminImportedListingsPage.jsx'))
 const AdminVectorStorePage = lazy(() => import('./pages/admin/AdminVectorStorePage.jsx'))
-const AdminRagConfigPage = lazy(() => import('./pages/admin/AdminRagConfigPage.jsx'))
+const AdminRagStrategyPage = lazy(() => import('./pages/admin/AdminRagStrategyPage.jsx'))
 const AdminGraphStorePage = lazy(() => import('./pages/admin/AdminGraphStorePage.jsx'))
 const AdminAuditsPage = lazy(() => import('./pages/admin/AdminAuditsPage.jsx'))
 const AdminTracesPage = lazy(() => import('./pages/admin/AdminTracesPage.jsx'))
 const AdminLogsPage = lazy(() => import('./pages/admin/AdminLogsPage.jsx'))
 const AdminNotificationsPage = lazy(() => import('./pages/admin/AdminNotificationsPage.jsx'))
-const AdminIntegrationsPage = lazy(() => import('./pages/admin/AdminIntegrationsPage.jsx'))
-const AdminMapProvidersPage = lazy(() => import('./pages/admin/AdminMapProvidersPage.jsx'))
+const AdminPipelinePage = lazy(() => import('./pages/admin/AdminPipelinePage.jsx'))
+const AdminProvidersPage = lazy(() => import('./pages/admin/AdminProvidersPage.jsx'))
+const AdminPlatformConfigPage = lazy(() => import('./pages/admin/AdminPlatformConfigPage.jsx'))
 const AdminSettingsPage = lazy(() => import('./pages/admin/AdminSettingsPage.jsx'))
 
 /**
@@ -112,15 +113,16 @@ function App() {
             <Route path="ingestion" element={<AdminIngestionPage />} />
             <Route path="listings" element={<AdminListingsPage />} />
             <Route path="imported-listings" element={<AdminImportedListingsPage />} />
+            <Route path="pipeline" element={<AdminPipelinePage />} />
             <Route path="vector-store" element={<AdminVectorStorePage />} />
-            <Route path="rag-config" element={<AdminRagConfigPage />} />
+            <Route path="rag-strategy" element={<AdminRagStrategyPage />} />
             <Route path="graph-store" element={<AdminGraphStorePage />} />
+            <Route path="providers" element={<AdminProvidersPage />} />
             <Route path="audits" element={<AdminAuditsPage />} />
             <Route path="traces" element={<AdminTracesPage />} />
             <Route path="logs" element={<AdminLogsPage />} />
             <Route path="notifications" element={<AdminNotificationsPage />} />
-            <Route path="integrations" element={<AdminIntegrationsPage />} />
-            <Route path="map-providers" element={<AdminMapProvidersPage />} />
+            <Route path="platform-config" element={<AdminPlatformConfigPage />} />
             <Route path="settings" element={<AdminSettingsPage />} />
           </Route>
 

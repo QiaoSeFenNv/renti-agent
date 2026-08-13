@@ -109,8 +109,8 @@ function AdminLogsPage() {
   return (
     <div className="space-y-4 animate-fade-up">
       <div>
-        <h1 className="text-xl font-semibold text-ink-900">系统日志</h1>
-        <p className="mt-1 text-sm text-ink-400">API / 应用 / LLM 调用日志查询{file ? ` · ${file}` : ''}</p>
+        <h1 className="font-display text-xl uppercase tracking-wide">系统日志</h1>
+        <p className="mt-1 text-sm text-crest/70">API / 应用 / LLM 调用日志查询</p>
       </div>
 
       {/* kind Tab */}
@@ -127,7 +127,7 @@ function AdminLogsPage() {
             }}
             className={[
               'flex-1 rounded-full px-4 py-1.5 text-sm font-medium transition sm:flex-none',
-              kind === tab.value ? 'bg-white/[0.12] text-white' : 'text-ink-500 hover:text-ink-800',
+              kind === tab.value ? 'bg-mid text-foam' : 'text-foam/70 hover:text-foam',
             ].join(' ')}
           >
             {tab.label}

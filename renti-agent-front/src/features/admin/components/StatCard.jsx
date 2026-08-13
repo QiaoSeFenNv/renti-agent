@@ -1,30 +1,35 @@
 /**
- * 指标卡：概览页/统计条使用的数字卡片。数值型 value 会从 0 滚动到目标值。
+ * 指标卡：概览页/统计条使用的数字卡片（驾驶舱仪表）。
+ * 数值型 value 会从 0 滚动到目标值；等宽大数字（深色）+ 状态色圆点。
  */
 import useCountUp from '../../../hooks/useCountUp.js'
 
+const TONE_DOT = {
+  default: 'bg-hull',
+  brand: 'bg-mid',
+  success: 'bg-track',
+  warning: 'bg-sun',
+  danger: 'bg-coral',
+}
+
 function StatCard({ label, value, hint, icon, tone = 'default', className = '' }) {
-  const tones = {
-    default: 'text-ink-900',
-    brand: 'text-brand-600',
-    success: 'text-emerald-700',
-    warning: 'text-amber-700',
-    danger: 'text-rose-700',
-  }
   const display = useCountUp(value, 600)
   const rendered = typeof display === 'number' ? display.toLocaleString() : display
   return (
     <div
       className={[
-        'rounded-2xl bg-surface px-5 py-4 shadow-card ring-1 ring-ink-200/70 transition duration-300 hover:ring-ink-300/80',
+        'bg-surface text-ink-700 shadow-card ring-[length:var(--hairline)] ring-ink-200/70 cel-card px-5 py-4',
         className,
       ].join(' ')}
     >
       <div className="flex items-center justify-between gap-2">
-        <p className="font-mono text-xs font-medium uppercase tracking-wide text-ink-400">{label}</p>
+        <p className="flex items-center gap-2 font-mono text-[13px] font-medium uppercase tracking-wide text-ink-400">
+          <span className={['h-2 w-2', TONE_DOT[tone] ?? TONE_DOT.default].join(' ')} aria-hidden="true" />
+          {label}
+        </p>
         {icon && <span className="text-base text-ink-300" aria-hidden="true">{icon}</span>}
       </div>
-      <p className={['mt-1.5 font-mono text-2xl font-semibold tabular-nums', tones[tone] ?? tones.default].join(' ')}>
+      <p className="mt-1.5 font-mono text-2xl font-semibold tabular-nums text-ink-900">
         {rendered ?? '—'}
       </p>
       {hint && <p className="mt-1 text-xs text-ink-400">{hint}</p>}

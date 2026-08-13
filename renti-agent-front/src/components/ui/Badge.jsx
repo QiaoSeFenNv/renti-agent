@@ -1,21 +1,21 @@
 /**
- * 徽章/标签：暗底半透明色块 + 同色描边，状态与关键词的轻量展示。
- * tone 与业务语义解耦，由调用方决定映射。
+ * 徽章/标签：硬边赛璐璐 Badge（方角、2px 墨线描边、纯色填充）。
+ * tone 与业务语义解耦，由调用方决定映射；绿=在架 / 黄=待审 / 红=下架。
  */
 const TONES = {
-  brand: 'bg-brand-500/10 text-brand-600 ring-brand-500/25',
-  neutral: 'bg-ink-100 text-ink-600 ring-ink-200/60',
-  success: 'bg-emerald-400/10 text-emerald-700 ring-emerald-400/25',
-  warning: 'bg-amber-400/10 text-amber-700 ring-amber-400/25',
-  danger: 'bg-rose-500/10 text-rose-700 ring-rose-500/25',
-  info: 'bg-sky-400/10 text-sky-700 ring-sky-400/25',
+  brand: 'bg-mid text-foam',
+  neutral: 'bg-hull text-foam',
+  success: 'bg-track text-hull',
+  warning: 'bg-sun text-hull',
+  danger: 'bg-coral text-foam',
+  info: 'bg-crest text-hull',
 }
 
 function Badge({ tone = 'neutral', className = '', children }) {
   return (
     <span
       className={[
-        'inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium ring-1 ring-inset',
+        'inline-flex items-center gap-1 border-2 border-hull px-2 py-0.5 text-xs font-medium',
         TONES[tone] ?? TONES.neutral,
         className,
       ].join(' ')}

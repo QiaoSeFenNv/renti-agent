@@ -4,6 +4,7 @@ import { BrowserRouter } from 'react-router-dom'
 
 import App from './App.jsx'
 import { applyTheme, getInitialTheme } from './hooks/useTheme.js'
+import '@fontsource/anton/400.css'
 import './styles/index.css'
 
 applyTheme(getInitialTheme())

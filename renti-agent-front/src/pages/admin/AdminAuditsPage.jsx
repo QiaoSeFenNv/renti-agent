@@ -213,8 +213,8 @@ function AdminAuditsPage() {
   return (
     <div className="space-y-4 animate-fade-up">
       <div>
-        <h1 className="text-xl font-semibold text-ink-900">检索审计</h1>
-        <p className="mt-1 text-sm text-ink-400">召回明细、命中列表与回放对比</p>
+        <h1 className="font-display text-xl uppercase tracking-wide">检索审计</h1>
+        <p className="mt-1 text-sm text-crest/70">召回明细、命中列表与回放对比</p>
       </div>
 
       <FilterBar

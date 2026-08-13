@@ -368,7 +368,7 @@ function AdminUsersPage() {
     <div className="space-y-4 animate-fade-up">
       <div className="flex items-end justify-between gap-3">
         <div>
-          <h1 className="text-xl font-semibold text-ink-900">用户管理</h1>
+          <h1 className="font-display text-xl uppercase tracking-wide">用户管理</h1>
           <p className="mt-1 text-sm text-ink-400">
             {typeof pick(data, 'total') === 'number' ? `共 ${pick(data, 'total')} 位用户` : '查看与管理注册用户'}
           </p>

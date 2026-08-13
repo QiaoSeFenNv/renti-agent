@@ -5,9 +5,9 @@ export function Card({ className = '', hover = false, children, ...rest }) {
   return (
     <div
       className={[
-        'rounded-[var(--radius-card)] bg-surface shadow-card ring-[length:var(--hairline)] ring-ink-200/70',
+        'rounded-[var(--radius-card)] bg-surface text-ink-700 shadow-card ring-[length:var(--hairline)] ring-ink-200/70 cel-card',
         hover
-          ? 'transition duration-300 hover:-translate-y-1 hover:shadow-float hover:ring-ink-300/80'
+          ? 'transition duration-150 hover:-translate-y-0.5 hover:shadow-float'
           : '',
         className,
       ].join(' ')}

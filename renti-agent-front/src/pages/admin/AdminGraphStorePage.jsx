@@ -765,6 +765,82 @@ function GraphDataSection({ onFlash }) {
   )
 }
 
+/** 用户导入房源独立图谱：Neo4j 连接可编辑（userImport 段）；Qdrant 部分在「向量库 Qdrant」页配置 */
+function UserImportNeo4jSection({ onFlash }) {
+  const { loading, error, data, reload } = useAsyncData(() => adminService.getIntegrationsConfig(), [])
+  const [draft, setDraft] = useState(null)
+  const [saving, setSaving] = useState(false)
+  const [saveError, setSaveError] = useState(null)
+
+  const config = read(data, 'userImport') ?? {}
+  const configured = Boolean(read(config, 'neo4jUri'))
+  const enabled = read(config, 'enabled') !== false
+
+  if (!loading && !error && data && draft === null) {
+    setDraft({
+      neo4jUri: read(config, 'neo4jUri', ''),
+      neo4jUsername: read(config, 'neo4jUsername', 'neo4j'),
+      neo4jPassword: read(config, 'neo4jPassword', ''),
+      neo4jDatabase: read(config, 'neo4jDatabase', 'neo4j'),
+      enabled: enabled,
+    })
+  }
+
+  const setField = (key, value) => setDraft((prev) => ({ ...prev, [key]: value }))
+
+  const handleSave = async () => {
+    setSaving(true)
+    setSaveError(null)
+    try {
+      await adminService.updateIntegrationsConfig({
+        userImport: {
+          ...config,
+          neo4jUri: draft.neo4jUri,
+          neo4jUsername: draft.neo4jUsername,
+          neo4jPassword: draft.neo4jPassword || undefined,
+          neo4jDatabase: draft.neo4jDatabase,
+          enabled: draft.enabled,
+        },
+      })
+      onFlash?.('用户导入库 · 图谱配置已保存')
+      setDraft(null)
+      reload()
+    } catch (err) {
+      setSaveError(err)
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  if (loading) return <LoadingBlock text="正在加载用户导入库配置…" className="py-8" />
+  if (error) return <ErrorBar error={error} onRetry={reload} />
+
+  return (
+    <Card>
+      <CardHeader
+        title="用户导入库 · 图谱"
+        description="用户导入房源的独立 Neo4j 图谱（与平台房源物理隔离）；Qdrant 向量部分在「向量库 Qdrant」页配置"
+        actions={<Button size="sm" loading={saving} onClick={handleSave} disabled={!draft}>保存配置</Button>}
+      />
+      <CardBody className="space-y-4">
+        {saveError && <ErrorBar error={saveError} />}
+        <div className="flex flex-wrap items-center gap-2">
+          {enabled ? <Badge tone="success">已启用</Badge> : <Badge tone="danger">未启用</Badge>}
+          {configured ? <Badge tone="success">连接已配置</Badge> : <Badge tone="warning">连接未配置</Badge>}
+        </div>
+        {draft && (
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <TextField label="Neo4j URI" value={draft.neo4jUri} onChange={(e) => setField('neo4jUri', e.target.value)} placeholder="neo4j+s://…" />
+            <TextField label="Neo4j 用户名" value={draft.neo4jUsername} onChange={(e) => setField('neo4jUsername', e.target.value)} />
+            <SecretField label="Neo4j 密码" value={draft.neo4jPassword} onChange={(v) => setField('neo4jPassword', v)} />
+            <TextField label="Neo4j 数据库" value={draft.neo4jDatabase} onChange={(e) => setField('neo4jDatabase', e.target.value)} />
+          </div>
+        )}
+      </CardBody>
+    </Card>
+  )
+}
+
 /**
  * 图谱 Neo4j：状态、实例、数据浏览、同步与 Cypher 控制台。
  */
@@ -774,14 +850,15 @@ function AdminGraphStorePage() {
   return (
     <div className="space-y-6 animate-fade-up">
       <div>
-        <h1 className="text-xl font-semibold text-ink-900">图谱 Neo4j</h1>
-        <p className="mt-1 text-sm text-ink-400">图数据库状态、连接配置与只读查询</p>
+        <h1 className="font-display text-xl uppercase tracking-wide">图谱 Neo4j</h1>
+        <p className="mt-1 text-sm text-crest/70">海图：图数据库状态、连接配置与只读查询</p>
       </div>
 
       <SuccessBar message={flash} />
 
       <StatusSection />
       <InstancesSection onFlash={showFlash} />
+      <UserImportNeo4jSection onFlash={showFlash} />
       <GraphDataSection onFlash={showFlash} />
       <div className="grid grid-cols-1 gap-6 xl:grid-cols-2">
         <SyncSection onFlash={showFlash} />

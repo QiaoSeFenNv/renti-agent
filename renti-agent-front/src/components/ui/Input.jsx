@@ -1,7 +1,7 @@
 import { useId } from 'react'
 
 /**
- * 文本输入框（含可选 label 与错误提示）：暗色内嵌场，聚焦时品牌辉光。
+ * 文本输入框（含可选 label 与错误提示）：深色内嵌场 + 墨线描边，聚焦描边变赛道绿 + 菲涅尔。
  */
 export function TextField({
   label,
@@ -24,16 +24,16 @@ export function TextField({
       <input
         id={id}
         className={[
-          'h-[var(--field-h)] w-full rounded-[var(--radius-field)] border-0 bg-surface px-3 text-[length:var(--field-fs)] text-ink-900 ring-[length:var(--hairline)] ring-inset transition duration-200',
-          'placeholder:text-ink-300 focus:bg-surface focus:ring-2',
-          error ? 'ring-rose-500/50 focus:ring-rose-500' : 'ring-ink-200/70 focus:ring-brand-500/70',
+          'h-[var(--field-h)] w-full rounded-[var(--radius-field)] border-2 bg-hull px-3 text-[length:var(--field-fs)] text-ink-900 transition duration-75',
+          'placeholder:text-ink-400 focus:shadow-fresnel',
+          error ? 'border-coral focus:border-coral' : 'border-abyss focus:border-track',
           inputClassName,
         ].join(' ')}
         aria-invalid={Boolean(error)}
         {...rest}
       />
       {error ? (
-        <p className="mt-1.5 text-xs text-rose-700">{error}</p>
+        <p className="mt-1.5 text-xs text-coral">{error}</p>
       ) : hint ? (
         <p className="mt-1.5 text-xs text-ink-400">{hint}</p>
       ) : null}
@@ -77,9 +77,9 @@ export function SelectField({ label, error, className = '', id: idProp, children
         <select
           id={id}
           className={[
-            'h-[var(--field-h)] w-full cursor-pointer appearance-none truncate rounded-[var(--radius-field)] border-0 bg-surface pl-3 pr-9 text-[length:var(--field-fs)] text-ink-900',
-            'ring-[length:var(--hairline)] ring-inset transition duration-200 focus:bg-surface focus:ring-2',
-            error ? 'ring-rose-500/50' : 'ring-ink-200/70 hover:ring-ink-300/80 focus:ring-brand-500/70',
+            'h-[var(--field-h)] w-full cursor-pointer appearance-none truncate rounded-[var(--radius-field)] border-2 bg-hull pl-3 pr-9 text-[length:var(--field-fs)] text-ink-900',
+            'transition duration-75 focus:shadow-fresnel',
+            error ? 'border-coral' : 'border-abyss hover:border-crest focus:border-track',
           ].join(' ')}
           {...rest}
         >
@@ -87,7 +87,7 @@ export function SelectField({ label, error, className = '', id: idProp, children
         </select>
         <SelectChevron />
       </span>
-      {error && <p className="mt-1.5 text-xs text-rose-700">{error}</p>}
+      {error && <p className="mt-1.5 text-xs text-coral">{error}</p>}
     </div>
   )
 }

@@ -196,6 +196,11 @@ html.vt-switching *::after {
    * 这样「后台紧凑、前台宽松」只需要一处覆盖，组件仍然只有一份。
    */
   :root {
+    /* 前台字体（后台在 [data-ui='admin'] 覆盖为 Anton/system） */
+    --font-sans: 'Inter', 'PingFang SC', 'HarmonyOS Sans SC', 'Microsoft YaHei', system-ui, sans-serif;
+    --font-display: 'Space Grotesk', 'Inter', 'PingFang SC', 'HarmonyOS Sans SC', 'Microsoft YaHei', system-ui, sans-serif;
+    --font-mono: 'JetBrains Mono', ui-monospace, 'SFMono-Regular', 'Consolas', monospace;
+
     /* 前台默认尺度（沿用现状：控件 40px / 14px 字、按钮胶囊形、卡片 16px 圆角） */
     --ctl-h-sm: 2rem;
     --ctl-h-md: 2.5rem;
@@ -216,7 +221,7 @@ html.vt-switching *::after {
   }
 
   [data-ui='admin'] {
-    /* 紧凑尺度：控件 32px / 12px 字，与 CCR 一致 */
+    /* 紧凑尺度（赛璐璐竞速：方角 ≤4px，墨线 2px） */
     --ctl-h-sm: 1.75rem;
     --ctl-h-md: 2rem;
     --ctl-h-lg: 2.25rem;
@@ -226,89 +231,115 @@ html.vt-switching *::after {
     --ctl-px-sm: 0.625rem;
     --ctl-px-md: 0.75rem;
     --ctl-px-lg: 1rem;
-    --radius-control: 0.5rem;
-    --radius-field: 0.5rem;
-    --radius-card: 0.625rem;
-    --hairline: 0.8px;
+    --radius-control: 4px;
+    --radius-field: 4px;
+    --radius-card: 4px;
+    --hairline: 2px;
     --field-h: 2rem;
     --field-fs: 0.75rem;
-    --label-fs: 0.6875rem;
+    --label-fs: 0.75rem;
 
-    /* 暗色变体（:root 本身是暗色）：青色主色 + 中性灰 */
-    --color-brand-50: 8 38 36;
-    --color-brand-100: 11 52 49;
-    --color-brand-200: 15 70 66;
-    --color-brand-300: 45 212 191;
-    --color-brand-400: 20 184 166;
-    --color-brand-500: 13 148 136;
-    --color-brand-600: 15 118 110;
-    --color-brand-700: 17 94 89;
-    --color-brand-800: 19 78 74;
-    --color-brand-900: 19 63 61;
-    --color-brand-950: 8 38 36;
-    --color-ink-50: 24 27 31;
-    --color-ink-100: 32 36 42;
-    --color-ink-200: 45 50 58;
-    --color-ink-300: 68 75 86;
-    --color-ink-400: 120 130 145;
-    --color-ink-500: 150 160 175;
-    --color-ink-600: 185 193 205;
-    --color-ink-700: 210 216 225;
-    --color-ink-800: 230 234 240;
-    --color-ink-900: 243 245 248;
-    --color-ink-950: 252 253 254;
-    --color-surface: 30 34 40;
-    --color-surface-raised: 38 43 50;
-    --color-surface-deep: 20 23 27;
-    --shadow-card: 0 1px 2px rgba(0,0,0,0.30), inset 0 1px 0 rgba(255,255,255,0.04);
-    --shadow-float: 0 8px 24px -12px rgba(0,0,0,0.55), inset 0 1px 0 rgba(255,255,255,0.05);
+    /* 字体：展示标题 Anton（赛车海报），正文系统无衬线，数据等宽 */
+    --font-sans: system-ui, 'PingFang SC', 'HarmonyOS Sans SC', 'Microsoft YaHei', sans-serif;
+    --font-display: 'Anton', 'Arial Black', Impact, 'PingFang SC', 'HarmonyOS Sans SC', 'Microsoft YaHei', sans-serif;
+    --font-mono: 'JetBrains Mono', ui-monospace, 'SFMono-Regular', 'Consolas', monospace;
+
+    /* ── 十色调色板（赛璐璐竞速，唯一色源）──────────────────────────
+     * 海面 = 墨黑；卡片 = 泡沫白；主行动 = 中蓝；检索引擎 = 赛道绿。 */
+    --color-brand-50: 67 214 255;
+    --color-brand-100: 67 214 255;
+    --color-brand-200: 67 214 255;
+    --color-brand-300: 67 214 255;
+    --color-brand-400: 67 214 255;
+    --color-brand-500: 21 118 198;
+    --color-brand-600: 21 118 198;
+    --color-brand-700: 14 47 94;
+    --color-brand-800: 14 47 94;
+    --color-brand-900: 14 47 94;
+    --color-brand-950: 11 16 33;
+    /* ink = 浅色文字阶（暗卡上），泡沫白/浪尖青/中蓝；ink-50/100 = 深色内嵌面板/悬停 */
+    --color-ink-50: 11 16 33;
+    --color-ink-100: 14 47 94;
+    --color-ink-200: 67 214 255;
+    --color-ink-300: 21 118 198;
+    --color-ink-400: 67 214 255;
+    --color-ink-500: 67 214 255;
+    --color-ink-600: 67 214 255;
+    --color-ink-700: 238 244 255;
+    --color-ink-800: 238 244 255;
+    --color-ink-900: 238 244 255;
+    --color-ink-950: 238 244 255;
+    /* surface = 深海蓝暗色卡片；deep = 墨黑船壳侧栏 */
+    --color-surface: 14 47 94;
+    --color-surface-raised: 14 47 94;
+    --color-surface-deep: 11 16 33;
+    /* 语义色：成功=赛道绿 / 警示=太阳黄 / 危险=珊瑚红 / 信息=浪尖青 */
+    --color-emerald-50: 65 255 125;
+    --color-emerald-100: 65 255 125;
+    --color-emerald-200: 65 255 125;
+    --color-emerald-700: 65 255 125;
+    --color-emerald-800: 65 255 125;
+    --color-emerald-900: 65 255 125;
+    --color-amber-50: 255 210 61;
+    --color-amber-100: 255 210 61;
+    --color-amber-200: 255 210 61;
+    --color-amber-700: 255 210 61;
+    --color-amber-800: 255 210 61;
+    --color-amber-900: 255 210 61;
+    --color-rose-50: 255 90 77;
+    --color-rose-100: 255 90 77;
+    --color-rose-200: 255 90 77;
+    --color-rose-700: 255 90 77;
+    --color-rose-800: 255 90 77;
+    --color-rose-900: 255 90 77;
+    --color-sky-50: 67 214 255;
+    --color-sky-100: 67 214 255;
+    --color-sky-200: 67 214 255;
+    --color-sky-700: 67 214 255;
+    --color-sky-800: 67 214 255;
+    --color-sky-900: 67 214 255;
+    /* 块状投影（无 blur）：卡片 = 右下 4px 墨黑；浮层 = 底部 6px 墨黑 */
+    --shadow-card: 4px 4px 0 0 #0B1021;
+    --shadow-float: 0 6px 0 -2px #0B1021;
   }
 
-  html[data-theme='light'] [data-ui='admin'] {
-    /* CCR 亮色取值：页面 #f6f7f8、卡片纯白、主色 teal #0f766e */
-    --color-brand-50: 230 243 241;
-    --color-brand-100: 204 232 229;
-    --color-brand-200: 165 214 209;
-    --color-brand-300: 94 178 170;
-    --color-brand-400: 33 152 143;
-    --color-brand-500: 15 118 110;
-    --color-brand-600: 13 105 98;
-    --color-brand-700: 12 88 83;
-    --color-brand-800: 10 71 67;
-    --color-brand-900: 9 58 55;
-    --color-brand-950: 5 34 32;
-    /* 中性色：页面底 #f6f7f8、描边 #dfe3e8、次级文字 #5f6b7a、正文 #23272f */
-    --color-ink-50: 246 247 248;
-    --color-ink-100: 237 240 244;
-    --color-ink-200: 223 227 232;
-    --color-ink-300: 199 205 213;
-    --color-ink-400: 138 148 161;
-    --color-ink-500: 95 107 122;
-    --color-ink-600: 74 84 97;
-    --color-ink-700: 55 63 74;
-    --color-ink-800: 42 48 57;
-    --color-ink-900: 35 39 47;
-    --color-ink-950: 20 23 28;
-    --color-surface: 255 255 255;
-    --color-surface-raised: 250 251 252;
-    --color-surface-deep: 242 244 246;
-    /* CCR 的极淡多层阴影 + 顶部内高光 */
-    --shadow-card: 0 1px 2px rgba(0,0,0,0.04), 0 1px 3px rgba(0,0,0,0.02), inset 0 1px 0 rgba(255,255,255,0.5);
-    --shadow-float: 0 4px 16px -6px rgba(23,39,47,0.14), 0 1px 3px rgba(0,0,0,0.04);
+  /* 后台纯暗色：前台切到亮色时后台也不受影响（黄昏竞速没有亮色变体） */
+  [data-ui='admin'] {
+    color: rgb(238 244 255);
+    background-color: rgb(11 16 33);
+    color-scheme: dark;
   }
 
   /*
-   * 后台的主按钮是纯色青，不是前台的品牌渐变——CCR 的按钮观感更"工具化"。
-   * 渐变类名来自 tailwind config，只能在作用域内把它压平。
+   * 后台主按钮 = 中蓝纯色 + 左上带状白高光 + 块状投影（非渐变）。
+   * 渐变类名来自 tailwind config，在后台作用域压平为赛璐璐按钮。
    */
   [data-ui='admin'] .bg-brand-gradient {
-    background-image: none;
+    background-image: linear-gradient(135deg, rgb(238 244 255) 0%, rgb(238 244 255) 40%, transparent 40%);
     background-color: rgb(var(--color-brand-500));
-    box-shadow: 0 1px 2px rgb(var(--color-brand-500) / 0.2), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+    box-shadow: 4px 4px 0 0 #0B1021;
   }
 
   [data-ui='admin'] .bg-brand-gradient:hover {
     background-color: rgb(var(--color-brand-600));
+  }
+
+  /* 后台全局压平大圆角（赛璐璐方角，≤4px） */
+  [data-ui='admin'] .rounded-full,
+  [data-ui='admin'] .rounded-2xl,
+  [data-ui='admin'] .rounded-xl,
+  [data-ui='admin'] .rounded-lg {
+    border-radius: 4px;
+  }
+
+  /* 页面标题（main 下的 h1）落在墨黑海面上，用泡沫白；卡片内标题是 h2/h3 不受影响 */
+  [data-ui='admin'] main h1 {
+    color: #EEF4FF;
+  }
+
+  /* 页面标题下的描述行（h1 的相邻 p）用浪尖青，在深色海面上保持可读 */
+  [data-ui='admin'] main h1 + p {
+    color: rgb(67 214 255 / 0.72);
   }
 
   /*
@@ -882,4 +913,121 @@ html.vt-switching *::after {
   color: #8b96b3 !important;
   top: 6px !important;
   right: 6px !important;
+}
+
+/* ═══════════════════════════════════════════════════════════════════
+   赛璐璐竞速主题工具类（仅用十色；硬边界，无 blur / 无平滑渐变）
+   ═══════════════════════════════════════════════════════════════════ */
+
+/* 展示标题：Anton 全大写 + 微倾斜（赛车海报张力） */
+.display-skew {
+  font-family: var(--font-display);
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+  transform: skewX(-6deg);
+  transform-origin: left center;
+}
+
+/* 墨线描边（2px 墨黑）——第一层轮廓 */
+.cel-ink {
+  border: 2px solid #0B1021;
+}
+
+/* 赛璐璐面板：暗色深海蓝底 + 墨线描边 + 顶部菲涅尔细边 + 块状投影（无蓝带） */
+.cel-panel {
+  background-color: #0E2F5E;
+  border: 2px solid #0B1021;
+  box-shadow: inset 0 1px 0 0 rgb(67 214 255 / 0.35), 4px 4px 0 0 #0B1021;
+}
+
+/* 带状高光：左上角一块硬边白色斜角反光（金属/水面小块反光） */
+.cel-specular {
+  background-image: linear-gradient(135deg, #EEF4FF 0%, #EEF4FF 40%, transparent 40%);
+}
+
+/* 卡片容器（admin 专用）：暗色面板 + 顶部菲涅尔细边 + 块状投影；前台不生效 */
+[data-ui='admin'] .cel-card {
+  box-shadow: inset 0 1px 0 0 rgb(67 214 255 / 0.35), 4px 4px 0 0 #0B1021;
+}
+
+/* 天际线带：黄昏天空（紫→橙）hard-stop 分段，禁止平滑渐变 */
+.skyband {
+  background: linear-gradient(
+    to right,
+    #7B4DFF 0%,
+    #7B4DFF 28%,
+    #FF8A3D 50%,
+    #FF8A3D 72%,
+    #7B4DFF 100%
+  );
+}
+
+/* 太阳圆盘：实心太阳黄，无光晕模糊 */
+.sun-disc {
+  background: #FFD23D;
+  border-radius: 9999px;
+  box-shadow: 0 0 0 2px #0B1021;
+}
+
+/* 棋盘格（检棋旗 / Logo 签名） */
+.checker {
+  background-image: conic-gradient(#EEF4FF 0 25%, #0B1021 0 50%, #EEF4FF 0 75%, #0B1021 0);
+  background-size: 8px 8px;
+}
+
+/* 泡沫碎浪条：硬边白色锯齿（clip-path 生成，非位图/SVG） */
+.foam-line {
+  height: 8px;
+  width: 100%;
+  background: #EEF4FF;
+  clip-path: polygon(
+    0 100%, 0 62%,
+    6% 62%, 10% 0, 14% 62%,
+    20% 62%, 24% 0, 28% 62%,
+    34% 62%, 38% 0, 42% 62%,
+    48% 62%, 52% 0, 56% 62%,
+    62% 62%, 66% 0, 70% 62%,
+    76% 62%, 80% 0, 84% 62%,
+    90% 62%, 94% 0, 98% 62%,
+    100% 62%, 100% 100%
+  );
+}
+
+/* 水波闪光点：离散的旋转 45° 小菱形（量化闪光），偶发闪烁 */
+.glint {
+  width: 8px;
+  height: 8px;
+  background: #43D6FF;
+  transform: rotate(45deg);
+  animation: glint-flicker 5s steps(1, jump-none) infinite;
+}
+
+.glint--foam {
+  background: #EEF4FF;
+  animation-delay: 1.7s;
+}
+
+@keyframes glint-flicker {
+  0%, 74%, 100% { opacity: 0.9; }
+  78% { opacity: 0.15; }
+  82% { opacity: 0.9; }
+  86% { opacity: 0.25; }
+}
+
+/* 破坏性操作：珊瑚红墨线闪烁强调 */
+.cel-danger-flash {
+  animation: cel-danger-flash 0.4s steps(2, jump-none) 2;
+}
+
+@keyframes cel-danger-flash {
+  0%, 100% { box-shadow: 4px 4px 0 0 #0B1021; }
+  50% { box-shadow: 0 0 0 4px #FF5A4D, 4px 4px 0 0 #0B1021; }
+}
+
+/* 尊重减弱动效偏好 */
+@media (prefers-reduced-motion: reduce) {
+  .glint,
+  .cel-danger-flash {
+    animation: none;
+  }
 }

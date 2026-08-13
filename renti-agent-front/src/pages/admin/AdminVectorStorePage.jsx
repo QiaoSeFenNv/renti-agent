@@ -18,8 +18,8 @@ import { adminService } from '../../services/adminService.js'
 
 /* ---------------- 状态卡 ---------------- */
 
-function StatusSection() {
-  const { loading, error, data, reload } = useAsyncData(() => adminService.getQdrantStatus(), [])
+function StatusSection({ store }) {
+  const { loading, error, data, reload } = useAsyncData(() => adminService.getQdrantStatus(store), [store])
 
   if (loading) return <LoadingBlock text="正在检查 Qdrant 状态…" className="py-8" />
   if (error) return <ErrorBar error={error} onRetry={reload} />
@@ -32,13 +32,13 @@ function StatusSection() {
     <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-2">
         {healthy ? <Badge tone="success">连接健康</Badge> : configured ? <Badge tone="warning">缺少 Collection</Badge> : <Badge tone="danger">未配置</Badge>}
+        {read(data, 'collection') && <Badge tone="info">Collection: {read(data, 'collection')}</Badge>}
         {read(data, 'effectiveEmbeddingProvider') && (
           <Badge tone="brand">嵌入：{read(data, 'effectiveEmbeddingProvider')}</Badge>
         )}
         {read(data, 'summary') && <span className="text-xs text-ink-400">{read(data, 'summary')}</span>}
       </div>
-      <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
-        <StatCard label="Collection" value={read(data, 'collection') ?? '—'} />
+      <div className="grid grid-cols-2 gap-4 sm:grid-cols-3">
         <StatCard label="向量点数" value={read(data, 'pointsCount')?.toLocaleString?.() ?? read(data, 'pointsCount') ?? '—'} tone="brand" />
         <StatCard label="已索引向量" value={read(data, 'indexedVectorsCount') ?? '—'} />
         <StatCard
@@ -52,7 +52,7 @@ function StatusSection() {
 
 /* ---------------- Qdrant 连接配置 ---------------- */
 
-/** 用户导入房源独立库：状态只读 + 连接可编辑（userImport 段），与平台库物理隔离 */
+/** 用户导入房源独立向量库：状态只读 + Qdrant 连接可编辑（userImport 段）；Neo4j 部分在「图谱 Neo4j」页配置 */
 function UserImportQdrantSection({ onFlash }) {
   const { loading, error, data, reload } = useAsyncData(() => adminService.getIntegrationsConfig(), [])
   const [draft, setDraft] = useState(null)
@@ -60,7 +60,7 @@ function UserImportQdrantSection({ onFlash }) {
   const [saveError, setSaveError] = useState(null)
 
   const config = read(data, 'userImport') ?? {}
-  const configured = Boolean(read(config, 'qdrantUrl')) && Boolean(read(config, 'neo4jUri'))
+  const configured = Boolean(read(config, 'qdrantUrl'))
   const enabled = read(config, 'enabled') !== false
 
   if (!loading && !error && data && draft === null) {
@@ -68,10 +68,6 @@ function UserImportQdrantSection({ onFlash }) {
       qdrantUrl: read(config, 'qdrantUrl', ''),
       qdrantCollection: read(config, 'qdrantCollection', 'renti_user_imports'),
       qdrantApiKey: read(config, 'qdrantApiKey', ''),
-      neo4jUri: read(config, 'neo4jUri', ''),
-      neo4jUsername: read(config, 'neo4jUsername', 'neo4j'),
-      neo4jPassword: read(config, 'neo4jPassword', ''),
-      neo4jDatabase: read(config, 'neo4jDatabase', 'neo4j'),
       enabled: enabled,
     })
   }
@@ -84,12 +80,14 @@ function UserImportQdrantSection({ onFlash }) {
     try {
       await adminService.updateIntegrationsConfig({
         userImport: {
-          ...draft,
+          ...config,
+          qdrantUrl: draft.qdrantUrl,
+          qdrantCollection: draft.qdrantCollection,
           qdrantApiKey: draft.qdrantApiKey || undefined,
-          neo4jPassword: draft.neo4jPassword || undefined,
+          enabled: draft.enabled,
         },
       })
-      onFlash?.('用户导入库配置已保存')
+      onFlash?.('用户导入库 · 向量配置已保存')
       setDraft(null)
       reload()
     } catch (err) {
@@ -106,8 +104,8 @@ function UserImportQdrantSection({ onFlash }) {
     <div className="space-y-3">
       <Card>
         <CardHeader
-          title="用户导入库"
-          description="用户导入房源独立基础设施（Qdrant + Neo4j），与平台房源物理隔离；所有用户共用，库内按 ownerUserId 隔离"
+          title="用户导入库 · 向量"
+          description="用户导入房源的独立 Qdrant 向量库（与平台房源物理隔离）；Neo4j 图谱部分在「图谱 Neo4j」页配置"
           actions={<Button size="sm" loading={saving} onClick={handleSave} disabled={!draft}>保存配置</Button>}
         />
         <CardBody className="space-y-4">
@@ -122,14 +120,10 @@ function UserImportQdrantSection({ onFlash }) {
                 <TextField label="Qdrant URL" value={draft.qdrantUrl} onChange={(e) => setField('qdrantUrl', e.target.value)} placeholder="https://…" />
                 <TextField label="Qdrant Collection" value={draft.qdrantCollection} onChange={(e) => setField('qdrantCollection', e.target.value)} />
                 <SecretField label="Qdrant API Key" value={draft.qdrantApiKey} onChange={(v) => setField('qdrantApiKey', v)} />
-                <TextField label="Neo4j URI" value={draft.neo4jUri} onChange={(e) => setField('neo4jUri', e.target.value)} placeholder="neo4j+s://…" />
-                <TextField label="Neo4j 用户名" value={draft.neo4jUsername} onChange={(e) => setField('neo4jUsername', e.target.value)} />
-                <SecretField label="Neo4j 密码" value={draft.neo4jPassword} onChange={(v) => setField('neo4jPassword', v)} />
-                <TextField label="Neo4j 数据库" value={draft.neo4jDatabase} onChange={(e) => setField('neo4jDatabase', e.target.value)} />
               </div>
               <label className="flex items-center gap-2 text-sm text-ink-700">
                 <input type="checkbox" checked={draft.enabled} onChange={(e) => setField('enabled', e.target.checked)} className="h-4 w-4 rounded accent-brand-500" />
-                启用用户导入向量化/图谱
+                启用用户导入向量化
               </label>
             </>
           )}
@@ -214,20 +208,33 @@ function QdrantConfigSection({ onFlash }) {
 
 /* ---------------- 语义搜索测试 ---------------- */
 
-function SearchSection() {
+function SearchSection({ store }) {
   const [text, setText] = useState('两千五以内 一室户 靠近地铁')
   const [city, setCity] = useState('上海')
   const [limit, setLimit] = useState(8)
+  const [ownerUserId, setOwnerUserId] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(null)
   const [result, setResult] = useState(null)
+
+  const isUserImport = store === 'userImport'
 
   const handleSearch = async () => {
     if (!text.trim()) return
     setBusy(true)
     setError(null)
     try {
-      const response = await adminService.searchQdrant({ text: text.trim(), city: city.trim(), limit: Number(limit) || 8 })
+      const payload = { text: text.trim(), city: city.trim(), limit: Number(limit) || 8 }
+      if (isUserImport) {
+        const uid = Number(ownerUserId)
+        if (!uid) {
+          setError(new Error('请填写 ownerUserId（要检索哪个用户的导入房源）'))
+          setBusy(false)
+          return
+        }
+        payload.ownerUserId = uid
+      }
+      const response = await adminService.searchQdrant(store, payload)
       setResult(response)
     } catch (err) {
       setError(err)
@@ -248,6 +255,9 @@ function SearchSection() {
           <FilterInput label="查询文本" value={text} onChange={(e) => setText(e.target.value)} className="w-72" />
           <CitySelect value={city} onChange={setCity} className="w-28" />
           <FilterInput label="返回数" type="number" min="1" max="50" value={limit} onChange={(e) => setLimit(e.target.value)} className="w-24" />
+          {isUserImport && (
+            <FilterInput label="ownerUserId" type="number" value={ownerUserId} onChange={(e) => setOwnerUserId(e.target.value)} className="w-32" />
+          )}
           <Button size="sm" loading={busy} onClick={handleSearch}>
             搜索
           </Button>
@@ -295,7 +305,7 @@ function SearchSection() {
   )
 }
 
-/* ---------------- 房源选择新增弹窗 ---------------- */
+/* ---------------- 房源选择新增弹窗（仅平台库） ---------------- */
 
 function ListingPickerModal({ open, onClose, onAdded }) {
   const [query, setQuery] = useState('')
@@ -432,7 +442,8 @@ function ListingPickerModal({ open, onClose, onAdded }) {
 
 /* ---------------- 向量点浏览 ---------------- */
 
-function PointsSection({ onFlash }) {
+function PointsSection({ store, onFlash }) {
+  const isUserImport = store === 'userImport'
   const [city, setCity] = useState('上海')
   const [status, setStatus] = useState('active')
   const [query, setQuery] = useState('')
@@ -440,6 +451,7 @@ function PointsSection({ onFlash }) {
   const [limit, setLimit] = useState(10)
   const [offset, setOffset] = useState(null)
   const [offsetStack, setOffsetStack] = useState([])
+  const [jumpPage, setJumpPage] = useState('')
   const [detailMap, setDetailMap] = useState({})
   const [detailLoading, setDetailLoading] = useState('')
   const [pickerOpen, setPickerOpen] = useState(false)
@@ -447,18 +459,20 @@ function PointsSection({ onFlash }) {
 
   const { loading, error, data, reload } = useAsyncData(
     () =>
-      adminService.getQdrantPoints({
-        city: city || undefined,
-        status: status === 'all' ? undefined : status,
-        query: appliedQuery || undefined,
+      adminService.getQdrantPoints(store, {
+        city: isUserImport ? undefined : (city || undefined),
+        status: isUserImport ? undefined : (status === 'all' ? undefined : status),
+        query: isUserImport ? undefined : (appliedQuery || undefined),
         limit,
         offset: offset ?? undefined,
       }),
-    [city, status, appliedQuery, limit, offset],
+    [store, city, status, appliedQuery, limit, offset],
   )
 
   const points = pick(data, 'points') ?? []
   const nextPageOffset = pick(data, 'nextPageOffset', 'next_page_offset')
+  const total = pick(data, 'total')
+  const totalPages = pick(data, 'totalPages', 'total_pages')
 
   const resetPaging = () => {
     setOffset(null)
@@ -478,7 +492,7 @@ function PointsSection({ onFlash }) {
     }
     setDetailLoading(id)
     try {
-      const result = await adminService.getQdrantPoint(id)
+      const result = await adminService.getQdrantPoint(store, id)
       setDetailMap((prev) => ({ ...prev, [id]: pick(result, 'point') ?? result }))
     } catch {
       setDetailMap((prev) => ({ ...prev, [id]: { error: '加载失败' } }))
@@ -493,7 +507,7 @@ function PointsSection({ onFlash }) {
     if (!window.confirm(`确认删除向量点？\n${read(point, 'title') ?? read(point, 'community') ?? id}`)) return
     setDeletingId(id)
     try {
-      await adminService.deleteQdrantPoint(id)
+      await adminService.deleteQdrantPoint(store, id)
       onFlash('向量点已删除')
       reload()
     } catch {
@@ -512,85 +526,104 @@ function PointsSection({ onFlash }) {
     <Card>
       <CardHeader
         title="Qdrant 数据浏览"
-        description="查看、新增与删除向量点"
-        actions={<Button size="sm" onClick={() => setPickerOpen(true)}>新增向量点</Button>}
+        description={isUserImport ? '用户导入向量库中的向量点' : '查看、新增与删除向量点'}
+        actions={!isUserImport ? <Button size="sm" onClick={() => setPickerOpen(true)}>新增向量点</Button> : null}
       />
       <CardBody className="space-y-3">
-        <div className="flex flex-wrap items-end gap-3">
-          <FilterInput
-            label="关键字"
-            placeholder="标题 / 小区 / 区域…"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') {
+        {!isUserImport && (
+          <div className="flex flex-wrap items-end gap-3">
+            <FilterInput
+              label="关键字"
+              placeholder="标题 / 小区 / 区域…"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  setOffsetStack([])
+                  setOffset(null)
+                  setAppliedQuery(query.trim())
+                }
+              }}
+              className="w-52"
+            />
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() => {
                 setOffsetStack([])
                 setOffset(null)
                 setAppliedQuery(query.trim())
-              }
-            }}
-            className="w-52"
-          />
-          <Button
-            size="sm"
-            variant="secondary"
-            onClick={() => {
-              setOffsetStack([])
-              setOffset(null)
-              setAppliedQuery(query.trim())
-            }}
-          >
-            搜索
-          </Button>
-          {appliedQuery && (
-            <Button
-              size="sm"
-              variant="ghost"
-              onClick={() => {
-                setQuery('')
-                setAppliedQuery('')
-                setOffsetStack([])
-                setOffset(null)
               }}
             >
-              清除
+              搜索
             </Button>
-          )}
-          <CitySelect
-            value={city}
-            onChange={(next) => {
-              setCity(next)
-              resetPaging()
-            }}
-            className="w-28"
-          />
-          <FilterSelect
-            label="状态"
-            value={status}
-            onChange={(e) => {
-              setStatus(e.target.value)
-              resetPaging()
-            }}
-            className="w-32"
-          >
-            <option value="active">在架</option>
-            <option value="unavailable">已下架</option>
-            <option value="all">全部</option>
-          </FilterSelect>
-          <FilterSelect
-            label="每页"
-            value={limit}
-            onChange={(e) => {
-              setLimit(Number(e.target.value))
-              resetPaging()
-            }}
-            className="w-24"
-          >
-            <option value={5}>5</option>
-            <option value={10}>10</option>
-            <option value={20}>20</option>
-          </FilterSelect>
-        </div>
+            {appliedQuery && (
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => {
+                  setQuery('')
+                  setAppliedQuery('')
+                  setOffsetStack([])
+                  setOffset(null)
+                }}
+              >
+                清除
+              </Button>
+            )}
+            <CitySelect
+              value={city}
+              onChange={(next) => {
+                setCity(next)
+                resetPaging()
+              }}
+              className="w-28"
+            />
+            <FilterSelect
+              label="状态"
+              value={status}
+              onChange={(e) => {
+                setStatus(e.target.value)
+                resetPaging()
+              }}
+              className="w-32"
+            >
+              <option value="active">在架</option>
+              <option value="unavailable">已下架</option>
+              <option value="all">全部</option>
+            </FilterSelect>
+            <FilterSelect
+              label="每页"
+              value={limit}
+              onChange={(e) => {
+                setLimit(Number(e.target.value))
+                resetPaging()
+              }}
+              className="w-24"
+            >
+              <option value={5}>5</option>
+              <option value={10}>10</option>
+              <option value={20}>20</option>
+            </FilterSelect>
+          </div>
+        )}
+        {isUserImport && (
+          <div className="flex flex-wrap items-end gap-3">
+            <FilterSelect
+              label="每页"
+              value={limit}
+              onChange={(e) => {
+                setLimit(Number(e.target.value))
+                resetPaging()
+              }}
+              className="w-24"
+            >
+              <option value={5}>5</option>
+              <option value={10}>10</option>
+              <option value={20}>20</option>
+            </FilterSelect>
+          </div>
+        )}
 
         {error && <ErrorBar error={error} onRetry={reload} />}
         {loading && <LoadingBlock text="正在加载向量点…" className="py-8" />}
@@ -606,11 +639,19 @@ function PointsSection({ onFlash }) {
                   <div className="flex w-full flex-wrap items-center gap-x-3 gap-y-1 px-4 py-3">
                     <span className="font-medium text-ink-900">{read(point, 'title') ?? read(point, 'community') ?? '—'}</span>
                     <span className="text-xs text-ink-500">
-                      {[read(point, 'district'), read(point, 'businessArea'), read(point, 'rentPrice') !== undefined ? `¥${read(point, 'rentPrice')}/月` : null, read(point, 'layout')]
+                      {[
+                        isUserImport && read(point, 'ownerUserId') !== undefined ? `用户 ${read(point, 'ownerUserId')}` : null,
+                        read(point, 'district'),
+                        read(point, 'businessArea'),
+                        read(point, 'rentPrice') !== undefined ? `¥${read(point, 'rentPrice')}/月` : null,
+                        read(point, 'layout'),
+                      ]
                         .filter(Boolean)
                         .join(' · ')}
                     </span>
-                    <Badge tone={read(point, 'status') === 'active' ? 'success' : 'neutral'}>{read(point, 'status') ?? '—'}</Badge>
+                    {read(point, 'status') && (
+                      <Badge tone={read(point, 'status') === 'active' ? 'success' : 'neutral'}>{read(point, 'status')}</Badge>
+                    )}
                     <span className="ml-auto truncate text-xs text-ink-300">{read(point, 'listingId')}</span>
                     <div className="flex shrink-0 gap-1">
                       <Button size="sm" variant="ghost" loading={detailLoading === id} onClick={() => handleDetail(point)}>
@@ -632,9 +673,13 @@ function PointsSection({ onFlash }) {
           </ul>
         )}
 
-        <div className="flex items-center justify-between text-xs text-ink-400">
-          <span>第 {offsetStack.length + 1} 页</span>
-          <div className="flex gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-ink-400">
+          <span>
+            {typeof total === 'number' ? `共 ${total} 条 · ` : ''}
+            第 {offsetStack.length + 1}
+            {typeof totalPages === 'number' && totalPages > 0 ? `/${totalPages}` : ''} 页
+          </span>
+          <div className="flex flex-wrap items-center gap-2">
             <Button
               size="sm"
               variant="secondary"
@@ -659,35 +704,96 @@ function PointsSection({ onFlash }) {
             >
               下一页
             </Button>
+            {typeof totalPages === 'number' && totalPages > 1 && (
+              <span className="flex items-center gap-1">
+                <input
+                  type="number"
+                  min={1}
+                  max={totalPages}
+                  value={jumpPage}
+                  onChange={(e) => setJumpPage(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      const target = Math.min(Math.max(1, Number(jumpPage) || 1), totalPages)
+                      setOffsetStack([])
+                      setOffset((target - 1) * limit)
+                      setJumpPage('')
+                    }
+                  }}
+                  placeholder="页码"
+                  aria-label="跳转到指定页"
+                  className="h-8 w-16 border-2 border-abyss bg-hull px-2 text-center text-xs text-ink-900 outline-none focus:border-track"
+                />
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  disabled={jumpPage === ''}
+                  onClick={() => {
+                    const target = Math.min(Math.max(1, Number(jumpPage) || 1), totalPages)
+                    setOffsetStack([])
+                    setOffset((target - 1) * limit)
+                    setJumpPage('')
+                  }}
+                >
+                  跳转
+                </Button>
+              </span>
+            )}
           </div>
         </div>
       </CardBody>
 
-      <ListingPickerModal open={pickerOpen} onClose={() => setPickerOpen(false)} onAdded={handleAdded} />
+      {!isUserImport && <ListingPickerModal open={pickerOpen} onClose={() => setPickerOpen(false)} onAdded={handleAdded} />}
     </Card>
   )
 }
 
 /**
- * 向量库 Qdrant：连接状态、连接配置、语义搜索与向量点浏览（新增/删除）。
+ * 向量库 Qdrant：平台向量库 / 用户导入向量库 两个独立库，用横向 Tab 切换。
+ * 两库共用同一套后端接口（/api/admin/vector-stores/{store}/…），前端按 store 复用同一组 Section。
  */
 function AdminVectorStorePage() {
+  const [tab, setTab] = useState('platform')
   const [flash, showFlash] = useFlash()
 
+  const store = tab === 'userImport' ? 'userImport' : 'platform'
+
   return (
-    <div className="space-y-6 animate-fade-up">
+    <div className="space-y-5">
       <div>
-        <h1 className="text-xl font-semibold text-ink-900">向量库 Qdrant</h1>
-        <p className="mt-1 text-sm text-ink-400">连接状态、配置与向量数据管理</p>
+        <h1 className="font-display text-xl uppercase tracking-wide">向量库 Qdrant</h1>
+        <p className="mt-1 text-sm text-crest/70">声呐：连接状态、配置与向量数据管理</p>
       </div>
 
       <SuccessBar message={flash} />
 
-      <StatusSection />
-      <QdrantConfigSection onFlash={showFlash} />
-      <UserImportQdrantSection onFlash={showFlash} />
-      <SearchSection />
-      <PointsSection onFlash={showFlash} />
+      <div className="flex flex-wrap gap-2">
+        {[
+          ['platform', '平台向量库'],
+          ['userImport', '用户导入向量库'],
+        ].map(([key, label]) => (
+          <button
+            key={key}
+            type="button"
+            onClick={() => setTab(key)}
+            className={[
+              'cel-ink px-4 py-1.5 font-mono text-xs uppercase tracking-wide transition',
+              tab === key ? 'bg-mid text-foam' : 'bg-abyss text-foam hover:bg-mid',
+            ].join(' ')}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+
+      <StatusSection store={store} />
+      {store === 'userImport' ? (
+        <UserImportQdrantSection onFlash={showFlash} />
+      ) : (
+        <QdrantConfigSection onFlash={showFlash} />
+      )}
+      <SearchSection store={store} />
+      <PointsSection store={store} onFlash={showFlash} />
     </div>
   )
 }

@@ -11,6 +11,7 @@
   },
   "dependencies": {
     "@amap/amap-jsapi-loader": "^1.0.1",
+    "@fontsource/anton": "^5.3.0",
     "axios": "^1.7.9",
     "framer-motion": "^13.0.0",
     "leaflet": "^1.9.4",

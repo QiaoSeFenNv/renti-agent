@@ -4,6 +4,8 @@ import apiClient from './apiClient.js'
 export const adminService = {
   // 总览与用户
   getOverview: () => apiClient.get('/api/admin/overview'),
+  // 检索链路（阶段地图 + 实时健康）
+  getPipelineStatus: () => apiClient.get('/api/admin/pipeline/status'),
   getUsers: (params = {}) => apiClient.get('/api/admin/users', { params }),
   getUserDetail: (userId) => apiClient.get(`/api/admin/users/${userId}`),
   updateUserSettings: (userId, payload) =>
@@ -68,16 +70,18 @@ export const adminService = {
   deleteListing: (listingId) =>
     apiClient.delete(`/api/admin/listings/${encodeURIComponent(listingId)}`),
 
-  // RAG / 向量库
+  // RAG 配置 + 平台索引操作
   getRagConfig: () => apiClient.get('/api/admin/rag/config'),
   updateRagConfig: (payload) => apiClient.put('/api/admin/rag/config', payload),
-  getQdrantStatus: () => apiClient.get('/api/admin/rag/qdrant/status'),
-  getQdrantPoints: (params) => apiClient.get('/api/admin/rag/qdrant/points', { params }),
-  getQdrantPoint: (id) => apiClient.get(`/api/admin/rag/qdrant/points/${encodeURIComponent(id)}`),
-  deleteQdrantPoint: (id) => apiClient.delete(`/api/admin/rag/qdrant/points/${encodeURIComponent(id)}`),
-  addQdrantPoints: (listingIds) => apiClient.post('/api/admin/rag/qdrant/points/batch', { listingIds }),
-  searchQdrant: (payload) => apiClient.post('/api/admin/rag/qdrant/search', payload),
   indexListings: (payload) => apiClient.post('/api/admin/rag/qdrant/index-listings', payload),
+
+  // 向量库（platform / userImport 统一接口，store 参数后端路由）
+  getQdrantStatus: (store = 'platform') => apiClient.get(`/api/admin/vector-stores/${store}/status`),
+  getQdrantPoints: (store, params) => apiClient.get(`/api/admin/vector-stores/${store}/points`, { params }),
+  getQdrantPoint: (store, id) => apiClient.get(`/api/admin/vector-stores/${store}/points/${encodeURIComponent(id)}`),
+  deleteQdrantPoint: (store, id) => apiClient.delete(`/api/admin/vector-stores/${store}/points/${encodeURIComponent(id)}`),
+  addQdrantPoints: (listingIds) => apiClient.post('/api/admin/vector-stores/platform/points/batch', { listingIds }),
+  searchQdrant: (store, payload) => apiClient.post(`/api/admin/vector-stores/${store}/search`, payload),
 
   // Neo4j 图谱
   getNeo4jConfig: () => apiClient.get('/api/admin/graph/neo4j/config'),

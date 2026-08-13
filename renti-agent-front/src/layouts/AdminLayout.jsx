@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react'
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 
-import { useThemePreference, THEME_STORAGE_KEY, applyTheme } from '../hooks/useTheme.js'
 import { useAdminAuthStore } from '../store/adminAuthStore.js'
 
 function NavIcon({ d }) {
@@ -11,7 +10,7 @@ function NavIcon({ d }) {
       viewBox="0 0 24 24"
       fill="none"
       stroke="currentColor"
-      strokeWidth="1.5"
+      strokeWidth="1.75"
       strokeLinecap="round"
       strokeLinejoin="round"
       aria-hidden="true"
@@ -21,7 +20,7 @@ function NavIcon({ d }) {
   )
 }
 
-/** 分组导航配置 */
+/** 分组导航配置（隐喻：数据接入=浮标 / 检索引擎=赛道 / 观测=驾驶舱 / 平台=港务） */
 const NAV_GROUPS = [
   {
     label: '概览',
@@ -40,9 +39,16 @@ const NAV_GROUPS = [
   {
     label: '检索引擎',
     items: [
+      { to: '/admin/pipeline', label: '检索链路', icon: 'M3 17l6-6 4 4 8-8m0 0h-5m5 0v5' },
       { to: '/admin/vector-store', label: '向量库 Qdrant', icon: 'M12 3l8 4.5v9L12 21l-8-4.5v-9L12 3zm0 9v9m0-9L4 7.5M12 12l8-4.5' },
       { to: '/admin/graph-store', label: '图谱 Neo4j', icon: 'M6 18a2 2 0 100-4 2 2 0 000 4zm12-8a2 2 0 100-4 2 2 0 000 4zm0 10a2 2 0 100-4 2 2 0 000 4zM7.5 14.5l9-6m-9 7l9 2' },
-      { to: '/admin/rag-config', label: 'RAG 配置', icon: 'M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065zM15 12a3 3 0 11-6 0 3 3 0 016 0z' },
+      { to: '/admin/rag-strategy', label: 'RAG 策略', icon: 'M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065zM15 12a3 3 0 11-6 0 3 3 0 016 0z' },
+    ],
+  },
+  {
+    label: '接口提供商',
+    items: [
+      { to: '/admin/providers', label: '接口提供商', icon: 'M4 21v-7m0-4V3m8 18v-9m0-4V3m8 18v-5m0-4V3M1 14h6m2-6h6m2 8h6' },
     ],
   },
   {
@@ -58,8 +64,7 @@ const NAV_GROUPS = [
     items: [
       { to: '/admin/users', label: '用户管理', icon: 'M16 19v-1a4 4 0 00-4-4H7a4 4 0 00-4 4v1m18 0v-1a4 4 0 00-3-3.87M13 7a3 3 0 11-6 0 3 3 0 016 0zm3-2.87a3 3 0 010 5.74' },
       { to: '/admin/notifications', label: '公告通知', icon: 'M15 17H9m6 0h4l-1.4-2.33a2 2 0 01-.3-1.07V11a5.3 5.3 0 10-10.6 0v2.6a2 2 0 01-.3 1.07L5 17h4m6 0a3 3 0 11-6 0' },
-      { to: '/admin/integrations', label: '集成配置', icon: 'M10.5 6h9.75M10.5 6a1.5 1.5 0 11-3 0m3 0a1.5 1.5 0 10-3 0M3.75 6H7.5m3 12h9.75m-9.75 0a1.5 1.5 0 01-3 0m3 0a1.5 1.5 0 00-3 0m-3.75 0H7.5m9-6h3.75m-3.75 0a1.5 1.5 0 01-3 0m3 0a1.5 1.5 0 00-3 0m-9.75 0h9.75' },
-      { to: '/admin/map-providers', label: '地图提供商', icon: 'M9 6.75V15m6-6v8.25m.503 3.498l4.875-2.437c.381-.19.622-.58.622-1.006V4.82c0-.836-.88-1.38-1.628-1.006l-3.869 1.934c-.317.159-.69.159-1.006 0L9.503 3.252a1.125 1.125 0 00-1.006 0L3.622 5.689C3.24 5.88 3 6.27 3 6.695V19.18c0 .836.88 1.38 1.628 1.006l3.869-1.934c.317-.159.69-.159 1.006 0l4.994 2.497c.317.158.69.158 1.006 0z' },
+      { to: '/admin/platform-config', label: '平台配置', icon: 'M12 15a3 3 0 100-6 3 3 0 000 6zm7.4-3a7.4 7.4 0 00-.1-1.2l2-1.6-2-3.4-2.4 1a7.4 7.4 0 00-2-1.2L14.5 2h-5l-.4 2.6a7.4 7.4 0 00-2 1.2l-2.4-1-2 3.4 2 1.6a7.4 7.4 0 000 2.4l-2 1.6 2 3.4 2.4-1a7.4 7.4 0 002 1.2l.4 2.6h5l.4-2.6a7.4 7.4 0 002-1.2l2.4 1 2-3.4-2-1.6a7.4 7.4 0 00.1-1.2z' },
       { to: '/admin/settings', label: '账号与安全', icon: 'M19 11H5a1 1 0 00-1 1v8a1 1 0 001 1h14a1 1 0 001-1v-8a1 1 0 00-1-1zM7 11V7a5 5 0 0110 0v4' },
     ],
   },
@@ -75,7 +80,6 @@ function SidebarContent({ onNavigate }) {
   const admin = useAdminAuthStore((state) => state.admin)
   const logout = useAdminAuthStore((state) => state.logout)
   const navigate = useNavigate()
-  const { isDark } = useThemePreference()
 
   const handleLogout = async () => {
     await logout()
@@ -84,20 +88,19 @@ function SidebarContent({ onNavigate }) {
 
   return (
     <div className="flex h-full flex-col">
+      {/* Logo：棋盘格检棋旗 + Anton 字标 */}
       <div className="flex items-center gap-2.5 px-5 py-5">
-        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-brand-gradient text-sm font-bold text-white shadow-glow">
-          R
-        </span>
+        <span className="cel-ink flex h-9 w-9 shrink-0 items-center justify-center bg-mid font-display text-lg leading-none text-foam shadow-ink" aria-hidden="true">R</span>
         <div className="min-w-0">
-          <p className={['font-display text-sm font-semibold', isDark ? 'text-white' : 'text-ink-900'].join(' ')}>Renti Agent</p>
-          <p className="font-mono text-[11px] uppercase tracking-wider text-ink-400">Admin Console</p>
+          <p className="font-display text-base uppercase leading-none tracking-wide text-foam">Renti</p>
+          <p className="font-mono text-[10px] uppercase tracking-widest text-track">Admin Console</p>
         </div>
       </div>
 
       <nav className="flex-1 overflow-y-auto px-3 pb-4 scrollbar-thin" aria-label="管理导航">
         {NAV_GROUPS.map((group) => (
-          <div key={group.label} className="mt-4 first:mt-1">
-            <p className="px-2 pb-1.5 text-[11px] font-semibold uppercase tracking-wider text-ink-500">
+          <div key={group.label} className="mt-5 first:mt-1">
+            <p className="px-2 pb-1.5 font-mono text-[11px] font-semibold uppercase tracking-widest text-crest/70">
               {group.label}
             </p>
             <ul className="space-y-0.5">
@@ -109,20 +112,21 @@ function SidebarContent({ onNavigate }) {
                     onClick={onNavigate}
                     className={({ isActive }) =>
                       [
-                        // CCR 的活动态是一张浮起的白卡片，而不是着色底 + 左侧色条
-                        'flex h-9 items-center gap-2.5 rounded-lg px-2.5 text-xs transition-colors',
-                        isActive
-                          ? isDark
-                            ? 'bg-white/[0.08] font-medium text-white shadow-card'
-                            : 'bg-surface font-medium text-ink-900 shadow-card'
-                          : isDark
-                            ? 'text-ink-500 hover:bg-white/[0.05] hover:text-white'
-                            : 'text-ink-600 hover:bg-ink-100 hover:text-ink-900',
+                        // 激活项 = 左侧赛道绿竖线 + 浪尖青文字 + 淡蓝底
+                        'relative flex h-10 items-center gap-2.5 px-2.5 text-[13px] transition-colors',
+                        isActive ? 'bg-abyss/50 font-medium text-crest' : 'text-crest/60 hover:bg-abyss/30 hover:text-foam',
                       ].join(' ')
                     }
                   >
-                    <NavIcon d={item.icon} />
-                    <span>{item.label}</span>
+                    {({ isActive }) => (
+                      <>
+                        {isActive && (
+                          <span className="absolute left-0 top-1/2 h-6 w-1.5 -translate-y-1/2 bg-track" aria-hidden="true" />
+                        )}
+                        <NavIcon d={item.icon} />
+                        <span>{item.label}</span>
+                      </>
+                    )}
                   </NavLink>
                 </li>
               ))}
@@ -131,21 +135,18 @@ function SidebarContent({ onNavigate }) {
         ))}
       </nav>
 
-      <div className={['border-t px-4 py-4', isDark ? 'border-white/[0.08]' : 'border-ink-100'].join(' ')}>
+      <div className="border-t-2 border-abyss px-4 py-4">
         <div className="flex items-center justify-between gap-2">
           <div className="min-w-0">
-            <p className={['truncate text-sm font-medium', isDark ? 'text-white' : 'text-ink-900'].join(' ')}>
+            <p className="truncate text-sm font-medium text-foam">
               {admin?.username ?? admin?.displayName ?? admin?.email ?? '管理员'}
             </p>
-            <p className="text-[11px] text-ink-400">已登录</p>
+            <p className="text-[11px] text-crest/60">已登录</p>
           </div>
           <button
             type="button"
             onClick={handleLogout}
-            className={[
-              'shrink-0 rounded-full px-3 py-1.5 text-xs text-ink-500 ring-1 ring-inset transition',
-              isDark ? 'ring-white/15 hover:bg-white/10 hover:text-white' : 'ring-ink-200 hover:bg-ink-100 hover:text-ink-900',
-            ].join(' ')}
+            className="cel-ink shrink-0 bg-abyss px-3 py-1.5 text-xs text-foam transition hover:bg-mid"
           >
             退出
           </button>
@@ -156,110 +157,71 @@ function SidebarContent({ onNavigate }) {
 }
 
 /**
- * 管理后台骨架：左侧 240px 深色固定侧边栏 + 右侧内容区（顶部面包屑条）。
- * 移动端侧边栏折叠为抽屉。
+ * 管理后台骨架：左侧 248px 墨黑「船壳」侧边栏 + 右侧内容区。
+ * 顶栏上方一条黄昏天空带 + 太阳，下方面包屑用赛道线串联。
+ * 后台纯暗色（黄昏竞速），无亮/暗切换。
  */
 function AdminLayout() {
   const location = useLocation()
   const [drawerOpen, setDrawerOpen] = useState(false)
   const [refreshKey, setRefreshKey] = useState(0)
-  const { isDark, toggleTheme } = useThemePreference()
 
   const pageTitle = TITLES[location.pathname] ?? '控制台总览'
-  const themeLabel = isDark ? '切换到亮色主题' : '切换到暗色主题'
 
   useEffect(() => {
     setDrawerOpen(false)
   }, [location.pathname])
 
-  // 管理后台首次进入默认商业浅色；用户显式选择过主题后尊重选择
-  useEffect(() => {
-    if (typeof window !== 'undefined' && window.localStorage.getItem(THEME_STORAGE_KEY) == null) {
-      applyTheme('light')
-    }
-  }, [])
-
   return (
-    <div data-ui="admin" className="flex min-h-screen bg-ink-50">
-      {/* 桌面侧边栏：CCR 观感——比页面底稍深、无右描边，靠色差分隔 */}
-      <aside className="fixed inset-y-0 left-0 z-30 hidden w-[248px] bg-surface-deep lg:block">
+    <div data-ui="admin" className="flex min-h-screen bg-hull">
+      {/* 桌面侧边栏：墨黑船壳 + 深海蓝描边分隔 */}
+      <aside className="fixed inset-y-0 left-0 z-30 hidden w-[248px] border-r-2 border-abyss bg-hull lg:block">
         <SidebarContent />
       </aside>
 
       {/* 移动端抽屉 */}
       {drawerOpen && (
         <div className="fixed inset-0 z-40 lg:hidden" role="dialog" aria-modal="true" aria-label="管理导航">
-          <div className="absolute inset-0 bg-black/70 backdrop-blur-sm animate-fade-in" onClick={() => setDrawerOpen(false)} />
-          <aside className="absolute inset-y-0 left-0 w-[248px] bg-surface-deep shadow-float">
+          <div className="absolute inset-0 bg-black/70" onClick={() => setDrawerOpen(false)} />
+          <aside className="absolute inset-y-0 left-0 w-[248px] border-r-2 border-abyss bg-hull">
             <SidebarContent onNavigate={() => setDrawerOpen(false)} />
           </aside>
         </div>
       )}
 
       <div className="flex min-w-0 flex-1 flex-col lg:pl-[248px]">
-        {/* 顶栏：与内容区同底，仅靠发丝描边分隔 */}
-        <header
-          className={[
-            'sticky top-0 z-20 flex h-12 items-center justify-between gap-3 border-b px-4 backdrop-blur-xl sm:px-6',
-            isDark ? 'border-white/[0.06] bg-ink-50/80' : 'border-ink-200/70 bg-ink-50/85',
-          ].join(' ')}
-        >
-          <div className="flex items-center gap-2 text-xs">
-            <button
-              type="button"
-              onClick={() => setDrawerOpen(true)}
-              aria-label="打开导航"
-              className="rounded-lg p-1.5 text-ink-500 hover:bg-ink-100 lg:hidden"
-            >
-              <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden="true">
-                <path d="M4 6h16M4 12h16M4 18h16" />
-              </svg>
-            </button>
-            <span className="hidden text-ink-400 sm:inline">管理后台</span>
-            <span className="hidden text-ink-300 sm:inline">/</span>
-            <span className="font-medium text-ink-900">{pageTitle}</span>
-          </div>
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={(event) => toggleTheme(event.clientX, event.clientY)}
-              aria-label={themeLabel}
-              title={themeLabel}
-              className={[
-                'inline-flex h-7 w-7 items-center justify-center rounded-lg text-ink-500 ring-[length:var(--hairline)] ring-inset transition',
-                'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-400',
-                isDark
-                  ? 'ring-white/10 hover:bg-white/[0.06] hover:text-white'
-                  : 'bg-surface ring-ink-200 hover:bg-ink-100 hover:text-ink-900',
-              ].join(' ')}
-            >
-              {isDark ? (
-                <svg className="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                  <circle cx="12" cy="12" r="4.5" />
-                  <path d="M12 2.75v2M12 19.25v2M4.42 4.42l1.42 1.42M18.16 18.16l1.42 1.42M2.75 12h2M19.25 12h2M4.42 19.58l1.42-1.42M18.16 5.84l1.42-1.42" />
+        {/* 顶栏：天空带 + 太阳 / 面包屑赛道 */}
+        <header className="sticky top-0 z-20">
+          <div className="flex h-12 items-center justify-between gap-3 border-b-2 border-abyss bg-hull px-4 sm:px-6">
+            <div className="flex items-center gap-2 text-xs">
+              <button
+                type="button"
+                onClick={() => setDrawerOpen(true)}
+                aria-label="打开导航"
+                className="cel-ink bg-abyss p-1.5 text-foam hover:bg-mid lg:hidden"
+              >
+                <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" aria-hidden="true">
+                  <path d="M4 6h16M4 12h16M4 18h16" />
                 </svg>
-              ) : (
-                <svg className="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                  <path d="M20.25 14.2A8.25 8.25 0 0 1 9.8 3.75 8.25 8.25 0 1 0 20.25 14.2Z" />
+              </button>
+              {/* 面包屑赛道线 */}
+              <span className="hidden text-crest/60 sm:inline">管理后台</span>
+              <span className="hidden h-0.5 w-5 bg-track sm:inline" aria-hidden="true" />
+              <span className="font-medium text-foam">{pageTitle}</span>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setRefreshKey((key) => key + 1)}
+                aria-label="刷新当前页数据"
+                className="cel-ink flex items-center gap-1.5 bg-abyss px-2.5 py-1.5 text-xs text-foam transition hover:bg-mid"
+              >
+                <svg className="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M4 4v6h6M20 20v-6h-6M20 9a8 8 0 00-14.5-3M4 15a8 8 0 0014.5 3" />
                 </svg>
-              )}
-            </button>
-            <button
-              type="button"
-              onClick={() => setRefreshKey((key) => key + 1)}
-              aria-label="刷新当前页数据"
-              className={[
-                'flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs text-ink-500 ring-[length:var(--hairline)] ring-inset transition',
-                isDark
-                  ? 'ring-white/10 hover:bg-white/[0.06] hover:text-white'
-                  : 'bg-surface ring-ink-200 hover:bg-ink-100 hover:text-ink-900',
-              ].join(' ')}
-            >
-              <svg className="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                <path d="M4 4v6h6M20 20v-6h-6M20 9a8 8 0 00-14.5-3M4 15a8 8 0 0014.5 3" />
-              </svg>
-              刷新
-            </button>
+                刷新
+              </button>
+            </div>
           </div>
         </header>
 

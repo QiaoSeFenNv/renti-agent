@@ -12,14 +12,14 @@ import { useState } from 'react'
  * @param {(checked: boolean) => void} [props.onClearChange]
  */
 function SecretField({ label, value, onChange, configured, clearChecked, onClearChange, placeholder }) {
-  const [visible, setVisible] = useState(true)
+  const [visible, setVisible] = useState(false)
 
   return (
     <div>
       <div className="mb-1.5 flex items-center justify-between">
         <span className="block text-sm font-medium text-ink-700">{label}</span>
         {configured !== undefined && (
-          <span className={['text-xs', configured ? 'text-emerald-700' : 'text-ink-400'].join(' ')}>
+          <span className={['text-xs', configured ? 'text-track' : 'text-ink-400'].join(' ')}>
             {configured ? '已配置' : '未配置'}
           </span>
         )}
@@ -27,7 +27,7 @@ function SecretField({ label, value, onChange, configured, clearChecked, onClear
       <div className="relative">
         <input
           type={visible ? 'text' : 'password'}
-          className="h-11 w-full rounded-xl border-0 bg-black/30 px-3.5 pr-16 font-mono text-sm text-ink-900 ring-1 ring-inset ring-white/10 transition placeholder:font-sans placeholder:text-ink-300 focus:bg-black/45 focus:ring-2 focus:ring-brand-500/80"
+          className="h-11 w-full border-2 border-abyss bg-hull px-3.5 pr-16 font-mono text-sm text-ink-900 transition placeholder:font-sans placeholder:text-ink-400 focus:border-track focus:shadow-fresnel"
           placeholder={placeholder ?? '留空保留已保存的密钥'}
           value={value}
           onChange={(event) => onChange(event.target.value)}
@@ -47,7 +47,7 @@ function SecretField({ label, value, onChange, configured, clearChecked, onClear
         <label className="mt-1.5 flex items-center gap-2 text-xs text-ink-500">
           <input
             type="checkbox"
-            className="h-3.5 w-3.5 rounded accent-rose-500"
+            className="h-3.5 w-3.5 accent-coral"
             checked={Boolean(clearChecked)}
             onChange={(event) => {
               if (event.target.checked) onChange('')

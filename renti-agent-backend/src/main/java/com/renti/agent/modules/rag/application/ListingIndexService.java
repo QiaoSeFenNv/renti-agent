@@ -209,6 +209,10 @@ public class ListingIndexService {
             body.put("collection", qdrantClient.collectionName());
             body.put("points", points);
             body.put("nextPageOffset", result.get("next_page_offset"));
+            int effectiveLimit = bounded(limit, 20, 1, 100);
+            long total = qdrantClient.countPoints(filters);
+            body.put("total", total);
+            body.put("totalPages", (int) Math.ceil((double) total / effectiveLimit));
             body.put("summary", "已读取 Qdrant 向量点 %d 条。".formatted(points.size()));
             return body;
         } catch (Exception exception) {
@@ -626,8 +630,8 @@ public class ListingIndexService {
         return value;
     }
 
-    /** 对齐旧 _vector_params_from_collection_info（含 named vectors 兼容） */
-    private Map<String, Object> vectorParams(Map<String, Object> info) {
+    /** 对齐旧 _vector_params_from_collection_info（含 named vectors 兼容）；包内可见供统一向量库服务复用 */
+    static Map<String, Object> vectorParams(Map<String, Object> info) {
         var config = asMap(info.get("config"));
         var params = asMap(config.get("params"));
         var vectors = asMap(params.get("vectors"));

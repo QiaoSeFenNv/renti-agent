@@ -1,5 +1,6 @@
 /**
  * 内联提示条：错误红条（可带重试）与成功绿条（配合 useFlash 使用）。
+ * 硬边纯色填充 + 墨线描边，方角。
  */
 
 export function ErrorBar({ error, onRetry, className = '' }) {
@@ -8,7 +9,7 @@ export function ErrorBar({ error, onRetry, className = '' }) {
   return (
     <div
       className={[
-        'flex items-center justify-between gap-3 rounded-xl bg-rose-50 px-4 py-2.5 text-sm text-rose-700 ring-1 ring-inset ring-rose-200',
+        'cel-ink flex items-center justify-between gap-3 bg-coral px-4 py-2.5 text-sm text-foam',
         className,
       ].join(' ')}
       role="alert"
@@ -18,7 +19,7 @@ export function ErrorBar({ error, onRetry, className = '' }) {
         <button
           type="button"
           onClick={onRetry}
-          className="shrink-0 rounded-full bg-rose-500/10 px-3 py-1 text-xs font-medium text-rose-700 ring-1 ring-inset ring-rose-200 transition hover:bg-rose-500/20"
+          className="cel-ink shrink-0 bg-hull/20 px-3 py-1 text-xs font-medium text-foam transition hover:bg-hull/40"
         >
           重试
         </button>
@@ -32,7 +33,7 @@ export function SuccessBar({ message, className = '' }) {
   return (
     <div
       className={[
-        'animate-fade-in rounded-xl bg-emerald-50 px-4 py-2.5 text-sm text-emerald-700 ring-1 ring-inset ring-emerald-200',
+        'animate-fade-in cel-ink bg-track px-4 py-2.5 text-sm text-hull',
         className,
       ].join(' ')}
       role="status"

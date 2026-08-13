@@ -7,7 +7,8 @@ import java.util.Map;
 
 import com.fasterxml.jackson.databind.json.JsonMapper;
 import com.renti.agent.infrastructure.client.JinaEmbeddingClient;
-import com.renti.agent.infrastructure.client.UserImportQdrantClient;
+import com.renti.agent.infrastructure.client.QdrantClient;
+import com.renti.agent.infrastructure.client.QdrantStore;
 import com.renti.agent.modules.platform.application.IntegrationSettingsService;
 import com.renti.agent.modules.platform.application.IntegrationSettingsService.UserImportSettings;
 import lombok.RequiredArgsConstructor;
@@ -36,7 +37,7 @@ public class UserImportedListingSearchService {
             """;
 
     private final JinaEmbeddingClient jinaEmbeddingClient;
-    private final UserImportQdrantClient userImportQdrantClient;
+    private final QdrantClient qdrantClient;
     private final IntegrationSettingsService settings;
     private final com.renti.agent.modules.rag.application.VectorSearchService vectorSearchService;
     private final com.renti.agent.modules.rag.application.RagConfigService ragConfigService;
@@ -44,9 +45,12 @@ public class UserImportedListingSearchService {
 
     /** 语义检索该用户的导入房源：复用平台同款 MQE/HyDE 查询扩展，仅数据源换成独立库 + ownerUserId 过滤 */
     public Map<String, Object> search(Long userId, String text, String city, Integer limit) {
-        var cfg = userImportQdrantClient.config();
+        var cfg = settings.userImport();
         if (!cfg.configured()) {
             return error("not_configured", "用户导入 Qdrant 未配置。");
+        }
+        if (userId == null || userId <= 0) {
+            return error("owner_required", "用户导入房源检索需指定 ownerUserId。");
         }
         var cleanText = String.join(" ", (text == null ? "" : text).strip().split("\\s+"));
         if (cleanText.isEmpty()) {
@@ -64,7 +68,12 @@ public class UserImportedListingSearchService {
                 if (vector == null || vector.isEmpty()) {
                     continue;
                 }
-                var hits = userImportQdrantClient.search(userId, city, vector, resultLimit * 3);
+                var filters = new LinkedHashMap<String, Object>();
+                filters.put("ownerUserId", userId);
+                if (city != null && !city.isBlank()) {
+                    filters.put("city", city);
+                }
+                var hits = qdrantClient.search(QdrantStore.USER_IMPORT, vector, resultLimit * 3, filters);
                 for (var hit : hits) {
                     var payload = asMap(hit.get("payload"));
                     var listingId = String.valueOf(payload.getOrDefault("listingId", "")).strip();
@@ -119,7 +128,7 @@ public class UserImportedListingSearchService {
 
     /** 独立 Neo4j 关系上下文（同小区/同商圈），经中继查询；失败降级空 */
     public List<Map<String, Object>> graphContext(Long userId, List<String> listingIds) {
-        var cfg = userImportQdrantClient.config();
+        var cfg = settings.userImport();
         return graphContext(cfg, userId, listingIds);
     }
 

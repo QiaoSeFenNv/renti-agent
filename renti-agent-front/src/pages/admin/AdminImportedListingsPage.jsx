@@ -42,8 +42,8 @@ function AdminImportedListingsPage() {
   return (
     <div className="space-y-4 animate-fade-up">
       <div>
-        <h1 className="text-xl font-semibold text-ink-900">用户导入房源</h1>
-        <p className="mt-1 text-sm text-ink-400">全量用户导入的房源记录、索引状态与手动重试</p>
+        <h1 className="font-display text-xl uppercase tracking-wide">用户导入房源</h1>
+        <p className="mt-1 text-sm text-crest/70">用户导入房源记录、索引状态与手动重试</p>
       </div>
 
       <SuccessBar message={flash} />

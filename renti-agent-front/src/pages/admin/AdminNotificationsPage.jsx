@@ -222,7 +222,7 @@ function AdminNotificationsPage() {
     <div className="space-y-4 animate-fade-up">
       <div className="flex items-end justify-between gap-3">
         <div>
-          <h1 className="text-xl font-semibold text-ink-900">公告通知</h1>
+          <h1 className="font-display text-xl uppercase tracking-wide">公告通知</h1>
           <p className="mt-1 text-sm text-ink-400">面向全部用户的站内公告管理</p>
         </div>
         <Button size="sm" onClick={() => setEditing(EMPTY_FORM)}>

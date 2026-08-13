@@ -409,8 +409,8 @@ function AdminListingsPage() {
   return (
     <div className="space-y-4 animate-fade-up">
       <div>
-        <h1 className="text-xl font-semibold text-ink-900">房源管理</h1>
-        <p className="mt-1 text-sm text-ink-400">已发布房源的检索、编辑与上下架</p>
+        <h1 className="font-display text-xl uppercase tracking-wide">房源管理</h1>
+        <p className="mt-1 text-sm text-crest/70">已发布房源的检索、编辑与上下架</p>
       </div>
 
       <FilterBar

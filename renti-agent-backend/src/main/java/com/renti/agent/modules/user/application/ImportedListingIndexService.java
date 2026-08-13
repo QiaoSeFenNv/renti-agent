@@ -11,7 +11,8 @@ import java.util.concurrent.Executors;
 
 import com.renti.agent.infrastructure.client.JinaEmbeddingClient;
 import com.renti.agent.infrastructure.client.Neo4jHttpClient;
-import com.renti.agent.infrastructure.client.UserImportQdrantClient;
+import com.renti.agent.infrastructure.client.QdrantClient;
+import com.renti.agent.infrastructure.client.QdrantStore;
 import com.renti.agent.infrastructure.persistence.entity.ImportedListingEntity;
 import com.renti.agent.infrastructure.persistence.repository.ImportedListingRepository;
 import com.renti.agent.modules.listing.application.ImportedListingMapper;
@@ -94,7 +95,7 @@ public class ImportedListingIndexService {
     private final ImportedListingRepository importedListingRepository;
     private final ImportedListingMapper importedListingMapper;
     private final JinaEmbeddingClient jinaEmbeddingClient;
-    private final UserImportQdrantClient userImportQdrantClient;
+    private final QdrantClient qdrantClient;
     private final Neo4jHttpClient neo4jHttpClient;
     private final IntegrationSettingsService settings;
 
@@ -164,7 +165,7 @@ public class ImportedListingIndexService {
     /** 同步执行（后台重试用）：Qdrant + Neo4j 并行写入，任一失败回滚另一侧；成功返回 true */
     @Transactional
     public boolean index(ImportedListingEntity entity) {
-        var cfg = userImportQdrantClient.config();
+        var cfg = settings.userImport();
         if (!cfg.configured()) {
             entity.setIndexStatus("failed");
             entity.setIndexError("用户导入 Qdrant 未配置。");
@@ -178,7 +179,7 @@ public class ImportedListingIndexService {
         if (vector == null || vector.isEmpty()) {
             throw new IllegalStateException("嵌入失败：未返回向量");
         }
-        userImportQdrantClient.ensureCollection();
+        qdrantClient.ensureCollection(QdrantStore.USER_IMPORT, 1024);
 
         var pointId = pointId(entity.getUserId(), entity.getListingId());
         var point = buildPoint(entity, vector, text, pointId);
@@ -186,7 +187,7 @@ public class ImportedListingIndexService {
 
         // Qdrant 与 Neo4j 并行写入；任一失败回滚另一侧，保证双写原子
         var qdrantFuture = CompletableFuture.runAsync(
-                () -> userImportQdrantClient.upsertPoints(List.of(point)), PARALLEL_POOL);
+                () -> qdrantClient.upsertPoints(QdrantStore.USER_IMPORT, List.of(point)), PARALLEL_POOL);
         var neo4jFuture = CompletableFuture.runAsync(
                 () -> executeNeo4j(cfg, UPSERT_USER_IMPORT_CYPHER, Map.of("rows", List.of(row))),
                 PARALLEL_POOL);
@@ -211,10 +212,10 @@ public class ImportedListingIndexService {
     /** 删除导入房源时同步清理独立 Qdrant 点与 Neo4j 节点 */
     @Transactional
     public void removeIndex(Long userId, String city, String listingId) {
-        var cfg = userImportQdrantClient.config();
+        var cfg = settings.userImport();
         if (cfg.configured()) {
             try {
-                userImportQdrantClient.deletePoint(pointId(userId, listingId));
+                qdrantClient.deletePoint(QdrantStore.USER_IMPORT, pointId(userId, listingId));
             } catch (Exception exception) {
                 log.warn("删除导入房源向量失败（忽略）userId={} listingId={}: {}", userId, listingId, exception.getMessage());
             }
@@ -233,7 +234,7 @@ public class ImportedListingIndexService {
                           CompletableFuture<Void> qdrantFuture, CompletableFuture<Void> neo4jFuture) {
         if (!qdrantFuture.isCompletedExceptionally()) {
             try {
-                userImportQdrantClient.deletePoint(pointId);
+                qdrantClient.deletePoint(QdrantStore.USER_IMPORT, pointId);
                 log.warn("回滚：已删除 Qdrant 点 {}", pointId);
             } catch (Exception exception) {
                 log.warn("回滚 Qdrant 点失败（忽略）：{}", exception.getMessage());
@@ -241,7 +242,7 @@ public class ImportedListingIndexService {
         }
         if (!neo4jFuture.isCompletedExceptionally()) {
             try {
-                var cfg = userImportQdrantClient.config();
+                var cfg = settings.userImport();
                 executeNeo4j(cfg, DELETE_USER_IMPORT_CYPHER, Map.of("id", listingId, "ownerUserId", userId));
                 log.warn("回滚：已删除 Neo4j 节点 {} (owner={})", listingId, userId);
             } catch (Exception exception) {

@@ -21,9 +21,9 @@ function FilterBar({ onSubmit, children, className = '' }) {
 export function FilterInput({ label, className = 'w-44', ...rest }) {
   return (
     <label className={['block', className].join(' ')}>
-      <span className="mb-1 block text-xs font-medium text-ink-500">{label}</span>
+      <span className="mb-1 block text-xs font-medium text-foam">{label}</span>
       <input
-        className="h-9 w-full rounded-xl border-0 bg-surface px-3 text-sm text-ink-900 ring-1 ring-inset ring-ink-200/70 transition placeholder:text-ink-300 focus:bg-surface focus:ring-2 focus:ring-brand-500/70"
+        className="h-9 w-full rounded-[var(--radius-field)] border-2 border-abyss bg-hull px-3 text-sm text-ink-900 transition placeholder:text-ink-300 focus:border-track focus:shadow-fresnel"
         {...rest}
       />
     </label>
@@ -34,13 +34,12 @@ export function FilterInput({ label, className = 'w-44', ...rest }) {
 export function FilterSelect({ label, className = 'w-40', children, ...rest }) {
   return (
     <label className={['block', className].join(' ')}>
-      <span className="mb-1 block text-xs font-medium text-ink-500">{label}</span>
+      <span className="mb-1 block text-xs font-medium text-foam">{label}</span>
       <span className="relative block">
         <select
           className={[
-            'h-9 w-full cursor-pointer appearance-none truncate rounded-xl border-0 bg-surface pl-3 pr-8 text-sm text-ink-900',
-            'ring-1 ring-inset ring-ink-200/70 transition hover:ring-ink-300/80',
-            'focus:bg-surface focus:ring-2 focus:ring-brand-500/70',
+            'h-9 w-full cursor-pointer appearance-none truncate rounded-[var(--radius-field)] border-2 border-abyss bg-hull pl-3 pr-8 text-sm text-ink-900',
+            'transition hover:border-mid focus:border-track focus:shadow-fresnel',
           ].join(' ')}
           {...rest}
         >
