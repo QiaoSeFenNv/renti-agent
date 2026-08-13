@@ -52,10 +52,5 @@ renti-agent-backend/scripts/.wellcee-cursor.json
 renti-agent-front/shots/
 renti-agent-front/review.js
 
-# Tools
-.tools/m2/
-
-# 采集器开发残留图片（未被任何代码引用）
-.tools/ziroom-common-*.png
-.tools/ziroom-placeholder.png
-.tools/ziroom-vr.gif
+# Tools（本地工具链 Maven / 采集器残留图片，均可重建，不入库）
+.tools/
