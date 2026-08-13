@@ -48,5 +48,14 @@ temp/
 # 采集器续跑游标（记录已扫过的房源，可重建）
 renti-agent-backend/scripts/.wellcee-cursor.json
 
+# 前端 UI 检查/评审产物（run-ui-check.cjs 截图输出，可重建）
+renti-agent-front/shots/
+renti-agent-front/review.js
+
 # Tools
 .tools/m2/
+
+# 采集器开发残留图片（未被任何代码引用）
+.tools/ziroom-common-*.png
+.tools/ziroom-placeholder.png
+.tools/ziroom-vr.gif
