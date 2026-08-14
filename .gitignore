@@ -54,3 +54,8 @@ renti-agent-front/review.js
 
 # Tools（本地工具链 Maven / 采集器残留图片，均可重建，不入库）
 .tools/
+
+# 开发/评审截图（不上库）
+*.jpg
+*.png
+*.jpeg
