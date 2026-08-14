@@ -614,6 +614,22 @@ html.vt-switching *::after {
     background-color: rgb(var(--color-surface));
   }
 
+  /* 表单输入底：默认深色船壳（后台赛璐璐）；前台亮色主题下改白色，避免黑底输入框看不清 */
+  .field-surface {
+    background-color: #0B1021;
+    color: #EEF4FF;
+  }
+  .field-surface::placeholder {
+    color: rgb(190 199 219 / 0.55);
+  }
+  html[data-theme='light'] .field-surface {
+    background-color: rgb(var(--color-surface));
+    color: rgb(var(--color-ink-900));
+  }
+  html[data-theme='light'] .field-surface::placeholder {
+    color: rgb(var(--color-ink-400));
+  }
+
   .map-listing-marker {
     background: rgb(255 255 255 / 0.94);
     color: #162033;

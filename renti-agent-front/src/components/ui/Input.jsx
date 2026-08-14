@@ -24,7 +24,7 @@ export function TextField({
       <input
         id={id}
         className={[
-          'h-[var(--field-h)] w-full rounded-[var(--radius-field)] border-2 bg-hull px-3 text-[length:var(--field-fs)] text-ink-900 transition duration-75',
+          'field-surface h-[var(--field-h)] w-full rounded-[var(--radius-field)] border-2 px-3 text-[length:var(--field-fs)] transition duration-75',
           'placeholder:text-ink-400 focus:shadow-fresnel',
           error ? 'border-coral focus:border-coral' : 'border-abyss focus:border-track',
           inputClassName,
@@ -77,7 +77,7 @@ export function SelectField({ label, error, className = '', id: idProp, children
         <select
           id={id}
           className={[
-            'h-[var(--field-h)] w-full cursor-pointer appearance-none truncate rounded-[var(--radius-field)] border-2 bg-hull pl-3 pr-9 text-[length:var(--field-fs)] text-ink-900',
+            'field-surface h-[var(--field-h)] w-full cursor-pointer appearance-none truncate rounded-[var(--radius-field)] border-2 pl-3 pr-9 text-[length:var(--field-fs)]',
             'transition duration-75 focus:shadow-fresnel',
             error ? 'border-coral' : 'border-abyss hover:border-crest focus:border-track',
           ].join(' ')}
