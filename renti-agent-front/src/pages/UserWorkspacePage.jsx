@@ -104,14 +104,14 @@ function FavoritesTab() {
             [listing.district, listing.business_area, listing.community].filter(Boolean).join(' · ')
           return (
             <li key={item.listingId}>
-              <Card hover className="flex h-full flex-col overflow-hidden">
+              <Card className="cel-ink flex h-full flex-col overflow-hidden rounded-lg bg-surface shadow-ink">
                 <button
                   type="button"
                   className="text-left"
                   onClick={() => navigate(`/property/${encodeURIComponent(item.listingId)}`, { state: { from: 'user-workspace' } })}
                   aria-label={`查看房源详情：${listing.title || item.listingId}`}
                 >
-                  <div className="h-36 w-full bg-ink-100">
+                  <div className="h-36 w-full border-b-2 border-abyss bg-ink-100">
                     {image ? (
                       <img
                         src={image}
@@ -133,7 +133,7 @@ function FavoritesTab() {
                     {price && <p className="mt-1.5 font-mono text-sm font-semibold text-brand-300">{price}</p>}
                   </div>
                 </button>
-                <div className="mt-auto flex items-center justify-between px-4 pb-3 pt-2">
+                <div className="cel-chat-bullet mt-auto flex items-center justify-between border-t-2 border-abyss px-4 pb-3 pt-2.5">
                   <span className="text-xs text-ink-400">收藏于 {formatTime(item.createdAt)}</span>
                   <Button
                     variant="ghost"
@@ -615,7 +615,7 @@ function ImportsTab() {
           }
           actions={
             <div
-              className="inline-flex shrink-0 rounded-full bg-black/30 p-0.5 ring-1 ring-inset ring-white/[0.06]"
+              className="inline-flex gap-1 rounded-lg bg-surface p-1"
               role="group"
               aria-label="导入方式"
             >
@@ -632,10 +632,8 @@ function ImportsTab() {
                   }}
                   aria-pressed={importMode === option.value}
                   className={[
-                    'rounded-full px-3 py-1 text-xs font-medium transition',
-                    importMode === option.value
-                      ? 'bg-white/[0.12] text-white shadow-sm'
-                      : 'text-ink-500 hover:text-ink-800',
+                    'cel-chip rounded-md px-3 py-1 text-xs font-medium transition',
+                    importMode === option.value ? 'cel-chip-active' : 'cel-chip-idle',
                   ].join(' ')}
                 >
                   {option.label}
@@ -1036,34 +1034,13 @@ function NotificationsTab() {
 
 /* ---------------- 账号设置 ---------------- */
 
-const SORT_OPTIONS = [
-  { value: 'score_desc', label: '综合评分优先' },
-  { value: 'price_asc', label: '价格从低到高' },
-]
-const MAP_STYLES = [
-  { value: 'normal', label: '标准' },
-  { value: 'light', label: '浅色' },
-]
-const ANALYSIS_FOCUS = [
-  { value: 'balanced', label: '均衡' },
-  { value: 'commute', label: '通勤优先' },
-  { value: 'price', label: '价格优先' },
-  { value: 'amenities', label: '配套优先' },
-]
-
 function SettingsTab() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [settings, setSettings] = useState(null)
-  const [modelOptions, setModelOptions] = useState([])
-  const [pageSizeOptions, setPageSizeOptions] = useState([5, 10])
-  const [llmQuota, setLlmQuota] = useState(null)
-  const [llmModelOptions, setLlmModelOptions] = useState([])
   const [saveState, setSaveState] = useState({ status: 'idle', message: '' })
-
-  const [pwd, setPwd] = useState({ currentPassword: '', newPassword: '', confirmPassword: '' })
-  const [pwdErrors, setPwdErrors] = useState({})
-  const [pwdState, setPwdState] = useState({ status: 'idle', message: '' })
+  const [llmTesting, setLlmTesting] = useState(false)
+  const [llmTestResult, setLlmTestResult] = useState(null)
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -1071,12 +1048,6 @@ function SettingsTab() {
     try {
       const data = await userService.getSettings()
       setSettings(data?.settings || {})
-      setModelOptions(Array.isArray(data?.modelOptions) ? data.modelOptions : [])
-      setLlmQuota(data?.llmQuota || null)
-      setLlmModelOptions(Array.isArray(data?.llmModelOptions) ? data.llmModelOptions : [])
-      if (Array.isArray(data?.listingPageSizeOptions) && data.listingPageSizeOptions.length > 0) {
-        setPageSizeOptions(data.listingPageSizeOptions)
-      }
     } catch (err) {
       setError(err.message || '设置加载失败')
     } finally {
@@ -1097,38 +1068,22 @@ function SettingsTab() {
     setSaveState({ status: 'loading', message: '' })
     try {
       await userService.updateSettings(settings)
-      setSaveState({ status: 'success', message: '设置已保存。' })
+      setSaveState({ status: 'success', message: '个人 LLM 配置已保存。' })
     } catch (err) {
       setSaveState({ status: 'error', message: err.message || '保存失败，请稍后重试。' })
     }
   }
 
-  const handleChangePassword = async (event) => {
-    event.preventDefault()
-    const errors = {}
-    if (!pwd.currentPassword) errors.currentPassword = '请输入当前密码'
-    if (pwd.newPassword.length < 10) {
-      errors.newPassword = '新密码至少 10 位'
-    } else if (!/[A-Za-z]/.test(pwd.newPassword) || !/\d/.test(pwd.newPassword)) {
-      errors.newPassword = '新密码需同时包含字母和数字'
-    }
-    if (pwd.confirmPassword !== pwd.newPassword) errors.confirmPassword = '两次输入的新密码不一致'
-    setPwdErrors(errors)
-    if (Object.keys(errors).length > 0) return
-
-    setPwdState({ status: 'loading', message: '' })
+  const handleTestLlm = async () => {
+    setLlmTesting(true)
+    setLlmTestResult(null)
     try {
-      const data = await userService.changePassword(pwd)
-      if (data && data.ok === false) {
-        setPwdErrors(data.fieldErrors || {})
-        setPwdState({ status: 'error', message: data.summary || '修改失败，请稍后重试。' })
-        return
-      }
-      setPwd({ currentPassword: '', newPassword: '', confirmPassword: '' })
-      setPwdState({ status: 'success', message: '密码已更新。' })
+      const data = await userService.testPersonalLlm()
+      setLlmTestResult(data)
     } catch (err) {
-      setPwdErrors(err?.payload?.fieldErrors || {})
-      setPwdState({ status: 'error', message: err.message || '修改失败，请稍后重试。' })
+      setLlmTestResult({ ok: false, summary: err.message || '测试失败' })
+    } finally {
+      setLlmTesting(false)
     }
   }
 
@@ -1146,196 +1101,12 @@ function SettingsTab() {
 
   return (
     <div className="space-y-6">
-      {/* 工作台偏好：地图与列表行为 */}
-      <Card>
-        <CardHeader title="工作台偏好" description="影响城市工作台的地图与列表默认行为。" />
+      {/* 个人 LLM 配置 */}
+      <Card className="cel-ink rounded-lg bg-surface shadow-ink">
+        <CardHeader title="个人 LLM" description="接入你自己的 LLM，AI 补全、问答、评估等将使用你所填的服务（不计平台额度）。" />
         <CardBody>
           <form onSubmit={handleSave} className="space-y-4">
-            <div className="grid gap-4 sm:grid-cols-3">
-              <SelectField
-                label="默认排序"
-                value={settings?.defaultSort ?? 'score_desc'}
-                onChange={(event) => updateField('defaultSort', event.target.value)}
-              >
-                {SORT_OPTIONS.map((option) => (
-                  <option key={option.value} value={option.value}>
-                    {option.label}
-                  </option>
-                ))}
-              </SelectField>
-              <SelectField
-                label="地图样式"
-                value={settings?.mapStyle ?? 'normal'}
-                onChange={(event) => updateField('mapStyle', event.target.value)}
-              >
-                {MAP_STYLES.map((option) => (
-                  <option key={option.value} value={option.value}>
-                    {option.label}
-                  </option>
-                ))}
-              </SelectField>
-              <SelectField
-                label="分析侧重"
-                value={settings?.analysisFocus ?? 'balanced'}
-                onChange={(event) => updateField('analysisFocus', event.target.value)}
-              >
-                {ANALYSIS_FOCUS.map((option) => (
-                  <option key={option.value} value={option.value}>
-                    {option.label}
-                  </option>
-                ))}
-              </SelectField>
-              <SelectField
-                label="每页房源数"
-                value={settings?.listingPageSize ?? 5}
-                onChange={(event) => updateField('listingPageSize', Number(event.target.value))}
-              >
-                {pageSizeOptions.map((size) => (
-                  <option key={size} value={size}>
-                    {size} 条 / 页
-                  </option>
-                ))}
-              </SelectField>
-            </div>
-
-            <div className="flex flex-wrap gap-6">
-              <label className="flex items-center gap-2 text-sm text-ink-700">
-                <input
-                  type="checkbox"
-                  checked={Boolean(settings?.autoOpenResults ?? true)}
-                  onChange={(event) => updateField('autoOpenResults', event.target.checked)}
-                  className="h-4 w-4 rounded accent-brand-500"
-                />
-                搜索后自动展开结果面板
-              </label>
-              <label className="flex items-center gap-2 text-sm text-ink-700">
-                <input
-                  type="checkbox"
-                  checked={Boolean(settings?.saveSearchHistory ?? true)}
-                  onChange={(event) => updateField('saveSearchHistory', event.target.checked)}
-                  className="h-4 w-4 rounded accent-brand-500"
-                />
-                保存搜索历史
-              </label>
-            </div>
-
-            {saveState.message && (
-              <p
-                className={[
-                  'text-sm',
-                  saveState.status === 'success' ? 'text-emerald-600' : 'text-rose-600',
-                ].join(' ')}
-                role="status"
-              >
-                {saveState.message}
-              </p>
-            )}
-
-            <div className="flex justify-end">
-              <Button type="submit" loading={saveState.status === 'loading'}>
-                保存设置
-              </Button>
-            </div>
-          </form>
-        </CardBody>
-      </Card>
-
-      {/* AI 模型：档位 + 平台模型按用途 + 个人 LLM */}
-      <Card>
-        <CardHeader title="AI 模型" description="选择平台提供的模型，或接入你自己的 LLM（不计平台额度）。" />
-        <CardBody className="space-y-5">
-          <div>
-            <h3 className="text-sm font-medium text-ink-800">模型档位</h3>
-            <p className="mt-1 text-xs leading-5 text-ink-400">
-              档位映射到不同模型：快速响应更快、深度更全面；平台模型可按用途单独覆盖。
-            </p>
-            <div className="mt-3 grid gap-3 sm:grid-cols-2">
-              <SelectField
-                label="模型档位"
-                value={settings?.modelProfile ?? 'balanced'}
-                onChange={(event) => updateField('modelProfile', event.target.value)}
-              >
-                {(modelOptions.length > 0
-                  ? modelOptions
-                  : [
-                      { value: 'fast', label: '快速' },
-                      { value: 'balanced', label: '均衡' },
-                      { value: 'deep', label: '深度' },
-                    ]
-                ).map((option) => (
-                  <option key={option.value} value={option.value} disabled={option.enabled === false}>
-                    {option.label}
-                  </option>
-                ))}
-              </SelectField>
-            </div>
-            {llmModelOptions.length > 0 && (
-              <div className="mt-4 grid gap-3 sm:grid-cols-3">
-                {[
-                  { key: 'chatModel', label: '房源问答模型' },
-                  { key: 'searchModel', label: '深度查询模型' },
-                  { key: 'insightModel', label: 'AI 评估模型' },
-                ].map((item) => (
-                  <SelectField
-                    key={item.key}
-                    label={item.label}
-                    value={settings?.[item.key] ?? ''}
-                    onChange={(event) => updateField(item.key, event.target.value)}
-                  >
-                    <option value="">跟随默认</option>
-                    {llmModelOptions.map((model) => (
-                      <option key={model} value={model}>
-                        {model}
-                      </option>
-                    ))}
-                  </SelectField>
-                ))}
-              </div>
-            )}
-          </div>
-
-          {/* 个人 LLM */}
-          <div className="border-t border-ink-100 pt-5">
-            <div className="flex flex-wrap items-start justify-between gap-2">
-              <div>
-                <h3 className="text-sm font-medium text-ink-800">个人 LLM（可选）</h3>
-                <p className="mt-1 text-xs leading-5 text-ink-400">
-                  平台提供默认模型（DeepSeek），开箱即用。接入你自己的 OpenAI 兼容接口可用更好的模型，
-                  <span className="text-amber-500">仅用于你本人</span>的搜索、评估与问答请求，且不消耗平台额度。
-                </p>
-              </div>
-              {llmQuota && (
-                <div className="min-w-[12rem] text-right">
-                  <div className="flex items-center justify-end gap-2 text-xs">
-                    <span className="text-ink-500">平台 AI 用量</span>
-                    <span
-                      className={[
-                        'font-mono tabular-nums',
-                        !llmQuota.unlimited && llmQuota.remaining <= 0 ? 'text-rose-500' : 'text-ink-600',
-                      ].join(' ')}
-                    >
-                      {llmQuota.unlimited
-                        ? `已用 ${llmQuota.used} 次 · 不限量`
-                        : `已用 ${llmQuota.used} / ${llmQuota.total} 次（剩 ${llmQuota.remaining}）`}
-                    </span>
-                  </div>
-                  {!llmQuota.unlimited && (
-                    <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-ink-100">
-                      <div
-                        className={['h-full rounded-full transition-all', llmQuota.remaining <= 0 ? 'bg-rose-500' : 'bg-brand-500'].join(' ')}
-                        style={{ width: `${Math.min(100, Math.round(((llmQuota.used || 0) / Math.max(1, llmQuota.total || 1)) * 100))}%` }}
-                      />
-                    </div>
-                  )}
-                  {!llmQuota.unlimited && llmQuota.remaining <= 0 && (
-                    <p className="mt-1.5 text-[11px] leading-4 text-rose-500">
-                      平台额度已用完：AI 将降级为基础模式。填入个人 LLM Key 可恢复完整能力，或联系管理员调整额度。
-                    </p>
-                  )}
-                </div>
-              )}
-            </div>
-            <div className="mt-3 grid gap-3 sm:grid-cols-4">
+            <div className="grid gap-4 sm:grid-cols-2">
               <SelectField
                 label="接口协议"
                 value={settings?.personalLlmProvider ?? 'openai'}
@@ -1365,62 +1136,41 @@ function SettingsTab() {
                 onChange={(event) => updateField('personalLlmModel', event.target.value)}
               />
             </div>
-            <p className="mt-2 text-[11px] leading-4 text-amber-600/90">
-              安全提示：Key 仅保存在你的账户设置中并随你的请求发往模型服务商；请使用限额子 Key，
-              使用完毕后记得在服务商侧轮换或删除，并可随时清空此处配置。
-            </p>
-          </div>
-        </CardBody>
-      </Card>
-
-      {/* 修改密码 */}
-      <Card>
-        <CardHeader title="修改密码" description="新密码至少 10 位，需包含字母和数字。" />
-        <CardBody>
-          <form onSubmit={handleChangePassword} className="space-y-4">
-            <TextField
-              label="当前密码"
-              type="password"
-              autoComplete="current-password"
-              value={pwd.currentPassword}
-              onChange={(event) => setPwd((current) => ({ ...current, currentPassword: event.target.value }))}
-              error={pwdErrors.currentPassword}
-              className="max-w-md"
-            />
-            <div className="grid gap-4 sm:grid-cols-2 sm:max-w-lg">
-              <TextField
-                label="新密码"
-                type="password"
-                autoComplete="new-password"
-                value={pwd.newPassword}
-                onChange={(event) => setPwd((current) => ({ ...current, newPassword: event.target.value }))}
-                error={pwdErrors.newPassword}
-              />
-              <TextField
-                label="确认新密码"
-                type="password"
-                autoComplete="new-password"
-                value={pwd.confirmPassword}
-                onChange={(event) => setPwd((current) => ({ ...current, confirmPassword: event.target.value }))}
-                error={pwdErrors.confirmPassword}
-              />
+            <div className="flex flex-wrap items-center gap-2">
+              <Button type="submit" loading={saveState.status === 'loading'}>
+                保存配置
+              </Button>
+              <Button type="button" variant="secondary" loading={llmTesting} onClick={handleTestLlm}>
+                测试连通
+              </Button>
+              <span className="text-[11px] text-ink-400">测试将消耗少量 token</span>
             </div>
-            {pwdState.message && (
-              <p
+            {llmTestResult && (
+              <div
                 className={[
-                  'text-sm',
-                  pwdState.status === 'success' ? 'text-emerald-600' : 'text-rose-600',
+                  'rounded-lg border-2 border-abyss px-3 py-2 text-xs',
+                  llmTestResult.ok ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-700',
                 ].join(' ')}
                 role="status"
               >
-                {pwdState.message}
+                {llmTestResult.summary || (llmTestResult.ok ? '个人 LLM 连通正常。' : '个人 LLM 连通失败。')}
+              </div>
+            )}
+            {saveState.message && (
+              <p
+                className={[
+                  'text-sm',
+                  saveState.status === 'success' ? 'text-emerald-600' : 'text-rose-600',
+                ].join(' ')}
+                role="status"
+              >
+                {saveState.message}
               </p>
             )}
-            <div className="flex justify-end">
-              <Button type="submit" loading={pwdState.status === 'loading'}>
-                更新密码
-              </Button>
-            </div>
+            <p className="text-[11px] leading-4 text-amber-600/90">
+              安全提示：Key 仅保存在你的账户设置中并随你的请求发往模型服务商；请使用限额子 Key，
+              使用完毕后记得在服务商侧轮换或删除，并可随时清空此处配置。
+            </p>
           </form>
         </CardBody>
       </Card>

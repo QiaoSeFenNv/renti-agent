@@ -7,6 +7,7 @@ export const userService = {
 
   getSettings: () => apiClient.get('/api/user/settings'),
   updateSettings: (settings) => apiClient.put('/api/user/settings', settings),
+  testPersonalLlm: () => apiClient.post('/api/user/personal-llm/test'),
 
   getNotifications: () => apiClient.get('/api/user/notifications'),
   readNotification: (id) => apiClient.post(`/api/user/notifications/${id}/read`),

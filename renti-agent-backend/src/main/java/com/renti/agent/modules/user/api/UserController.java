@@ -39,6 +39,11 @@ public class UserController {
 
     // ---------------------------------------------------------------- settings
 
+    @PostMapping("/personal-llm/test")
+    public Map<String, Object> testPersonalLlm(@CurrentUser UserPrincipal user) {
+        return userSettingsService.testPersonalLlm(user.id());
+    }
+
     @GetMapping("/settings")
     public Map<String, Object> getSettings(@CurrentUser UserPrincipal user) {
         return userSettingsService.settingsPayload(user.id());

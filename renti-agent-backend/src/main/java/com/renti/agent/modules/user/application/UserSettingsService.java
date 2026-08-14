@@ -2,11 +2,14 @@ package com.renti.agent.modules.user.application;
 
 import java.time.OffsetDateTime;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
 import com.renti.agent.infrastructure.persistence.entity.UserSettingsEntity;
 import com.renti.agent.infrastructure.persistence.repository.UserSettingsRepository;
+import com.renti.agent.infrastructure.client.LlmGateway;
+import com.renti.agent.infrastructure.client.DeepSeekClient;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -30,6 +33,51 @@ public class UserSettingsService {
     private final WorkspaceConfigService workspaceConfigService;
     private final LlmQuotaService llmQuotaService;
     private final com.renti.agent.modules.platform.application.IntegrationSettingsService integrationSettings;
+    private final LlmGateway llmGateway;
+
+    /** 测试个人 LLM 连通性：按用户填的配置发最小对话探活，返回是否可用/延迟 */
+    @Transactional(readOnly = true)
+    public Map<String, Object> testPersonalLlm(Long userId) {
+        var settings = normalize(userSettingsRepository.findById(userId)
+                .map(UserSettingsEntity::getSettings).orElse(Map.of()), Map.of());
+        var apiKey = String.valueOf(settings.getOrDefault("personalLlmApiKey", "")).strip();
+        var baseUrl = String.valueOf(settings.getOrDefault("personalLlmBaseUrl", "")).strip();
+        var model = String.valueOf(settings.getOrDefault("personalLlmModel", "")).strip();
+        var provider = "anthropic".equalsIgnoreCase(String.valueOf(settings.get("personalLlmProvider"))) ? "anthropic" : "openai";
+        if (apiKey.isEmpty() || model.isEmpty()) {
+            var err = new LinkedHashMap<String, Object>();
+            err.put("ok", false);
+            err.put("code", "llm_not_configured");
+            err.put("summary", "请先填写个人 LLM 的 API Key 与模型名。");
+            return err;
+        }
+        var endpoint = new LlmGateway.LlmEndpoint(provider, baseUrl, apiKey, model, 30.0);
+        var startedAt = System.currentTimeMillis();
+        try {
+            var reply = llmGateway.chat(endpoint, List.of(DeepSeekClient.ChatMessage.user("ping")), 0.0);
+            var body = new LinkedHashMap<String, Object>();
+            body.put("ok", reply != null && !reply.isBlank());
+            body.put("reply", snippet(reply));
+            body.put("latencyMs", System.currentTimeMillis() - startedAt);
+            body.put("consumesTokens", true);
+            body.put("summary", (reply != null && !reply.isBlank() ? "个人 LLM 连通正常。" : "个人 LLM 无返回（请检查模型名/接口地址）")
+                    + " 本次测试会消耗少量 token。");
+            return body;
+        } catch (RuntimeException exception) {
+            var body = new LinkedHashMap<String, Object>();
+            body.put("ok", false);
+            body.put("error", snippet(exception.getMessage()));
+            body.put("latencyMs", System.currentTimeMillis() - startedAt);
+            body.put("consumesTokens", true);
+            body.put("summary", "个人 LLM 连通失败：" + snippet(exception.getMessage()) + "（测试消耗了少量 token）。");
+            return body;
+        }
+    }
+
+    private static String snippet(String text) {
+        var clean = text == null ? "" : text.strip();
+        return clean.length() > 200 ? clean.substring(0, 200) : clean;
+    }
 
     /** 归一化后的当前设置（无记录时返回默认值） */
     @Transactional(readOnly = true)
@@ -90,31 +138,16 @@ public class UserSettingsService {
         return body;
     }
 
-    /** 对齐旧版 _normalize_settings */
+    /** 对齐旧版 _normalize_settings（已精简：只保留实际使用的个人 LLM 配置） */
     public Map<String, Object> normalize(Map<String, Object> values, Map<String, Object> config) {
         var source = values == null ? Map.<String, Object>of() : values;
         var settings = new LinkedHashMap<String, Object>();
-        settings.put("modelProfile", choice(source.get("modelProfile"),
-                workspaceConfigService.enabledModelValues(config),
-                workspaceConfigService.defaultModelValue(config)));
-        settings.put("defaultRadiusMeters", radius(source.get("defaultRadiusMeters")));
-        settings.put("defaultSort", choice(source.get("defaultSort"), SORT_OPTIONS, DEFAULT_SORT));
-        settings.put("mapStyle", choice(source.get("mapStyle"), MAP_STYLES, DEFAULT_MAP_STYLE));
-        settings.put("autoOpenResults", truthy(source.get("autoOpenResults"), true));
-        settings.put("saveSearchHistory", truthy(source.get("saveSearchHistory"), true));
-        settings.put("analysisFocus", choice(source.get("analysisFocus"), ANALYSIS_FOCUS, DEFAULT_ANALYSIS_FOCUS));
-        settings.put("listingPageSize", pageSize(source.get("listingPageSize"), config));
         // 个人自备 LLM（仅本人请求使用；空串表示未配置）
         settings.put("personalLlmApiKey", cleanSecret(source.get("personalLlmApiKey")));
         settings.put("personalLlmBaseUrl", cleanUrl(source.get("personalLlmBaseUrl")));
         settings.put("personalLlmModel", cleanShort(source.get("personalLlmModel")));
         settings.put("personalLlmProvider",
                 "anthropic".equalsIgnoreCase(String.valueOf(source.getOrDefault("personalLlmProvider", ""))) ? "anthropic" : "openai");
-        // 平台模型按用途自选（空串 = 跟随平台默认/档位映射）；值需在平台开放模型列表内
-        var available = integrationSettings.llmAvailableModels();
-        settings.put("chatModel", modelChoice(source.get("chatModel"), available));
-        settings.put("searchModel", modelChoice(source.get("searchModel"), available));
-        settings.put("insightModel", modelChoice(source.get("insightModel"), available));
         return settings;
     }
 

@@ -106,7 +106,7 @@ export function ThemeToggleButton({ isDark, onToggle, className = '' }) {
  * 站点顶部导航：logo + 主导航 + 登录态区域。
  * 置顶透明，滚动后切换为玻璃拟态深色底。
  */
-function SiteHeader() {
+function SiteHeader({ onOpenChangePassword }) {
   const navigate = useNavigate()
   const { status, user, fetchSession, logout } = useAuthStore()
   const { isDark, toggleTheme } = useThemePreference()
@@ -231,6 +231,13 @@ function SiteHeader() {
                   >
                     我的工作台
                   </Link>
+                  <button
+                    type="button"
+                    onClick={() => { setMenuOpen(false); onOpenChangePassword?.() }}
+                    className="block w-full px-4 py-2 text-left text-sm text-ink-700 transition hover:bg-ink-100 hover:text-ink-900"
+                  >
+                    修改密码
+                  </button>
                   <button
                     type="button"
                     onClick={handleLogout}
