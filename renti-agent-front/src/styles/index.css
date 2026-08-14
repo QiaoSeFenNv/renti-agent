@@ -687,6 +687,62 @@ html.vt-switching *::after {
     color: rgb(19 30 46);
   }
 
+  /* ── 复选框：统一赛璐璐墨线风格（替代浏览器默认灰框） ── */
+  input[type='checkbox'] {
+    appearance: none;
+    -webkit-appearance: none;
+    width: 16px;
+    height: 16px;
+    flex-shrink: 0;
+    border: 2px solid #0B1021;                 /* 墨线描边 */
+    border-radius: 3px;
+    background: #EEF4FF;                        /* 泡沫白底 */
+    box-shadow: 1px 1px 0 0 #0B1021;           /* 块状投影 */
+    cursor: pointer;
+    position: relative;
+    transition: background-color 0.1s, transform 0.1s;
+  }
+  input[type='checkbox']:hover {
+    border-color: #41FF7D;                       /* hover 描边变赛道绿 */
+  }
+  input[type='checkbox']:active {
+    transform: translate(1px, 1px);
+    box-shadow: 0 0 0 0 #0B1021;
+  }
+  input[type='checkbox']:checked {
+    background: #1576C6;                          /* 选中 = 深海蓝 mid 填充 */
+    border-color: #0B1021;
+  }
+  input[type='checkbox']:checked::after {
+    content: '';
+    position: absolute;
+    left: 3px;
+    top: 0px;
+    width: 4px;
+    height: 8px;
+    border: solid #EEF4FF;
+    border-width: 0 2px 2px 0;
+    transform: rotate(45deg);
+  }
+  input[type='checkbox']:focus-visible {
+    outline: 2px solid #41FF7D;
+    outline-offset: 1px;
+  }
+
+  /* ── 输入框默认可见边框：深色底上也能一眼认出是输入框 ── */
+  .field-surface {
+    border-color: #1E6FB8;   /* 中蓝：深色弹窗底上清晰可见 */
+  }
+  .field-surface:focus {
+    border-color: #41FF7D;   /* 聚焦赛道绿 */
+  }
+  html[data-theme='light'] .field-surface {
+    border-color: rgb(var(--color-ink-300));
+  }
+  html[data-theme='light'] .field-surface:focus {
+    border-color: rgb(var(--color-brand-500));
+  }
+
   .map-listing-marker {
     background: rgb(255 255 255 / 0.94);
     color: #162033;
