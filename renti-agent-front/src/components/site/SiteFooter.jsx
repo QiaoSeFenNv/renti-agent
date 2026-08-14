@@ -1,11 +1,15 @@
 import { Link } from 'react-router-dom'
 
 import { BrandMark } from './SiteHeader.jsx'
+import { useAuthStore } from '../../store/authStore.js'
 
 /**
  * 站点页脚：极简单区块——品牌 + 快捷链接 + 免责声明一行带过。
  */
 function SiteFooter() {
+  const status = useAuthStore((state) => state.status)
+  const authed = status === 'authenticated'
+
   return (
     <footer className="border-t border-white/[0.06]">
       <div className="mx-auto flex max-w-7xl flex-col gap-6 px-4 py-10 sm:px-6 md:flex-row md:items-start md:justify-between">
@@ -19,15 +23,17 @@ function SiteFooter() {
           </p>
         </div>
         <nav className="flex items-center gap-6 text-sm" aria-label="页脚导航">
-          <Link to="/cities" className="text-ink-500 transition hover:text-white">
+          <Link to="/cities" className="text-ink-500 transition hover:text-ink-900">
             城市工作台
           </Link>
-          <Link to="/workspace" className="text-ink-500 transition hover:text-white">
+          <Link to="/workspace" className="text-ink-500 transition hover:text-ink-900">
             我的工作台
           </Link>
-          <Link to="/register" className="text-ink-500 transition hover:text-white">
-            注册账号
-          </Link>
+          {!authed && (
+            <Link to="/register" className="text-ink-500 transition hover:text-ink-900">
+              注册账号
+            </Link>
+          )}
         </nav>
       </div>
       <div className="border-t border-white/[0.04]">

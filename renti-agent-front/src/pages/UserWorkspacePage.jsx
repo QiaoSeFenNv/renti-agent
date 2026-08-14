@@ -248,20 +248,21 @@ function HistoryTab() {
           清空历史
         </Button>
       </div>
-      <ul className="grid gap-2.5 sm:grid-cols-2 xl:grid-cols-3">
+      <ul className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
         {history.map((entry) => (
           <li key={entry.id} className="min-w-0">
             <button
               type="button"
               onClick={() => openHistory(entry)}
               aria-label={`重新搜索：${entry.queryText || entry.centerLabel || '历史查询'}`}
-              className="w-full rounded-xl bg-white/[0.04] px-3.5 py-2.5 text-left ring-1 ring-white/[0.07] transition hover:bg-white/[0.07] hover:ring-brand-400/40"
+              className="cel-ink group w-full rounded-lg bg-surface px-4 py-3 text-left shadow-ink transition hover:-translate-y-0.5 hover:border-track"
             >
-              <p className="truncate text-sm font-medium text-ink-900">
+              <p className="truncate text-sm font-semibold text-ink-900">
                 {entry.queryText || entry.centerLabel || '历史查询'}
               </p>
-              <p className="mt-1 flex items-center gap-2 text-[11px] text-ink-400">
-                {entry.centerLabel && <span className="truncate">📍 {entry.centerLabel}</span>}
+              <p className="mt-1.5 flex items-center gap-2 text-[11px] text-ink-500">
+                <span className="cel-chat-bullet inline-block h-1.5 w-1.5 rounded-full" aria-hidden="true" />
+                {entry.centerLabel && <span className="truncate">{entry.centerLabel}</span>}
                 <span className="shrink-0">{entry.resultCount ?? 0} 条</span>
                 <span className="ml-auto shrink-0">{formatTime(entry.createdAt)}</span>
               </p>
