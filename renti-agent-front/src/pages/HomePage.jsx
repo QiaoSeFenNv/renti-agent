@@ -3,6 +3,7 @@ import { Link, useNavigate } from 'react-router-dom'
 
 import Badge from '../components/ui/Badge.jsx'
 import Button from '../components/ui/Button.jsx'
+import WorkflowWave from '../components/WorkflowWave.jsx'
 import SiteLayout from '../layouts/SiteLayout.jsx'
 import useReveal from '../hooks/useReveal.js'
 import useTypewriter from '../hooks/useTypewriter.js'
@@ -290,25 +291,9 @@ function HomePage() {
               三步完成一次找房
             </h2>
           </div>
-          <ol className="relative mt-14 grid gap-10 md:grid-cols-3 md:gap-6">
-            {/* 连接线 */}
-            <div
-              className="pointer-events-none absolute left-[16.6%] right-[16.6%] top-5 hidden h-px bg-gradient-to-r from-brand-500/50 via-cyan-400/40 to-brand-500/50 md:block"
-              aria-hidden="true"
-            />
-            {WORKFLOW_STEPS.map((step, index) => (
-              <li key={step.no} className="reveal relative text-center md:px-4" style={{ transitionDelay: `${index * 90}ms` }}>
-                <span
-                  className="relative inline-flex h-10 w-10 items-center justify-center rounded-full bg-surface font-mono text-sm font-semibold text-brand-300 ring-1 ring-brand-400/40 shadow-glow animate-bounce-up"
-                  style={{ animationDelay: `${index * 200}ms` }}
-                >
-                  {step.no}
-                </span>
-                <h3 className="mt-4 text-sm font-semibold text-ink-900">{step.title}</h3>
-                <p className="mx-auto mt-2 max-w-[16rem] text-sm leading-6 text-ink-500">{step.description}</p>
-              </li>
-            ))}
-          </ol>
+          <div className="reveal">
+            <WorkflowWave steps={WORKFLOW_STEPS} />
+          </div>
         </section>
 
         {/* ---------- 热门城市 ---------- */}
