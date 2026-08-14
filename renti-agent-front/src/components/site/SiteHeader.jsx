@@ -43,7 +43,7 @@ const NAV_ITEMS = [
   { to: '/workspace', label: '我的工作台' },
 ]
 
-function ThemeToggleButton({ isDark, onToggle, className = '' }) {
+export function ThemeToggleButton({ isDark, onToggle, className = '' }) {
   const reduce = useReducedMotion()
   const label = isDark ? '切换到亮色主题' : '切换到暗色主题'
   const iconTransition = { duration: 0.18, ease: [0.22, 1, 0.36, 1] }

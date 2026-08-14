@@ -3,7 +3,7 @@ import { Link, useLocation, useParams } from 'react-router-dom'
 import { motion } from 'framer-motion'
 import { useThemePreference } from '../hooks/useTheme.js'
 
-import { BrandMark } from '../components/site/SiteHeader.jsx'
+import { BrandMark, ThemeToggleButton } from '../components/site/SiteHeader.jsx'
 import Badge from '../components/ui/Badge.jsx'
 import Button from '../components/ui/Button.jsx'
 import { EmptyState, LoadingBlock } from '../components/ui/Feedback.jsx'
@@ -723,9 +723,9 @@ function PropertyDetailPage() {
   )
 }
 
-/** 顶部面包屑：返回工作台 + 品牌 */
+/** 顶部面包屑：返回工作台 + 品牌 + 主题切换 */
 function PageHeader({ backTo, lastCity }) {
-  const { isDark } = useThemePreference()
+  const { isDark, toggleTheme } = useThemePreference()
   return (
     <header
       className={[
@@ -755,10 +755,13 @@ function PageHeader({ backTo, lastCity }) {
           </span>
           <span className="truncate text-ink-400">房源详情</span>
         </nav>
-        <Link to="/" className="flex shrink-0 items-center gap-2" aria-label="Renti Agent 首页">
-          <BrandMark className="h-7 w-7" />
-          <span className="hidden text-sm font-semibold text-ink-900 sm:block">Renti Agent</span>
-        </Link>
+        <div className="flex shrink-0 items-center gap-2">
+          <ThemeToggleButton isDark={isDark} onToggle={toggleTheme} />
+          <Link to="/" className="flex shrink-0 items-center gap-2" aria-label="Renti Agent 首页">
+            <BrandMark className="h-7 w-7" />
+            <span className="hidden text-sm font-semibold text-ink-900 sm:block">Renti Agent</span>
+          </Link>
+        </div>
       </div>
     </header>
   )

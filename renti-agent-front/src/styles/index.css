@@ -630,6 +630,63 @@ html.vt-switching *::after {
     color: rgb(var(--color-ink-400));
   }
 
+  /* ── 赛璐璐聊天（房源问答抽屉）：墨线描边 + 块状投影 + 硬边高光 ── */
+  .cel-chat-bubble {
+    border: 2px solid #0B1021;
+    box-shadow: 3px 3px 0 0 #0B1021;
+  }
+  .cel-chat-user {
+    background-color: #1576C6;                 /* 深海蓝 mid */
+    color: #EEF4FF;
+  }
+  .cel-chat-user .cel-chat-time,
+  .cel-chat-user summary {
+    color: rgb(238 244 255 / 0.75);
+  }
+  .cel-chat-ai {
+    background-color: #EEF4FF;                 /* 泡沫白 */
+    color: rgb(19 30 46);
+  }
+  .cel-chat-ai .cel-chat-section-title {
+    color: #1576C6;
+  }
+  .cel-chat-ai .cel-chat-bullet {
+    background-color: #41FF7D;                 /* 赛道绿 */
+  }
+  .cel-chat-ai .cel-chat-time,
+  .cel-chat-ai summary {
+    color: rgb(19 30 46 / 0.55);
+  }
+  /* 亮色主题下 AI 气泡用纯白底，避免泡沫白太冷 */
+  html[data-theme='light'] .cel-chat-ai {
+    background-color: #FFFFFF;
+  }
+
+  /* 赛璐璐小胶囊按钮：墨线边 + 块状投影，hover 描边变赛道绿 */
+  .cel-chip {
+    border: 2px solid #0B1021;
+    box-shadow: 2px 2px 0 0 #0B1021;
+    transition: border-color 0.15s, transform 0.1s, box-shadow 0.1s;
+  }
+  .cel-chip:hover {
+    border-color: #41FF7D;
+    transform: translate(-1px, -1px);
+    box-shadow: 3px 3px 0 0 #0B1021;
+  }
+  .cel-chip:active {
+    transform: translate(1px, 1px);
+    box-shadow: 0 0 0 0 #0B1021;
+  }
+  .cel-chip-active {
+    background-color: #0E2F5E;                 /* abyss 深蓝 */
+    color: #EEF4FF;
+    border-color: #0B1021;
+  }
+  .cel-chip-idle {
+    background-color: #FFFFFF;
+    color: rgb(19 30 46);
+  }
+
   .map-listing-marker {
     background: rgb(255 255 255 / 0.94);
     color: #162033;

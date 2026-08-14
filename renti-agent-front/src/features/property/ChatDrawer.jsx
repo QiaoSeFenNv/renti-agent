@@ -166,8 +166,8 @@ function ChatMessage({ message }) {
     <div className={['flex', isUser ? 'justify-end' : 'justify-start'].join(' ')}>
       <div
         className={[
-          'max-w-[85%] rounded-2xl px-3.5 py-2.5 text-sm leading-6 shadow-sm',
-          isUser ? 'bg-brand-gradient text-white shadow-glow' : 'bg-surface-raised text-ink-800 ring-1 ring-ink-200/60',
+          'cel-chat-bubble max-w-[85%] rounded-xl px-3.5 py-2.5 text-sm leading-6',
+          isUser ? 'cel-chat-user' : 'cel-chat-ai',
         ].join(' ')}
       >
         {structured && structured.sections.length > 0 ? (
@@ -176,13 +176,13 @@ function ChatMessage({ message }) {
             {structured.sections.map((section, index) => (
               <div key={index}>
                 {section.title && (
-                  <p className="text-xs font-semibold text-brand-300">{section.title}</p>
+                  <p className="cel-chat-section-title text-xs font-bold uppercase tracking-wide">{section.title}</p>
                 )}
                 {Array.isArray(section.items) && section.items.length > 0 && (
                   <ul className="mt-1 space-y-1">
                     {section.items.map((item, itemIndex) => (
-                      <li key={itemIndex} className="flex items-start gap-1.5 text-sm leading-6">
-                        <span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-brand-400" aria-hidden="true" />
+                      <li key={itemIndex} className="flex items-start gap-2 pl-1 text-sm leading-6">
+                        <span className="cel-chat-bullet mt-2 h-1.5 w-1.5 shrink-0 rounded-full" aria-hidden="true" />
                         <span className="whitespace-pre-wrap break-words">{item}</span>
                       </li>
                     ))}
@@ -198,12 +198,10 @@ function ChatMessage({ message }) {
         )}
         {citations.length > 0 && (
           <details className="mt-1.5">
-            <summary
-              className={['cursor-pointer text-xs', isUser ? 'text-brand-100' : 'text-ink-400'].join(' ')}
-            >
+            <summary className="cursor-pointer text-xs">
               引用依据（{citations.length}）
             </summary>
-            <ul className={['mt-1 space-y-0.5 text-xs', isUser ? 'text-brand-50' : 'text-ink-500'].join(' ')}>
+            <ul className="mt-1 space-y-0.5 text-xs opacity-80">
               {citations.map((citation, index) => (
                 <li key={`${citation.label}-${index}`}>
                   {citation.label}：{citation.value}
@@ -217,7 +215,7 @@ function ChatMessage({ message }) {
             <button
               type="button"
               onClick={() => setTraceOpen((open) => !open)}
-              className="flex cursor-pointer items-center gap-1 text-xs text-ink-400 transition hover:text-ink-600"
+              className="flex cursor-pointer items-center gap-1 text-xs opacity-70 transition hover:opacity-100"
             >
               <span className="inline-block h-1.5 w-1.5 rounded-full bg-emerald-400" />
               AI 思考过程（{toolTrace.length} 步）
@@ -235,15 +233,15 @@ function ChatMessage({ message }) {
               </svg>
             </button>
             {traceOpen && (
-              <ul className="mt-1.5 space-y-1 border-l-2 border-emerald-400/30 pl-3">
+              <ul className="mt-1.5 space-y-1 border-l-2 border-emerald-400/40 pl-3">
                 {toolTrace.map((trace, index) => (
-                  <li key={index} className="text-[11px] leading-4 text-ink-500">
+                  <li key={index} className="text-[11px] leading-4 opacity-70">
                     <span className="font-medium">{trace.tool}</span>
-                    <span className="mx-1 text-ink-300">·</span>
-                    <span className={trace.status === 'ok' ? 'text-emerald-500' : 'text-amber-500'}>
+                    <span className="mx-1 opacity-50">·</span>
+                    <span className={trace.status === 'ok' ? 'text-emerald-600' : 'text-amber-600'}>
                       {trace.status}
                     </span>
-                    {trace.summary && <span className="ml-1 text-ink-400">{trace.summary}</span>}
+                    {trace.summary && <span className="ml-1 opacity-60">{trace.summary}</span>}
                   </li>
                 ))}
               </ul>
@@ -251,9 +249,7 @@ function ChatMessage({ message }) {
           </div>
         )}
         {message.createdAt && (
-          <p className={['mt-1 text-[10px]', isUser ? 'text-brand-200' : 'text-ink-300'].join(' ')}>
-            {formatTime(message.createdAt)}
-          </p>
+          <p className="cel-chat-time mt-1 text-[10px]">{formatTime(message.createdAt)}</p>
         )}
       </div>
     </div>
@@ -549,34 +545,34 @@ function ChatDrawer({ listingId, open, onClose, contextTitle, contextMeta, listi
               transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
             />
             <motion.section
-              className="relative flex h-[min(84vh,760px)] w-full max-w-3xl flex-col overflow-hidden rounded-3xl bg-ink-50 shadow-float ring-1 ring-white/10"
+              className="relative flex h-[min(84vh,760px)] w-full max-w-3xl flex-col overflow-hidden rounded-xl border-2 border-abyss bg-ink-50 shadow-float"
               initial={{ opacity: 0, scale: reduce ? 1 : 0.94, y: reduce ? 0 : 10 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
               exit={{ opacity: 0, scale: reduce ? 1 : 0.96, y: reduce ? 0 : 6 }}
               transition={{ duration: reduce ? 0.15 : 0.45, ease: [0.22, 1, 0.36, 1] }}
             >
+        {/* 顶部黄昏天空带 */}
+        <div className="skyband h-9 shrink-0 relative">
+          <span className="sun-disc absolute right-16 top-1/2 h-8 w-8 -translate-y-1/2" aria-hidden="true" />
+        </div>
         {/* 头部 */}
-        <header className="flex items-center justify-between gap-3 border-b border-white/[0.06] bg-surface-raised px-5 py-4">
+        <header className="flex items-center justify-between gap-3 border-b-2 border-abyss bg-surface-raised px-5 py-3">
           <div className="flex min-w-0 items-center gap-3">
-            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-brand-gradient text-white shadow-glow" aria-hidden="true">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" className="h-4 w-4">
-                <path strokeLinecap="round" strokeLinejoin="round" d="M8.625 12a.375.375 0 1 1-.75 0 .375.375 0 0 1 .75 0Zm0 0H8.25m4.125 0a.375.375 0 1 1-.75 0 .375.375 0 0 1 .75 0Zm0 0H12m4.125 0a.375.375 0 1 1-.75 0 .375.375 0 0 1 .75 0Zm0 0h-.375M21 12c0 4.556-4.03 8.25-9 8.25a9.764 9.764 0 0 1-2.555-.337A5.972 5.972 0 0 1 5.41 20.97a5.969 5.969 0 0 1-.474-.065 4.48 4.48 0 0 0 .978-2.025c.09-.457-.133-.901-.467-1.226C3.93 16.178 3 14.189 3 12c0-4.556 4.03-8.25 9-8.25s9 3.694 9 8.25Z" />
-              </svg>
-            </span>
+            <span className="cel-ink flex h-9 w-9 shrink-0 items-center justify-center bg-mid font-display text-lg leading-none text-foam" aria-hidden="true">?</span>
             <div className="min-w-0">
-              <h2 className="text-sm font-semibold text-ink-900">房源问答</h2>
-              <p className="mt-0.5 truncate text-xs text-ink-400">
+              <h2 className="font-display text-base uppercase tracking-wide text-ink-900">房源问答</h2>
+              <p className="mt-0.5 truncate text-xs text-ink-500">
                 {contextTitle}
                 {contextMeta ? ` · ${contextMeta}` : ''}
               </p>
             </div>
           </div>
-          <div className="flex shrink-0 items-center gap-1">
+          <div className="flex shrink-0 items-center gap-2">
             {sessions.length > 0 && (
               <button
                 type="button"
                 onClick={() => setConfirmClear(true)}
-                className="rounded-full px-2.5 py-1.5 text-xs font-medium text-rose-600 transition hover:bg-rose-50"
+                className="cel-chip cel-chip-idle rounded-lg px-2.5 py-1.5 text-xs font-medium"
               >
                 清空会话
               </button>
@@ -585,7 +581,7 @@ function ChatDrawer({ listingId, open, onClose, contextTitle, contextMeta, listi
               type="button"
               onClick={onClose}
               aria-label="关闭问答"
-              className="rounded-full p-1.5 text-ink-400 transition hover:bg-ink-100 hover:text-ink-700"
+              className="cel-chip cel-chip-idle rounded-lg p-1.5"
             >
               <svg viewBox="0 0 20 20" fill="currentColor" className="h-4 w-4" aria-hidden="true">
                 <path d="M6.28 5.22a.75.75 0 0 0-1.06 1.06L8.94 10l-3.72 3.72a.75.75 0 1 0 1.06 1.06L10 11.06l3.72 3.72a.75.75 0 1 0 1.06-1.06L11.06 10l3.72-3.72a.75.75 0 0 0-1.06-1.06L10 8.94 6.28 5.22z" />
@@ -629,13 +625,12 @@ function ChatDrawer({ listingId, open, onClose, contextTitle, contextMeta, listi
                   key={question}
                   type="button"
                   onClick={() => {
-                    // 点击即发送（同时回填输入框，便于用户改写后再发）
                     setInput(question)
                     sendMessage(question)
                   }}
-                  className="flex w-full items-center gap-2 rounded-xl bg-white/60 px-3 py-2.5 text-left text-xs text-ink-700 ring-1 ring-ink-200 transition duration-200 hover:-translate-y-0.5 hover:bg-white hover:text-ink-900 hover:ring-brand-400/60"
+                  className="cel-chip cel-chip-idle flex w-full items-center gap-2 rounded-lg bg-white px-3 py-2.5 text-left text-xs"
                 >
-                  <span className="shrink-0 text-brand-400" aria-hidden="true">✦</span>
+                  <span className="shrink-0 text-amber-500" aria-hidden="true">✦</span>
                   <span className="min-w-0 flex-1 truncate">{question}</span>
                 </button>
               ))}
@@ -656,24 +651,24 @@ function ChatDrawer({ listingId, open, onClose, contextTitle, contextMeta, listi
             <div className="flex justify-start" aria-label="AI 正在回答">
               <div className="max-w-[85%] space-y-2">
                 {thinkingAction && (
-                  <div className="rounded-2xl bg-brand-600/10 px-4 py-2 ring-1 ring-brand-400/20">
-                    <div className="flex items-center gap-2 text-xs text-brand-300">
+                  <div className="cel-chat-bubble cel-chat-ai rounded-xl px-4 py-2">
+                    <div className="flex items-center gap-2 text-xs font-medium text-mid">
                       <div className="flex gap-0.5">
-                        <span className="inline-block h-1 w-1 animate-bounce rounded-full bg-brand-400" style={{ animationDelay: '0ms' }} />
-                        <span className="inline-block h-1 w-1 animate-bounce rounded-full bg-brand-400" style={{ animationDelay: '150ms' }} />
-                        <span className="inline-block h-1 w-1 animate-bounce rounded-full bg-brand-400" style={{ animationDelay: '300ms' }} />
+                        <span className="inline-block h-1 w-1 animate-bounce rounded-full bg-mid" style={{ animationDelay: '0ms' }} />
+                        <span className="inline-block h-1 w-1 animate-bounce rounded-full bg-mid" style={{ animationDelay: '150ms' }} />
+                        <span className="inline-block h-1 w-1 animate-bounce rounded-full bg-mid" style={{ animationDelay: '300ms' }} />
                       </div>
                       <span>{thinkingAction}</span>
                     </div>
                   </div>
                 )}
                 {streamingContent && (
-                  <div className="rounded-2xl bg-white/[0.06] px-4 py-3 ring-1 ring-white/10">
-                    <p className="whitespace-pre-wrap text-sm leading-relaxed text-ink-100">{streamingContent}</p>
+                  <div className="cel-chat-bubble cel-chat-ai rounded-xl px-4 py-3">
+                    <p className="whitespace-pre-wrap text-sm leading-relaxed">{streamingContent}</p>
                   </div>
                 )}
                 {!streamingContent && !thinkingAction && (
-                  <div className="rounded-2xl bg-white/[0.06] px-4 py-3 ring-1 ring-white/10">
+                  <div className="cel-chat-bubble cel-chat-ai rounded-xl px-4 py-3">
                     <ThinkingIndicator />
                   </div>
                 )}
@@ -683,13 +678,13 @@ function ChatDrawer({ listingId, open, onClose, contextTitle, contextMeta, listi
         </div>
 
         {/* 输入区 */}
-        <div className="border-t border-white/[0.06] bg-surface-raised px-4 py-3">
+        <div className="border-t-2 border-abyss bg-surface-raised px-4 py-3">
           {sendError && <p className="mb-2 text-xs text-rose-600">{sendError}</p>}
           <div className="mb-2 flex flex-wrap items-center gap-1.5">
             <button
               type="button"
               onClick={openFavoritePicker}
-              className="rounded-full bg-white/[0.05] px-2.5 py-1 text-xs text-ink-500 ring-1 ring-white/10 transition hover:text-ink-900 hover:ring-brand-400/40"
+              className="cel-chip cel-chip-idle rounded-lg px-2.5 py-1 text-xs font-medium"
             >
               ⭐ 载入收藏{selectedFavoriteIds.length > 0 ? `（${selectedFavoriteIds.length}）` : ''}
             </button>
@@ -699,23 +694,19 @@ function ChatDrawer({ listingId, open, onClose, contextTitle, contextMeta, listi
               return (
                 <span
                   key={id}
-                  className="inline-flex max-w-[10rem] items-center gap-1 truncate rounded-full bg-brand-600/15 px-2 py-1 text-[11px] text-brand-200 ring-1 ring-brand-400/30"
+                  className="cel-chip cel-chip-active inline-flex max-w-[10rem] items-center gap-1 truncate rounded-lg px-2 py-1 text-[11px]"
                 >
                   <span className="truncate">{title}</span>
-                  <button type="button" aria-label="移除" onClick={() => toggleFavoriteSelection(id)}>
-                    ×
-                  </button>
+                  <button type="button" aria-label="移除" onClick={() => toggleFavoriteSelection(id)}>×</button>
                 </span>
               )
             })}
             {selectedFavoriteIds.length > 0 && (
-              <span className="text-[10px] text-ink-300">发送时 AI 将对比这些收藏房源</span>
+              <span className="text-[10px] text-ink-400">发送时 AI 将对比这些收藏房源</span>
             )}
           </div>
           <div className="flex items-end gap-2">
-            <label htmlFor="property-chat-input" className="sr-only">
-              输入问题
-            </label>
+            <label htmlFor="property-chat-input" className="sr-only">输入问题</label>
             <textarea
               id="property-chat-input"
               ref={inputRef}
@@ -724,31 +715,30 @@ function ChatDrawer({ listingId, open, onClose, contextTitle, contextMeta, listi
               onChange={(event) => setInput(event.target.value)}
               onKeyDown={handleKeyDown}
               placeholder="询问通勤、价格、风险或数据来源…"
-              className="flex-1 resize-none rounded-xl border-0 bg-black/30 px-3 py-2 text-sm leading-6 text-ink-900 ring-1 ring-inset ring-white/10 transition placeholder:text-ink-300 focus:bg-black/45 focus:ring-2 focus:ring-brand-500/80"
+              className="field-surface flex-1 resize-none rounded-lg border-2 border-abyss px-3 py-2 text-sm leading-6 placeholder:opacity-60 focus:border-track focus:shadow-fresnel"
             />
             <Button size="sm" onClick={sendMessage} loading={sending} disabled={!input.trim() || sending} aria-label="发送">
               发送
             </Button>
           </div>
-          <label className="mt-2 flex w-fit cursor-pointer items-center gap-2 text-xs text-ink-400">
+          <label className="mt-2 flex w-fit cursor-pointer items-center gap-2 text-xs text-ink-600">
             <input
               type="checkbox"
               checked={webSearchEnabled}
               onChange={(event) => setWebSearchEnabled(event.target.checked)}
               className="h-3.5 w-3.5 rounded accent-brand-500"
             />
-            联网查询（查询小区口碑、片区行情等外部信息；本房源价格/通勤仍用内部数据）
+            联网查询（查询小区口碑、片区行情等外部信息）
           </label>
-          <div className="mt-2 flex items-center gap-1.5 text-xs">
-            <span className="text-ink-500">检索范围</span>
+          {/* 检索范围：赛璐璐分段切换 */}
+          <div className="mt-2 flex items-center gap-1.5 border-t border-ink-200/60 pt-2 text-xs">
+            <span className="mr-1 font-medium text-ink-500">检索范围</span>
             <button
               type="button"
               onClick={() => setDataScope('all')}
               className={[
-                'rounded-full px-2.5 py-1 font-medium transition',
-                dataScope === 'all'
-                  ? 'bg-brand-600 text-white shadow-sm ring-1 ring-brand-700/40'
-                  : 'bg-white/70 text-ink-700 ring-1 ring-ink-200 hover:bg-white hover:text-ink-900',
+                'cel-chip rounded-lg px-2.5 py-1',
+                dataScope === 'all' ? 'cel-chip-active font-medium' : 'cel-chip-idle',
               ].join(' ')}
             >
               导入 + 平台
@@ -757,10 +747,8 @@ function ChatDrawer({ listingId, open, onClose, contextTitle, contextMeta, listi
               type="button"
               onClick={() => setDataScope('mine')}
               className={[
-                'rounded-full px-2.5 py-1 font-medium transition',
-                dataScope === 'mine'
-                  ? 'bg-brand-600 text-white shadow-sm ring-1 ring-brand-700/40'
-                  : 'bg-white/70 text-ink-700 ring-1 ring-ink-200 hover:bg-white hover:text-ink-900',
+                'cel-chip rounded-lg px-2.5 py-1',
+                dataScope === 'mine' ? 'cel-chip-active font-medium' : 'cel-chip-idle',
               ].join(' ')}
             >
               仅我的导入
