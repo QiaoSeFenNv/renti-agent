@@ -291,7 +291,8 @@ public class SystemIntegrationsConfigService {
             }
             var member = new LinkedHashMap<String, Object>();
             member.put("name", text(item.get("name"), baseUrl.isEmpty() ? "未命名端点" : baseUrl));
-            member.put("provider", choice(item.get("provider"), Set.of("openai", "anthropic"), "openai"));
+            member.put("provider", choice(item.get("provider"),
+                    Set.of("openai", "anthropic", "gemini", "azure", "ollama"), "openai"));
             member.put("baseUrl", baseUrl);
             member.put("apiKey", text(item.get("apiKey"), ""));
             member.put("chatModel", chatModel);

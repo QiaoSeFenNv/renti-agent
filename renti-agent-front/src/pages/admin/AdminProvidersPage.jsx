@@ -64,7 +64,13 @@ function PoolEditor({ rows, onChange, fields, empty }) {
 
 const LLM_FIELDS = [
   { key: 'name', label: '名称', type: 'text' },
-  { key: 'provider', label: '协议', type: 'select', default: 'openai', options: [{ value: 'openai', label: 'openai（OpenAI 兼容）' }, { value: 'anthropic', label: 'anthropic' }] },
+  { key: 'provider', label: '协议', type: 'select', default: 'openai', options: [
+    { value: 'openai', label: 'openai（OpenAI 兼容）' },
+    { value: 'anthropic', label: 'anthropic' },
+    { value: 'gemini', label: 'gemini（Google Gemini）' },
+    { value: 'azure', label: 'azure（Azure OpenAI）' },
+    { value: 'ollama', label: 'ollama（本地，无需 Key）' },
+  ] },
   { key: 'baseUrl', label: 'Base URL', type: 'text' },
   { key: 'chatModel', label: '模型名', type: 'text' },
   { key: 'apiKey', label: 'API Key', type: 'secret' },

@@ -225,14 +225,17 @@ public class IntegrationSettingsService {
                 var baseUrl = str(item.get("baseUrl"), "");
                 var apiKey = str(item.get("apiKey"), "");
                 var chatModel = str(item.get("chatModel"), "");
-                if (baseUrl.isBlank() || apiKey.isBlank() || chatModel.isBlank()) {
+                var provider = normalizeProvider(str(item.get("provider"), "openai"));
+                // Ollama 本地无 Key，放行空 apiKey；其余协议仍要求 Key 完整
+                var keyless = "ollama".equals(provider);
+                if (baseUrl.isBlank() || chatModel.isBlank() || (!keyless && apiKey.isBlank())) {
                     continue;
                 }
                 var profiles = new LinkedHashMap<>(global);
                 profiles.putAll(profileMap(item.get("modelProfiles")));
                 result.add(new LlmProvider(
                         str(item.get("name"), baseUrl),
-                        "anthropic".equalsIgnoreCase(str(item.get("provider"), "openai")) ? "anthropic" : "openai",
+                        provider,
                         baseUrl, apiKey, chatModel, Map.copyOf(profiles),
                         item.get("timeoutSeconds") instanceof Number number ? number.doubleValue() : 30.0));
             }
@@ -246,6 +249,15 @@ public class IntegrationSettingsService {
         }
         return List.of(new LlmProvider("默认端点", legacy.provider(), legacy.baseUrl(), legacy.apiKey(),
                 legacy.chatModel(), global, legacy.timeoutSeconds()));
+    }
+
+    /** 协议归一化：对齐 LlmGateway 支持的 5 种，未知值回落 openai 兼容 */
+    private static String normalizeProvider(String raw) {
+        var text = raw == null ? "" : raw.trim().toLowerCase();
+        return switch (text) {
+            case "anthropic", "gemini", "azure", "ollama" -> text;
+            default -> "openai";
+        };
     }
 
     /** 全局档位映射（llm.modelProfiles），作为池成员未配档位时的兜底 */
