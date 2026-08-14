@@ -1034,10 +1034,23 @@ function NotificationsTab() {
 
 /* ---------------- 账号设置 ---------------- */
 
+/** 第三方自定义协议选项（对齐后端 LlmGateway） */
+const LLM_PROTOCOL_OPTIONS = [
+  { value: 'openai', label: 'OpenAI 兼容' },
+  { value: 'anthropic', label: 'Anthropic' },
+  { value: 'gemini', label: 'Google Gemini' },
+  { value: 'azure', label: 'Azure OpenAI' },
+  { value: 'ollama', label: 'Ollama 本地' },
+]
+
+/** Ollama 本地无需 Key，其余协议需要 */
+const isKeylessProtocol = (protocol) => protocol === 'ollama'
+
 function SettingsTab() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [settings, setSettings] = useState(null)
+  const [vendors, setVendors] = useState([])
   const [saveState, setSaveState] = useState({ status: 'idle', message: '' })
   const [llmTesting, setLlmTesting] = useState(false)
   const [llmTestResult, setLlmTestResult] = useState(null)
@@ -1048,6 +1061,7 @@ function SettingsTab() {
     try {
       const data = await userService.getSettings()
       setSettings(data?.settings || {})
+      setVendors(Array.isArray(data?.llmVendors) ? data.llmVendors : [])
     } catch (err) {
       setError(err.message || '设置加载失败')
     } finally {
@@ -1061,6 +1075,45 @@ function SettingsTab() {
 
   const updateField = (key, value) => {
     setSettings((current) => ({ ...current, [key]: value }))
+  }
+
+  /** 切换模式：vendor↔custom，清空对方模式才用得到的字段，避免脏数据 */
+  const switchLlmMode = (mode) => {
+    setSettings((current) => {
+      const next = { ...current, personalLlmMode: mode }
+      if (mode === 'vendor') {
+        // 进入常见厂家：用首个预设回填 protocol/baseUrl，保留 Key/Model
+        const first = vendors[0]
+        if (first) {
+          next.personalLlmVendor = first.value
+          next.personalLlmProvider = first.protocol
+          next.personalLlmBaseUrl = first.baseUrl
+          if (!next.personalLlmModel && first.models?.[0]) next.personalLlmModel = first.models[0]
+        }
+      } else {
+        // 进入第三方自定义：保留 Key/Model，清空 vendor 关联（protocol 留作自定义协议起点）
+        next.personalLlmVendor = ''
+        if (!next.personalLlmProvider) next.personalLlmProvider = 'openai'
+        next.personalLlmBaseUrl = ''
+      }
+      return next
+    })
+  }
+
+  /** 选择常见厂家：同步 protocol/baseUrl，模型回填预设首项（若当前模型不在预设内） */
+  const selectVendor = (vendorValue) => {
+    const preset = vendors.find((v) => v.value === vendorValue)
+    if (!preset) return
+    setSettings((current) => {
+      const modelInList = preset.models?.includes(current?.personalLlmModel)
+      return {
+        ...current,
+        personalLlmVendor: vendorValue,
+        personalLlmProvider: preset.protocol,
+        personalLlmBaseUrl: preset.baseUrl,
+        personalLlmModel: modelInList ? current.personalLlmModel : (preset.models?.[0] || ''),
+      }
+    })
   }
 
   const handleSave = async (event) => {
@@ -1099,43 +1152,121 @@ function SettingsTab() {
     )
   }
 
+  const llmMode = settings?.personalLlmMode === 'custom' ? 'custom' : 'vendor'
+  const vendorPreset = vendors.find((v) => v.value === settings?.personalLlmVendor)
+  const currentProtocol = settings?.personalLlmProvider ?? 'openai'
+  const keyless = llmMode === 'custom' && isKeylessProtocol(currentProtocol)
+
   return (
     <div className="space-y-6">
       {/* 个人 LLM 配置 */}
       <Card className="cel-ink rounded-lg bg-surface shadow-ink">
-        <CardHeader title="个人 LLM" description="接入你自己的 LLM，AI 补全、问答、评估等将使用你所填的服务（不计平台额度）。" />
+        <CardHeader
+          title="个人 LLM"
+          description="接入你自己的 LLM，AI 补全、问答、评估等将使用你所填的服务（不计平台额度）。"
+          actions={
+            <div
+              className="inline-flex gap-1 rounded-lg bg-surface p-1"
+              role="group"
+              aria-label="个人 LLM 分类"
+            >
+              {[
+                { value: 'vendor', label: '常见厂家' },
+                { value: 'custom', label: '第三方自定义' },
+              ].map((option) => (
+                <button
+                  key={option.value}
+                  type="button"
+                  onClick={() => switchLlmMode(option.value)}
+                  aria-pressed={llmMode === option.value}
+                  className={[
+                    'cel-chip rounded-md px-3 py-1 text-xs font-medium transition',
+                    llmMode === option.value ? 'cel-chip-active' : 'cel-chip-idle',
+                  ].join(' ')}
+                >
+                  {option.label}
+                </button>
+              ))}
+            </div>
+          }
+        />
         <CardBody>
           <form onSubmit={handleSave} className="space-y-4">
-            <div className="grid gap-4 sm:grid-cols-2">
-              <SelectField
-                label="接口协议"
-                value={settings?.personalLlmProvider ?? 'openai'}
-                onChange={(event) => updateField('personalLlmProvider', event.target.value)}
-              >
-                <option value="openai">OpenAI 兼容</option>
-                <option value="anthropic">Anthropic</option>
-              </SelectField>
-              <TextField
-                label="API Key"
-                type="password"
-                autoComplete="off"
-                value={settings?.personalLlmApiKey ?? ''}
-                placeholder="sk-…"
-                onChange={(event) => updateField('personalLlmApiKey', event.target.value)}
-              />
-              <TextField
-                label="Base URL"
-                value={settings?.personalLlmBaseUrl ?? ''}
-                placeholder="https://api.deepseek.com"
-                onChange={(event) => updateField('personalLlmBaseUrl', event.target.value)}
-              />
-              <TextField
-                label="模型名"
-                value={settings?.personalLlmModel ?? ''}
-                placeholder="deepseek-chat"
-                onChange={(event) => updateField('personalLlmModel', event.target.value)}
-              />
-            </div>
+            {llmMode === 'vendor' ? (
+              <div className="grid gap-4 sm:grid-cols-2">
+                <SelectField
+                  label="厂家选择"
+                  value={settings?.personalLlmVendor ?? ''}
+                  onChange={(event) => selectVendor(event.target.value)}
+                >
+                  <option value="">请选择厂家…</option>
+                  {vendors.map((v) => (
+                    <option key={v.value} value={v.value}>
+                      {v.label}
+                    </option>
+                  ))}
+                </SelectField>
+                <TextField
+                  label="API Key"
+                  type="password"
+                  autoComplete="off"
+                  value={settings?.personalLlmApiKey ?? ''}
+                  placeholder="sk-…"
+                  onChange={(event) => updateField('personalLlmApiKey', event.target.value)}
+                />
+                <SelectField
+                  label="模型"
+                  value={settings?.personalLlmModel ?? ''}
+                  onChange={(event) => updateField('personalLlmModel', event.target.value)}
+                >
+                  {(vendorPreset?.models || []).map((m) => (
+                    <option key={m} value={m}>{m}</option>
+                  ))}
+                </SelectField>
+                <TextField
+                  label="Base URL"
+                  value={vendorPreset?.baseUrl ?? ''}
+                  readOnly
+                  hint="由所选厂家预设，不可修改"
+                  placeholder="选择厂家后自动填入"
+                />
+              </div>
+            ) : (
+              <div className="grid gap-4 sm:grid-cols-2">
+                <SelectField
+                  label="接口协议"
+                  value={currentProtocol}
+                  onChange={(event) => updateField('personalLlmProvider', event.target.value)}
+                >
+                  {LLM_PROTOCOL_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </SelectField>
+                <TextField
+                  label={keyless ? 'API Key（本地无需）' : 'API Key'}
+                  type="password"
+                  autoComplete="off"
+                  value={settings?.personalLlmApiKey ?? ''}
+                  placeholder={keyless ? 'Ollama 本地无需填写' : 'sk-…'}
+                  onChange={(event) => updateField('personalLlmApiKey', event.target.value)}
+                  hint={keyless ? 'Ollama 本地服务默认无鉴权，可留空' : undefined}
+                />
+                <TextField
+                  label="Base URL"
+                  value={settings?.personalLlmBaseUrl ?? ''}
+                  placeholder="https://api.example.com"
+                  onChange={(event) => updateField('personalLlmBaseUrl', event.target.value)}
+                />
+                <TextField
+                  label="模型名"
+                  value={settings?.personalLlmModel ?? ''}
+                  placeholder={currentProtocol === 'azure' ? '部署名 deployment' : 'deepseek-chat'}
+                  onChange={(event) => updateField('personalLlmModel', event.target.value)}
+                />
+              </div>
+            )}
             <div className="flex flex-wrap items-center gap-2">
               <Button type="submit" loading={saveState.status === 'loading'}>
                 保存配置
@@ -1143,7 +1274,7 @@ function SettingsTab() {
               <Button type="button" variant="secondary" loading={llmTesting} onClick={handleTestLlm}>
                 测试连通
               </Button>
-              <span className="text-[11px] text-ink-400">测试将消耗少量 token</span>
+              <span className="text-[11px] text-ink-400">{keyless ? '本地调用不消耗 token' : '测试将消耗少量 token'}</span>
             </div>
             {llmTestResult && (
               <div
