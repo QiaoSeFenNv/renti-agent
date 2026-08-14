@@ -2,12 +2,12 @@ import { useEffect, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 
 import Button from '../../components/ui/Button.jsx'
-import { TextField } from '../../components/ui/Input.jsx'
 import { useAdminAuthStore } from '../../store/adminAuthStore.js'
 import apiClient from '../../services/apiClient.js'
 
 /**
- * 管理后台登录页：渐变背景 + 昼夜双主题 hero + 图形验证码防爆破。
+ * 管理后台登录页：赛璐璐竞速风（黄昏天空带 + 太阳 + 墨线面板），与后台菜单主题一致。
+ * 顶部一条天空带 + 太阳圆盘 hero，居中 cel-panel 墨线卡片，下方验证码防爆破。
  */
 function AdminLoginPage() {
   const navigate = useNavigate()
@@ -26,8 +26,7 @@ function AdminLoginPage() {
     try {
       const { captchaId, captchaImage } = await apiClient.get('/api/admin/captcha')
       setCaptchaId(captchaId)
-      // 后端已返回 data:image/png;base64, 前缀，直接用
-      setCaptchaImg(captchaImage)
+      setCaptchaImg(captchaImage)  // 后端已带 data:image/png;base64, 前缀
       setCaptchaCode('')
     } catch {
       setCaptchaImg('')
@@ -65,97 +64,82 @@ function AdminLoginPage() {
   }
 
   return (
-    <div className="relative flex min-h-screen overflow-hidden bg-gradient-to-br from-slate-950 via-slate-900 to-slate-800">
-      <div className="pointer-events-none absolute -top-32 -left-32 h-96 w-96 rounded-full bg-cyan-500/20 blur-3xl" />
-      <div className="pointer-events-none absolute -bottom-32 -right-32 h-96 w-96 rounded-full bg-indigo-500/20 blur-3xl" />
-      <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_50%_0%,rgba(59,130,246,0.08),transparent_60%)]" />
-
-      <div className="relative z-10 hidden flex-1 flex-col justify-between p-12 lg:flex">
-        <div className="flex items-center gap-3">
-          <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-cyan-500/90 font-display text-lg text-white shadow-lg">R</span>
-          <div className="text-lg font-semibold tracking-wide text-white">Renti Agent Mesh</div>
-        </div>
-        <div>
-          <h2 className="font-display text-4xl font-bold leading-tight tracking-tight text-white">
-            房源智能代理<br />运维控制台
-          </h2>
-          <p className="mt-3 max-w-sm text-sm leading-6 text-slate-400">
-            多城市房源码、向量检索、图谱与缓存集群的统一管理入口。
-            所有耗时任务异步执行，配置即改即生效。
-          </p>
-          <div className="mt-8 flex gap-6 text-slate-300">
-            {[['6', '城市覆盖'], ['20k+', '房源节点'], ['5ms', '向量召回']].map(([v, l]) => (
-              <div key={l}>
-                <div className="font-display text-2xl font-bold text-cyan-400">{v}</div>
-                <div className="mt-0.5 text-xs text-slate-500">{l}</div>
-              </div>
-            ))}
-          </div>
-        </div>
-        <p className="text-xs text-slate-600">© 2026 · 仅供授权人员访问</p>
+    <div data-ui="admin" className="relative flex min-h-screen flex-col items-center justify-center overflow-hidden bg-hull px-4">
+      {/* 顶部黄昏天空带 + 太阳 hero */}
+      <div className="absolute inset-x-0 top-0 h-40">
+        <div className="skyband h-full" />
+        <div className="sun-disc absolute top-6 left-1/2 h-20 w-20 -translate-x-1/2" />
+        <div className="absolute inset-x-0 bottom-0 h-3 bg-abyss" />
       </div>
 
-      <div className="relative z-10 flex flex-1 items-center justify-center p-6">
-        <div className="w-full max-w-md rounded-2xl border border-white/10 bg-white/[0.04] p-8 shadow-2xl backdrop-blur-xl">
-          <div className="mb-8">
-            <h1 className="text-2xl font-semibold tracking-tight text-white">管理登录</h1>
-            <p className="mt-1 text-sm text-slate-400">Authorized Access Only · 请输入账号与验证码</p>
+      <div className="cel-panel relative z-10 w-full max-w-sm p-8">
+        <div className="mb-6 flex flex-col items-center gap-3">
+          <span className="cel-ink flex h-12 w-12 items-center justify-center bg-mid font-display text-xl leading-none text-foam shadow-ink" aria-hidden="true">R</span>
+          <div className="text-center">
+            <h1 className="font-display text-lg uppercase tracking-wide text-foam">管理控制台</h1>
+            <p className="mt-0.5 font-mono text-xs uppercase tracking-wider text-crest/70">Authorized Access Only</p>
           </div>
+        </div>
 
-          <form onSubmit={handleSubmit} className="space-y-5">
-            <TextField
-              label="管理员账号"
+        <form onSubmit={handleSubmit} className="space-y-4">
+          <div>
+            <span className="mb-1.5 block text-sm font-medium text-crest">管理员账号</span>
+            <input
+              type="text"
               autoComplete="username"
               placeholder="用户名或邮箱"
               value={username}
               onChange={(event) => setUsername(event.target.value)}
-              className="border-white/10 bg-white/[0.03] text-white placeholder:text-slate-500 focus:border-cyan-400"
+              className="h-11 w-full border-2 border-abyss bg-hull px-3.5 text-sm text-foam outline-none transition placeholder:text-crest/40 focus:border-track"
             />
-            <TextField
-              label="密码"
+          </div>
+          <div>
+            <span className="mb-1.5 block text-sm font-medium text-crest">密码</span>
+            <input
               type="password"
               autoComplete="current-password"
               placeholder="请输入密码"
               value={password}
               onChange={(event) => setPassword(event.target.value)}
-              className="border-white/10 bg-white/[0.03] text-white placeholder:text-slate-500 focus:border-cyan-400"
+              className="h-11 w-full border-2 border-abyss bg-hull px-3.5 text-sm text-foam outline-none transition placeholder:text-crest/40 focus:border-track"
             />
+          </div>
 
-            <div>
-              <span className="mb-1.5 block text-sm font-medium text-slate-300">验证码</span>
-              <div className="flex items-center gap-3">
-                <input
-                  type="text"
-                  value={captchaCode}
-                  onChange={(e) => setCaptchaCode(e.target.value)}
-                  placeholder="输入图上字符"
-                  aria-label="验证码"
-                  autoComplete="off"
-                  className="h-11 w-full flex-1 rounded-lg border border-white/10 bg-white/[0.03] px-3.5 font-mono text-sm text-white placeholder:text-slate-500 outline-none focus:border-cyan-400"
-                />
-                {captchaImg ? (
-                  <button type="button" onClick={loadCaptcha} title="点击刷新" className="shrink-0 overflow-hidden rounded-lg border border-white/10">
-                    <img src={captchaImg} alt="验证码" className="h-11 w-[110px] object-cover" />
-                  </button>
-                ) : (
-                  <button type="button" onClick={loadCaptcha} className="shrink-0 rounded-lg border border-cyan-400/40 px-3 text-xs text-cyan-300">加载</button>
-                )}
-              </div>
+          {/* 验证码 */}
+          <div>
+            <span className="mb-1.5 block text-sm font-medium text-crest">验证码</span>
+            <div className="flex items-center gap-3">
+              <input
+                type="text"
+                value={captchaCode}
+                onChange={(e) => setCaptchaCode(e.target.value)}
+                placeholder="输入图上字符"
+                aria-label="验证码"
+                autoComplete="off"
+                className="h-11 w-full flex-1 border-2 border-abyss bg-hull px-3.5 font-mono text-sm text-foam outline-none transition placeholder:text-crest/40 focus:border-track"
+              />
+              {captchaImg ? (
+                <button type="button" onClick={loadCaptcha} title="点击刷新" className="cel-ink shrink-0 overflow-hidden bg-hull">
+                  <img src={captchaImg} alt="验证码" className="h-11 w-[110px] object-cover" />
+                </button>
+              ) : (
+                <button type="button" onClick={loadCaptcha} className="cel-ink shrink-0 bg-abyss px-3 py-2 text-xs text-crest">加载</button>
+              )}
             </div>
+          </div>
 
-            {error && (
-              <p className="rounded-lg bg-red-500/10 px-3 py-2 text-xs text-red-300" role="alert">{error}</p>
-            )}
+          {error && (
+            <p className="cel-ink bg-coral px-3 py-2 text-xs text-foam" role="alert">{error}</p>
+          )}
 
-            <Button type="submit" block loading={submitting} className="mt-2">
-              登录
-            </Button>
-          </form>
+          <Button type="submit" block loading={submitting}>
+            登录
+          </Button>
+        </form>
 
-          <p className="mt-6 text-center text-xs text-slate-500">
-            连续失败将触发验证码刷新 · 请勿暴力尝试
-          </p>
-        </div>
+        <p className="mt-5 text-center font-mono text-[10px] uppercase tracking-widest text-crest/50">
+          Renti Agent · Admin Mesh
+        </p>
       </div>
     </div>
   )
