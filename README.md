@@ -28,29 +28,50 @@ renti-agent-front/         # React 前端
 - Python 3.11+
 - PostgreSQL 16
 
-### 一键启动（Windows）
-```powershell
-powershell -ExecutionPolicy Bypass -File renti-agent-backend\scripts\start-all.ps1
+### 1. 配置环境变量
+
+```bash
+cp .env.example .env.local
 ```
 
-### 手动启动
-```bash
-# 1. 启动 PostgreSQL（端口 55432）
-pg_ctl -D path/to/data start
+打开 `.env.local`，只需要填 3 项即可启动：
+- `DATABASE_URL`、`DATABASE_USERNAME`、`DATABASE_PASSWORD` — PostgreSQL 连接信息
+- `VITE_TIANDITU_WEB_KEY` — 天地图浏览器端 Key（免费注册 https://www.tianditu.gov.cn）
 
-# 2. 启动后端（端口 8080）
+其余所有配置（LLM / Qdrant / Neo4j / Redis / 地图 Key / 搜索引擎）**启动后**在管理后台页面填写，存入数据库即时生效，无需重启、无需配在环境变量里。
+
+### 2. 启动 PostgreSQL（端口 55432）
+```bash
+pg_ctl -D path/to/data start
+```
+
+### 3. 启动后端（端口 8080）
+```bash
 cd renti-agent-backend
 mvn spring-boot:run
+```
+首次启动自动建表、导入城市种子数据、创建默认管理员账号。
 
-# 3. 启动 AI 服务（端口 8001）
+### 4. 启动 AI 服务（端口 8001）
+```bash
 cd renti-agent-backend/agent-service
 uv run uvicorn app.main:app --host 127.0.0.1 --port 8001
+```
 
-# 4. 启动前端（端口 5173）
+### 5. 启动前端（端口 5173）
+```bash
 cd renti-agent-front
 npm install
 npm run dev
 ```
+
+### 6. 配置 LLM（可选，但 AI 功能需要）
+
+打开浏览器访问 http://localhost:5173/admin/login
+- 默认管理员：`admin / admin123`
+- 进入「接口提供商」页面，配置 LLM 端点（DeepSeek 等）
+
+> LLM Key 只需在后台配置，无需写入 `.env.local`。系统启动后所有外部服务凭据均可通过管理后台配置，改后即时生效。
 
 ## 访问地址
 
