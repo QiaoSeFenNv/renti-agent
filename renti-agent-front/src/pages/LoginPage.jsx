@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { useLocation, useNavigate } from 'react-router-dom'
+import { Link, useLocation, useNavigate } from 'react-router-dom'
 
 import AuthShell from '../components/site/AuthShell.jsx'
 import Button from '../components/ui/Button.jsx'
@@ -106,7 +106,10 @@ function LoginPage() {
           <OAuthSection />
 
           <p className="mt-6 text-center text-sm text-ink-500">
-            没有账号？请联系管理员开通或使用游客登录。
+            没有账号？
+            <Link to="/register" className="ml-1 font-medium text-brand-300 transition hover:text-brand-200">
+              去注册
+            </Link>
           </p>
         </CardBody>
       </Card>

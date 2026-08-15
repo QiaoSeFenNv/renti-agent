@@ -452,16 +452,17 @@ public class IntegrationSettingsService {
     }
 
     /** SMTP 邮件配置 */
-    /** 认证配置：游客登录开关（SMTP 邮件已移除） */
+    /** 认证配置：游客登录开关 + 邀请码注册开关（注册需邀请码） */
     @SuppressWarnings("unchecked")
     public AuthSettings auth() {
         var section = section("auth");
         return new AuthSettings(
-                bool(section, "guestLoginEnabled", true));
+                bool(section, "guestLoginEnabled", true),
+                bool(section, "inviteRequired", false));
     }
 
-    /** 认证配置：游客登录开关 */
-    public record AuthSettings(boolean guestLoginEnabled) {
+    /** 认证配置：游客登录开关 + 邀请码注册开关 */
+    public record AuthSettings(boolean guestLoginEnabled, boolean inviteRequired) {
     }
 
     @SuppressWarnings("unchecked")

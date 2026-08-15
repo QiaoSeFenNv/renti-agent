@@ -1,6 +1,8 @@
 import apiClient from './apiClient.js'
 
-/** 登录用户的工作台数据 API */
+/**
+ * 登录用户的工作台数据 API（含邀请码）。
+ */
 export const userService = {
   changePassword: (payload) => apiClient.post('/api/auth/change-password', payload),
   clearPreferences: () => apiClient.delete('/api/user/preferences'),
@@ -38,4 +40,8 @@ export const userService = {
   saveImportedListing: (payload) => apiClient.post('/api/user/imported-listings', payload),
   clearImportedListings: (city) =>
     apiClient.delete('/api/user/imported-listings', { params: { city } }),
+
+  /* ---- 邀请码 ---- */
+  getInviteCodes: () => apiClient.get('/api/auth/invite-codes'),
+  createInviteCode: () => apiClient.post('/api/auth/invite-codes'),
 }

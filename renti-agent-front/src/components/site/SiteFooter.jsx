@@ -28,6 +28,9 @@ function SiteFooter() {
           <Link to="/login" className="text-ink-500 transition hover:text-ink-900">
             登录
           </Link>
+          <Link to="/register" className="text-ink-500 transition hover:text-ink-900">
+            注册
+          </Link>
         </nav>
       </div>
       <div className="border-t border-white/[0.04]">

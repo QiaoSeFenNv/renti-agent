@@ -170,8 +170,16 @@ public class SystemIntegrationsConfigService {
         result.put("redis", normalizeRedis(asMap(source.get("redis"))));
         result.put("search", normalizeSearch(asMap(source.get("search"))));
         result.put("userImport", normalizeUserImport(asMap(source.get("userImport"))));
-        // 认证/邮件段（游客登录开关 + SMTP）由 source 拷贝原样带出
+        result.put("auth", normalizeAuth(asMap(source.get("auth"))));
         return result;
+    }
+
+    /** 认证段：游客登录开关 + 邀请码注册开关 */
+    private Map<String, Object> normalizeAuth(Map<String, Object> section) {
+        var out = new LinkedHashMap<>(section);
+        out.put("guestLoginEnabled", bool(section.get("guestLoginEnabled"), true));
+        out.put("inviteRequired", bool(section.get("inviteRequired"), false));
+        return out;
     }
 
     /**

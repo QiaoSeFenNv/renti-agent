@@ -27,6 +27,7 @@ function AdminPlatformConfigPage() {
     setDraft({
       auth: {
         guestLoginEnabled: read(auth, 'guestLoginEnabled') !== false,
+        inviteRequired: read(auth, 'inviteRequired') === true,
       },
       system: {
         curlHelperUrl: read(system, 'curlHelperUrl', ''), imageProxy: read(system, 'imageProxy', ''),
@@ -41,7 +42,7 @@ function AdminPlatformConfigPage() {
     setSaving(true); setSaveError(null)
     try {
       await adminService.updateIntegrationsConfig({
-        auth: { guestLoginEnabled: Boolean(draft.auth.guestLoginEnabled) },
+        auth: { guestLoginEnabled: Boolean(draft.auth.guestLoginEnabled), inviteRequired: Boolean(draft.auth.inviteRequired) },
         system: draft.system,
       })
       showFlash('平台配置已保存'); setDraft(null); reload()
@@ -63,11 +64,15 @@ function AdminPlatformConfigPage() {
       {draft && (
         <>
           <Card>
-            <CardHeader title="认证" description="游客登录开关" />
+            <CardHeader title="认证" description="游客登录开关 + 邀请码注册" />
             <CardBody className="space-y-4">
               <label className="flex items-center gap-2 text-sm text-ink-700">
                 <input type="checkbox" className="h-4 w-4 accent-track" checked={draft.auth.guestLoginEnabled} onChange={(e) => setField('auth', 'guestLoginEnabled', e.target.checked)} />
                 允许游客登录（关闭后登录页隐藏游客入口）
+              </label>
+              <label className="flex items-center gap-2 text-sm text-ink-700">
+                <input type="checkbox" className="h-4 w-4 accent-track" checked={draft.auth.inviteRequired} onChange={(e) => setField('auth', 'inviteRequired', e.target.checked)} />
+                注册需邀请码（开启后必须使用有效邀请码才能注册）
               </label>
             </CardBody>
           </Card>

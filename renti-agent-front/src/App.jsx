@@ -10,6 +10,7 @@ import { useAuthStore } from './store/authStore.js'
 
 const HomePage = lazy(() => import('./pages/HomePage.jsx'))
 const LoginPage = lazy(() => import('./pages/LoginPage.jsx'))
+const RegisterPage = lazy(() => import('./pages/RegisterPage.jsx'))
 const CitySelectPage = lazy(() => import('./pages/CitySelectPage.jsx'))
 const CityWorkspacePage = lazy(() => import('./pages/CityWorkspacePage.jsx'))
 const PropertyDetailPage = lazy(() => import('./pages/PropertyDetailPage.jsx'))
@@ -72,6 +73,7 @@ function App() {
         <Routes>
           <Route path="/" element={<HomePage />} />
           <Route path="/login" element={<LoginPage />} />
+          <Route path="/register" element={<RegisterPage />} />
           <Route path="/cities" element={<CitySelectPage />} />
           <Route
             path="/city/:cityName"

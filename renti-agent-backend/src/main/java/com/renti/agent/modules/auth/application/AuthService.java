@@ -16,13 +16,14 @@ import com.renti.agent.infrastructure.persistence.repository.UserRepository;
 import com.renti.agent.infrastructure.persistence.repository.UserSessionRepository;
 import com.renti.agent.modules.auth.application.dto.ChangePasswordRequest;
 import com.renti.agent.modules.auth.application.dto.LoginRequest;
+import com.renti.agent.modules.auth.application.dto.RegisterRequest;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * 认证服务：登录（含限流与 pbkdf2 → bcrypt 升级）、
+ * 认证服务：注册（邀请码）、登录（含限流与 pbkdf2 → bcrypt 升级）、
  * 会话查询、改密码、偏好清除。响应结构对齐旧版 services/auth.py（字段 camelCase）。
  */
 @Slf4j
@@ -46,9 +47,63 @@ public class AuthService {
     private final RentiProperties properties;
     private final com.renti.agent.modules.platform.application.CaptchaService captchaService;
     private final com.renti.agent.modules.platform.application.TurnstileService turnstileService;
+    private final InviteCodeService inviteCodeService;
 
     /** 登录结果：body 为响应载荷，sessionToken 非空时由 Controller 写 Cookie */
     public record LoginOutcome(Map<String, Object> body, String sessionToken) {
+    }
+
+    // ---------------------------------------------------------------- register
+
+    /**
+     * 邮箱 + 密码 + 邀请码注册。
+     * 后台 auth.inviteRequired=true 时必须提供有效邀请码；关闭时邀请码可留空。
+     * 注册成功创建用户并写入默认偏好，返回 ok:true（不自动登录）。
+     */
+    @Transactional
+    public Map<String, Object> register(RegisterRequest request) {
+        var email = normalizeEmail(request.email());
+        var password = orEmpty(request.password());
+        var nickname = normalizeNickname(request.nickname(), email);
+
+        var fieldErrors = new LinkedHashMap<String, String>();
+        if (!EMAIL_PATTERN.matcher(email).matches()) {
+            fieldErrors.put("email", "请输入有效邮箱地址。");
+        }
+        validatePasswordPolicy(password).ifPresent(message -> fieldErrors.put("password", message));
+        if (!fieldErrors.isEmpty()) {
+            return error("invalid_input", "请检查注册信息。", fieldErrors);
+        }
+        // 邀请码校验：开启时必须有效；关闭时邀请码非空也尝试核销
+        var invite = inviteCodeService.findValid(request.inviteCode());
+        if (inviteCodeService.inviteRequired()) {
+            if (invite == null) {
+                return error("invalid_invite_code", "注册需要有效邀请码，请检查后重试。", Map.of("inviteCode", "请输入有效的邀请码。"));
+            }
+        }
+
+        if (userRepository.findByEmailIgnoreCase(email).isPresent()) {
+            return error("email_taken", "该邮箱已经注册，请直接登录。", Map.of("email", "该邮箱已经注册。"));
+        }
+
+        var user = new UserEntity();
+        user.setEmail(email);
+        user.setNickname(nickname);
+        applyBcryptPassword(user, password);
+        user.setEmailVerified(true);
+        user.setGuest(false);
+        user = userRepository.save(user);
+        ensureDefaultPreferences(user.getId());
+
+        if (invite != null) {
+            inviteCodeService.markUsed(invite, user.getId());
+        }
+
+        log.info("user registered: userId={} usedInvite={}", user.getId(), invite != null);
+        return payload(
+                "ok", true,
+                "user", publicUser(user),
+                "summary", "注册成功，现在可以使用新账号登录。");
     }
 
     // ----------------------------------------------------------------- login
@@ -371,6 +426,14 @@ public class AuthService {
 
     private String normalizeEmail(String value) {
         return orEmpty(value).trim().toLowerCase();
+    }
+
+    private String normalizeNickname(String value, String email) {
+        var nickname = orEmpty(value).trim();
+        if (nickname.isEmpty()) {
+            nickname = email.split("@", 2)[0];
+        }
+        return truncate(nickname, 64);
     }
 
     private String truncate(String value, int limit) {

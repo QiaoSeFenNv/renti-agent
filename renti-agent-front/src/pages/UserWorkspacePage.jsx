@@ -17,6 +17,7 @@ const TABS = [
   { key: 'favorites', label: '收藏' },
   { key: 'history', label: '搜索历史' },
   { key: 'imports', label: '导入房源' },
+  { key: 'invites', label: '邀请码' },
   { key: 'notifications', label: '通知' },
   { key: 'settings', label: '账号设置' },
 ]
@@ -992,6 +993,118 @@ function ImportsTab() {
   )
 }
 
+/* ---------------- 邀请码 ---------------- */
+
+function InvitesTab() {
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+  const [codes, setCodes] = useState([])
+  const [remainingToday, setRemainingToday] = useState(0)
+  const [generating, setGenerating] = useState(false)
+  const [genError, setGenError] = useState('')
+  const [flash, setFlash] = useState('')
+
+  const load = useCallback(async () => {
+    setLoading(true)
+    setError('')
+    try {
+      const data = await userService.getInviteCodes()
+      setCodes(Array.isArray(data?.codes) ? data.codes : [])
+      setRemainingToday(Number(data?.remainingToday) || 0)
+    } catch (err) {
+      setError(err.message || '邀请码加载失败')
+    } finally {
+      setLoading(false)
+    }
+  }, [])
+
+  useEffect(() => {
+    load()
+  }, [load])
+
+  const handleGenerate = async () => {
+    setGenerating(true)
+    setGenError('')
+    setFlash('')
+    try {
+      const data = await userService.createInviteCode()
+      if (data?.ok === false) {
+        setGenError(data.summary || data.message || '生成失败')
+        return
+      }
+      setRemainingToday(Number(data.remainingToday) ?? Math.max(0, remainingToday - 1))
+      setFlash(`邀请码已生成：${data.code}`)
+      load()
+    } catch (err) {
+      setGenError(err.message || '生成失败，请稍后重试')
+    } finally {
+      setGenerating(false)
+    }
+  }
+
+  if (loading) return <LoadingBlock text="正在加载邀请码…" />
+  if (error) {
+    return (
+      <EmptyState
+        icon="⚠️"
+        title="邀请码加载失败"
+        description={error}
+        action={<Button variant="secondary" size="sm" onClick={load}>重试</Button>}
+      />
+    )
+  }
+
+  return (
+    <div className="space-y-4">
+      <Card>
+        <CardBody>
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div>
+              <p className="text-sm text-ink-500">
+                今日还可生成 <span className="font-semibold text-ink-900">{remainingToday}</span> 个邀请码（每日上限 3 个）
+              </p>
+              <p className="mt-1 text-xs text-ink-400">将邀请码分享给朋友，对方注册时填入即可加入平台。</p>
+            </div>
+            <Button onClick={handleGenerate} loading={generating} disabled={remainingToday <= 0}>
+              生成邀请码
+            </Button>
+          </div>
+          {genError && <p className="mt-3 text-sm text-rose-600">{genError}</p>}
+          {flash && <p className="mt-3 rounded-xl bg-emerald-50 px-3.5 py-2.5 text-sm text-emerald-700">{flash}</p>}
+        </CardBody>
+      </Card>
+
+      {codes.length === 0 ? (
+        <EmptyState icon="🎟️" title="还没有邀请码" description="点击上方按钮生成你的第一个邀请码。" />
+      ) : (
+        <ul className="space-y-2">
+          {codes.map((item) => (
+            <li key={item.id} className="flex items-center justify-between gap-3 rounded-lg bg-surface px-4 py-3 ring-1 ring-white/[0.06]">
+              <div className="min-w-0">
+                <p className="font-mono text-base font-semibold tracking-widest text-ink-900">{item.code}</p>
+                <p className="mt-0.5 text-xs text-ink-400">
+                  生成于 {formatTime(new Date(item.createdAt * 1000).toISOString())}
+                  {item.expiresAt ? ` · 有效至 ${formatTime(new Date(item.expiresAt * 1000).toISOString())}` : ''}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  navigator.clipboard?.writeText(item.code)
+                  setFlash('已复制到剪贴板')
+                }}
+                className="shrink-0 rounded-full px-3 py-1 text-xs font-medium text-brand-300 transition hover:bg-brand-500/10"
+              >
+                复制
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  )
+}
+
 /* ---------------- 通知 ---------------- */
 
 function NotificationsTab() {
@@ -1429,6 +1542,7 @@ function UserWorkspacePage() {
           {activeTab === 'favorites' && <FavoritesTab />}
           {activeTab === 'history' && <HistoryTab />}
           {activeTab === 'imports' && <ImportsTab />}
+          {activeTab === 'invites' && <InvitesTab />}
           {activeTab === 'notifications' && <NotificationsTab />}
           {activeTab === 'settings' && <SettingsTab />}
         </div>

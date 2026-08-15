@@ -226,6 +226,7 @@ function IntegrationsSection() {
       },
       auth: {
         guestLoginEnabled: read(auth, 'guestLoginEnabled') !== false,
+        inviteRequired: read(auth, 'inviteRequired') === true,
       },
     })
   }
@@ -297,6 +298,7 @@ function IntegrationsSection() {
         },
         auth: {
           guestLoginEnabled: Boolean(draft.auth.guestLoginEnabled),
+          inviteRequired: Boolean(draft.auth.inviteRequired),
         },
         system: draft.system,
         search: {
@@ -336,7 +338,7 @@ function IntegrationsSection() {
       <SuccessBar message={flash} />
       {saveError && <ErrorBar error={saveError} />}
 
-      <Section title="认证" description="游客登录开关">
+      <Section title="认证" description="游客登录开关 + 邀请码注册">
         <label className="flex items-center gap-2 text-sm text-ink-700">
           <input
             type="checkbox"
@@ -345,6 +347,15 @@ function IntegrationsSection() {
             className="h-4 w-4 rounded accent-brand-500"
           />
           允许游客登录（无需注册即可体验平台；关闭后登录页隐藏游客入口）
+        </label>
+        <label className="mt-4 flex items-center gap-2 text-sm text-ink-700">
+          <input
+            type="checkbox"
+            checked={draft.auth.inviteRequired}
+            onChange={(e) => setField('auth', 'inviteRequired', e.target.checked)}
+            className="h-4 w-4 rounded accent-brand-500"
+          />
+          注册需邀请码（开启后必须使用有效邀请码才能注册；关闭则任意注册）
         </label>
       </Section>
 

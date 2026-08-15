@@ -9,6 +9,7 @@ import com.renti.agent.modules.auth.application.SessionService;
 import com.renti.agent.modules.auth.application.UserPrincipal;
 import com.renti.agent.modules.auth.application.dto.ChangePasswordRequest;
 import com.renti.agent.modules.auth.application.dto.LoginRequest;
+import com.renti.agent.modules.auth.application.dto.RegisterRequest;
 import com.renti.agent.modules.auth.application.dto.SessionRequest;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -36,13 +37,21 @@ public class AuthController {
 
     // ----------------------------------------------------------- 登录功能探测
 
-    /** 前端探测登录能力：游客登录开关 + 第三方登录可用性 */
+    /** 前端探测登录能力：游客登录开关 + 邀请码注册开关 + 第三方登录可用性 */
     @GetMapping("/api/auth/features")
     public Map<String, Object> features() {
         return Map.of(
                 "ok", true,
                 "guestLogin", integrationSettings.auth().guestLoginEnabled(),
+                "inviteRequired", integrationSettings.auth().inviteRequired(),
                 "linuxdo", linuxDoOAuthService.configured());
+    }
+
+    @PostMapping("/api/auth/register")
+    public Map<String, Object> register(@RequestBody(required = false) RegisterRequest request) {
+        var result = authService.register(request == null ? new RegisterRequest("", "", "", "") : request);
+        log.info("auth register email={} ok={}", result.get("email"), result.get("ok"));
+        return result;
     }
 
     /** 游客登录：后台开启时可用，创建独立游客账号并写会话 Cookie */

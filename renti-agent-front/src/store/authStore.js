@@ -45,6 +45,10 @@ export const useAuthStore = create((set, get) => ({
     return data
   },
 
+  register: async ({ email, password, nickname, inviteCode }) => {
+    return apiClient.post('/api/auth/register', { email, password, nickname, inviteCode })
+  },
+
   logout: async () => {
     try {
       await apiClient.post('/api/auth/logout')
