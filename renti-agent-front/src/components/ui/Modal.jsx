@@ -60,7 +60,6 @@ function Modal({ open, onClose, title, size = 'md', children, footer }) {
             transition={transition}
           />
           <motion.div
-            data-ui="admin"
             className={[
               'relative w-full bg-surface text-ink-700 cel-ink shadow-ink',
               sizes[size] ?? sizes.md,

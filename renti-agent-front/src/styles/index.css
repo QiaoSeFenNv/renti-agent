@@ -1061,6 +1061,14 @@ html.vt-switching *::after {
 .cel-ink {
   border: 2px solid #0B1021;
 }
+/* 亮色主题下墨线/块投影用深墨灰，避免纯黑在白底过重 */
+html[data-theme='light'] .cel-ink {
+  border-color: #1E293B;
+}
+html[data-theme='light'] .shadow-ink {
+  --tw-shadow-colored: 4px 4px 0 0 #1E293B;
+  box-shadow: 4px 4px 0 0 #1E293B, 0 0 0 0 transparent;
+}
 
 /* 赛璐璐面板：暗色深海蓝底 + 墨线描边 + 顶部菲涅尔细边 + 块状投影（无蓝带） */
 .cel-panel {
