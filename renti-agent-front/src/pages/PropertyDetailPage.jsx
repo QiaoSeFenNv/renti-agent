@@ -380,7 +380,7 @@ function PropertyDetailPage() {
             <section className="cel-ink shadow-ink rounded-2xl bg-surface p-5 lg:sticky lg:top-20">
               <div className="flex items-start justify-between gap-3">
                 <div className="min-w-0">
-                  <h1 className="text-lg font-semibold leading-7 text-ink-900">{detail.title}</h1>
+                  <h1 className="font-display text-lg font-semibold uppercase tracking-wide leading-7 text-ink-900">{detail.title}</h1>
                   {detail.address && <p className="mt-1 text-xs leading-5 text-ink-400">{detail.address}</p>}
                   {(() => {
                     const vb = verificationBadge(detail.verified)
@@ -444,7 +444,7 @@ function PropertyDetailPage() {
               <dl className="mt-4 grid grid-cols-2 gap-3 border-t border-ink-100 pt-4">
                 {specs.map((spec) => (
                   <div key={spec.label} className="cel-ink rounded-xl bg-ink-50 px-3 py-2">
-                    <dt className="text-[10px] font-medium uppercase tracking-wide text-ink-400">{spec.label}</dt>
+                    <dt className="text-[10px] font-medium text-ink-400">{spec.label}</dt>
                     <dd className="mt-0.5 truncate text-sm font-medium text-ink-800">{spec.value}</dd>
                   </div>
                 ))}
@@ -480,7 +480,7 @@ function PropertyDetailPage() {
         <section className="mt-6 cel-ink shadow-ink rounded-2xl bg-surface p-5" aria-label="AI 评估">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h2 className="text-sm font-semibold text-ink-900">AI 评估</h2>
+              <h2 className="display-skew text-sm font-bold text-ink-900">AI 评估</h2>
               <p className="mt-0.5 text-xs text-ink-400">点击运行后生成评分与优劣分析，结果缓存 24 小时；消耗 AI 额度（自备 LLM 不消耗）。</p>
             </div>
             <div className="flex items-center gap-2">
@@ -562,7 +562,7 @@ function PropertyDetailPage() {
           {(detail.pros.length > 0 || detail.cons.length > 0) && (
             <div className="mt-4 grid gap-4 border-t border-ink-100 pt-4 sm:grid-cols-2">
               <div>
-                <h3 className="text-xs font-semibold uppercase tracking-wide text-emerald-600">优势</h3>
+                <h3 className="display-skew text-sm font-bold text-emerald-600">优势</h3>
                 <ul className="mt-2 space-y-1.5">
                   {detail.pros.map((item) => (
                     <li key={item} className="flex items-start gap-2 text-sm leading-6 text-ink-700">
@@ -573,7 +573,7 @@ function PropertyDetailPage() {
                 </ul>
               </div>
               <div>
-                <h3 className="text-xs font-semibold uppercase tracking-wide text-rose-500">注意事项</h3>
+                <h3 className="display-skew text-sm font-bold text-rose-500">注意事项</h3>
                 <ul className="mt-2 space-y-1.5">
                   {detail.cons.map((item) => (
                     <li key={item} className="flex items-start gap-2 text-sm leading-6 text-ink-700">
@@ -614,7 +614,7 @@ function PropertyDetailPage() {
           if (!hasMap && !hasAnchors && !hasPois && commuteRows.length === 0) return null
           return (
             <section className="mt-6 cel-ink shadow-ink rounded-2xl bg-surface p-5" aria-label="通勤与周边">
-              <h2 className="text-sm font-semibold text-ink-900">通勤与周边</h2>
+              <h2 className="display-skew text-sm font-bold text-ink-900">通勤与周边</h2>
               <div className="mt-3 grid gap-4 lg:grid-cols-[minmax(0,1fr)_320px]">
                 {hasMap && (
                   <div className="min-w-0">

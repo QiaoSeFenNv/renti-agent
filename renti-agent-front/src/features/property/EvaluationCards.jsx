@@ -43,7 +43,9 @@ function EvaluationCards({ valueIndex, environmentEvaluation, commuteEvaluation 
             </dl>
           )}
           {Array.isArray(valueIndex.evidence) && valueIndex.evidence.length > 0 && (
-            <p className="mt-2 text-[11px] leading-4 text-ink-400">参考：{valueIndex.evidence[0]}</p>
+            <p className="cel-ink mt-3 rounded-lg bg-ink-50 px-2.5 py-1.5 text-xs font-medium leading-5 text-ink-700">
+              参考：{valueIndex.evidence[0]}
+            </p>
           )}
         </EvaluationCard>
       )}

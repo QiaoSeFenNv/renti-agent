@@ -36,7 +36,7 @@ function Gallery({ title, images = [] }) {
 
   return (
     <section aria-label="房源图集">
-      <div className="relative aspect-[16/10] overflow-hidden rounded-2xl bg-ink-100 shadow-card ring-1 ring-ink-100/60">
+      <div className="cel-ink shadow-ink relative aspect-[16/10] overflow-hidden rounded-2xl bg-ink-100">
         <AnimatePresence initial={false}>
           {activeOk ? (
             <motion.img

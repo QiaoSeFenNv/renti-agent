@@ -11,7 +11,7 @@ function ScoreRing({ score = 0, size = 88, label = '综合评分' }) {
   const display = useCountUp(bounded, 800)
 
   return (
-    <div className="relative inline-flex items-center justify-center" style={{ width: size, height: size }}>
+    <div className="cel-ink shadow-ink relative inline-flex items-center justify-center rounded-full bg-surface-deep" style={{ width: size, height: size }}>
       <svg viewBox="0 0 100 100" className="h-full w-full -rotate-90" aria-hidden="true">
         <circle cx="50" cy="50" r={radius} fill="none" strokeWidth="9" className="stroke-ink-100" />
         <motion.circle
@@ -29,8 +29,8 @@ function ScoreRing({ score = 0, size = 88, label = '综合评分' }) {
         />
       </svg>
       <div className="absolute inset-0 flex flex-col items-center justify-center" aria-label={`${label} ${bounded} 分`}>
-        <span className="text-xl font-semibold leading-none text-ink-900">{display}</span>
-        <span className="mt-1 text-[10px] text-ink-400">{label}</span>
+        <span className="text-xl font-semibold leading-none text-foam">{display}</span>
+        <span className="mt-1 text-[10px] text-ink-300">{label}</span>
       </div>
     </div>
   )
