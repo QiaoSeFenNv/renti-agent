@@ -5,9 +5,9 @@ spring:
     virtual:
       enabled: true
   datasource:
-    url: ${DATABASE_URL}
-    username: ${DATABASE_USERNAME}
-    password: ${DATABASE_PASSWORD}
+    url: ${DATABASE_URL:jdbc:postgresql://127.0.0.1:5432/postgres}
+    username: ${DATABASE_USERNAME:postgres}
+    password: ${DATABASE_PASSWORD:}
     hikari:
       maximum-pool-size: 10
       connection-timeout: 5000
@@ -41,7 +41,6 @@ renti:
     session-ttl-seconds: 604800
     admin-session-ttl-seconds: 43200
     internal-token: ${RENTI_INTERNAL_TOKEN:renti-internal-dev-token}
-    # Cloudflare Turnstile 人机校验（替换图形验证码）。enabled=false 跳过校验，仅适合本地开发。
     turnstile:
       enabled: ${TURNSTILE_ENABLED:true}
       site-key: ${TURNSTILE_SITE_KEY:0x4AAAAAAEQkZMhFW775r_mU}
@@ -49,14 +48,12 @@ renti:
   agent:
     base-url: ${AGENT_SERVICE_URL:http://127.0.0.1:8001}
     timeout-seconds: 120
-  # 外部服务凭据/地址全部由数据库 platform_config(system_integrations) 配置，见管理后台页面。
-  # 以下仅保留固定默认基础 URL（不含密钥），密钥统一在后台配置。
   amap:
     base-url: https://restapi.amap.com
   map-provider: tianditu
   tianditu:
     base-url: http://api.tianditu.gov.cn
-  # 默认本地回调（本地开发），生产在管理后台配置
+  # 外部服务凭据全部由数据库 platform_config 配置，无 env 兜底
   curl-helper-url: ${RENTI_CURL_HELPER_URL:http://127.0.0.1:8001}
   image-cache-dir: data/listing-images
   image-proxy: ${RENTI_IMAGE_PROXY:http://127.0.0.1:7897}
