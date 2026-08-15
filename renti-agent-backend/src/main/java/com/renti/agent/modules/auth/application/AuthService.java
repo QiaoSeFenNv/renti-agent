@@ -9,24 +9,20 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Pattern;
 
 import com.renti.agent.common.config.RentiProperties;
-import com.renti.agent.infrastructure.persistence.entity.EmailVerificationEntity;
 import com.renti.agent.infrastructure.persistence.entity.UserEntity;
 import com.renti.agent.infrastructure.persistence.entity.UserPreferenceEntity;
-import com.renti.agent.infrastructure.persistence.repository.EmailVerificationRepository;
 import com.renti.agent.infrastructure.persistence.repository.UserPreferenceRepository;
 import com.renti.agent.infrastructure.persistence.repository.UserRepository;
 import com.renti.agent.infrastructure.persistence.repository.UserSessionRepository;
 import com.renti.agent.modules.auth.application.dto.ChangePasswordRequest;
 import com.renti.agent.modules.auth.application.dto.LoginRequest;
-import com.renti.agent.modules.auth.application.dto.RegisterRequest;
-import com.renti.agent.modules.auth.application.dto.VerifyEmailRequest;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * 认证服务：注册（邮箱验证码）、登录（含限流与 pbkdf2 → bcrypt 升级）、
+ * 认证服务：登录（含限流与 pbkdf2 → bcrypt 升级）、
  * 会话查询、改密码、偏好清除。响应结构对齐旧版 services/auth.py（字段 camelCase）。
  */
 @Slf4j
@@ -34,12 +30,10 @@ import org.springframework.transaction.annotation.Transactional;
 @RequiredArgsConstructor
 public class AuthService {
 
-    public static final long EMAIL_CODE_TTL_SECONDS = 15 * 60;
     private static final long RATE_LIMIT_WINDOW_SECONDS = 10 * 60;
     private static final int RATE_LIMIT_MAX_FAILURES = 5;
     private static final Pattern EMAIL_PATTERN =
             Pattern.compile("^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9-]+(?:\\.[A-Za-z0-9-]+)+$");
-    private static final Pattern VERIFICATION_CODE_PATTERN = Pattern.compile("^\\d{6}$");
 
     /** 登录失败限流：clientId:email → 窗口内失败时间戳（epoch 秒） */
     private final Map<String, List<Long>> loginFailures = new ConcurrentHashMap<>();
@@ -47,107 +41,14 @@ public class AuthService {
     private final UserRepository userRepository;
     private final UserSessionRepository userSessionRepository;
     private final UserPreferenceRepository userPreferenceRepository;
-    private final EmailVerificationRepository emailVerificationRepository;
     private final PasswordService passwordService;
     private final SessionService sessionService;
-    private final EmailOutboxService emailOutboxService;
     private final RentiProperties properties;
     private final com.renti.agent.modules.platform.application.CaptchaService captchaService;
     private final com.renti.agent.modules.platform.application.TurnstileService turnstileService;
 
     /** 登录结果：body 为响应载荷，sessionToken 非空时由 Controller 写 Cookie */
     public record LoginOutcome(Map<String, Object> body, String sessionToken) {
-    }
-
-    // ---------------------------------------------------------------- register
-
-    @Transactional
-    public Map<String, Object> register(RegisterRequest request) {
-        var email = normalizeEmail(request.email());
-        var displayName = normalizeDisplayName(request.preferredName(), email);
-        var password = orEmpty(request.password());
-
-        var fieldErrors = new LinkedHashMap<String, String>();
-        if (!EMAIL_PATTERN.matcher(email).matches()) {
-            fieldErrors.put("email", "请输入有效邮箱地址。");
-        }
-        validatePasswordPolicy(password).ifPresent(message -> fieldErrors.put("password", message));
-        if (!fieldErrors.isEmpty()) {
-            return error("invalid_input", "请检查注册信息。", fieldErrors);
-        }
-
-        var existing = userRepository.findByEmailIgnoreCase(email).orElse(null);
-        if (existing != null && existing.isEmailVerified()) {
-            return error("email_taken", "该邮箱已经注册，请直接登录。", Map.of("email", "该邮箱已经注册。"));
-        }
-
-        UserEntity user;
-        if (existing != null) {
-            existing.setNickname(displayName);
-            applyBcryptPassword(existing, password);
-            existing.setUpdatedAt(OffsetDateTime.now());
-            user = userRepository.save(existing);
-        } else {
-            user = new UserEntity();
-            user.setEmail(email);
-            user.setNickname(displayName);
-            applyBcryptPassword(user, password);
-            user.setEmailVerified(false);
-            user = userRepository.save(user);
-        }
-        ensureDefaultPreferences(user.getId());
-        issueVerificationCode(user);
-
-        var body = payload(
-                "ok", true,
-                "status", existing != null ? "verification_resent" : "verification_required",
-                "requiresVerification", true,
-                "email", email,
-                "summary", "注册信息已保存，请输入邮箱验证码完成验证。");
-        body.put("devVerificationCode", latestCodeForDev(user.getId()));
-        return body;
-    }
-
-    // ------------------------------------------------------------ verify email
-
-    @Transactional
-    public Map<String, Object> verifyEmail(VerifyEmailRequest request) {
-        var email = normalizeEmail(request.email());
-        var code = orEmpty(request.code()).trim();
-
-        var fieldErrors = new LinkedHashMap<String, String>();
-        if (!EMAIL_PATTERN.matcher(email).matches()) {
-            fieldErrors.put("email", "请输入有效邮箱地址。");
-        }
-        if (!VERIFICATION_CODE_PATTERN.matcher(code).matches()) {
-            fieldErrors.put("code", "请输入 6 位邮箱验证码。");
-        }
-        if (!fieldErrors.isEmpty()) {
-            return error("invalid_input", "请检查邮箱和验证码。", fieldErrors);
-        }
-
-        var verification = emailVerificationRepository
-                .findFirstByEmailIgnoreCaseAndTokenHashAndConsumedAtIsNullAndExpiresAtAfterOrderByCreatedAtDesc(
-                        email, verificationCodeHash(email, code), OffsetDateTime.now())
-                .orElse(null);
-        if (verification == null) {
-            return error("invalid_or_expired_code", "验证码不正确或已过期。", Map.of("code", "验证码不正确或已过期。"));
-        }
-        var user = userRepository.findById(verification.getUserId()).orElse(null);
-        if (user == null) {
-            return error("invalid_or_expired_code", "验证码不正确或已过期。", Map.of("code", "验证码不正确或已过期。"));
-        }
-
-        verification.setConsumedAt(OffsetDateTime.now());
-        emailVerificationRepository.save(verification);
-        user.setEmailVerified(true);
-        user.setUpdatedAt(OffsetDateTime.now());
-        userRepository.save(user);
-
-        return payload(
-                "ok", true,
-                "user", publicUser(user),
-                "summary", "邮箱验证成功，现在可以登录 RentAI。");
     }
 
     // ----------------------------------------------------------------- login
@@ -187,19 +88,6 @@ public class AuthService {
         if (user == null || !verifyPassword(password, user)) {
             recordLoginFailure(rateKey, nowEpoch);
             return new LoginOutcome(error("invalid_credentials", "邮箱或密码不正确。", Map.of()), null);
-        }
-
-        if (!user.isEmailVerified()) {
-            issueVerificationCode(user);
-            var body = payload(
-                    "ok", false,
-                    "code", "email_unverified",
-                    "requiresVerification", true,
-                    "email", email,
-                    "summary", "邮箱尚未验证，已重新生成验证码。",
-                    "fieldErrors", Map.of());
-            body.put("devVerificationCode", latestCodeForDev(user.getId()));
-            return new LoginOutcome(body, null);
         }
 
         loginFailures.remove(rateKey);
@@ -258,7 +146,6 @@ public class AuthService {
             return anonymousSession();
         }
         var user = userRepository.findById(session.getUserId())
-                .filter(UserEntity::isEmailVerified)
                 .filter(item -> "active".equals(item.getStatus()))
                 .orElse(null);
         if (user == null) {
@@ -367,35 +254,6 @@ public class AuthService {
                                 ? List.of() : List.copyOf(preference.getFavoriteAreas())));
     }
 
-    private void issueVerificationCode(UserEntity user) {
-        var pending = emailVerificationRepository.findByUserIdAndConsumedAtIsNull(user.getId());
-        pending.forEach(item -> item.setConsumedAt(OffsetDateTime.now()));
-        emailVerificationRepository.saveAll(pending);
-
-        var code = passwordService.generateVerificationCode();
-        var verification = new EmailVerificationEntity();
-        verification.setUserId(user.getId());
-        verification.setEmail(user.getEmail());
-        verification.setCode(code);
-        verification.setTokenHash(verificationCodeHash(user.getEmail(), code));
-        verification.setExpiresAt(OffsetDateTime.now().plusSeconds(EMAIL_CODE_TTL_SECONDS));
-        emailVerificationRepository.save(verification);
-
-        emailOutboxService.send(
-                user.getEmail(),
-                "auth_email_verification",
-                "RentAI 邮箱验证码",
-                "你的 RentAI 邮箱验证码是 %s，15 分钟内有效。".formatted(code));
-    }
-
-    /** 开发态回显验证码（旧版 RENTAI_DEV_EMAIL_CODES 默认开启，此处保持同样默认） */
-    private String latestCodeForDev(Long userId) {
-        return emailVerificationRepository.findByUserIdAndConsumedAtIsNull(userId).stream()
-                .reduce((first, second) -> second)
-                .map(EmailVerificationEntity::getCode)
-                .orElse(null);
-    }
-
     private void ensureDefaultPreferences(Long userId) {
         var preference = userPreferenceRepository.findById(userId).orElseGet(() -> {
             var created = new UserPreferenceEntity();
@@ -440,10 +298,6 @@ public class AuthService {
             user.setUpdatedAt(OffsetDateTime.now());
             log.info("Upgraded legacy pbkdf2 password to bcrypt for user {}", user.getId());
         }
-    }
-
-    private String verificationCodeHash(String email, String code) {
-        return passwordService.sha256Hex("email-verification:" + normalizeEmail(email) + ":" + code);
     }
 
     /** 旧版密码策略：10-128 位、含字母和数字、无空白字符 */
@@ -517,14 +371,6 @@ public class AuthService {
 
     private String normalizeEmail(String value) {
         return orEmpty(value).trim().toLowerCase();
-    }
-
-    private String normalizeDisplayName(String value, String email) {
-        var displayName = orEmpty(value).trim();
-        if (displayName.isEmpty()) {
-            displayName = email.split("@", 2)[0];
-        }
-        return truncate(displayName, 64);
     }
 
     private String truncate(String value, int limit) {

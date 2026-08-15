@@ -443,7 +443,7 @@ public class TiandituClient implements MapProvider {
                 ? "http://api.tianditu.gov.cn" : tianditu.baseUrl();
     }
 
-    /** Key 取自配置中心（管理端「地图供应商」页），未配置时回落 env */
+    /** Key 取自配置中心（管理端「地图供应商」页） */
     private String serverKey() {
         return integrationSettings.mapKeys().tiandituServerKey();
     }

@@ -18,10 +18,6 @@ public record RentiProperties(
         Amap amap,
         Tianditu tianditu,
         String mapProvider,
-        Deepseek deepseek,
-        Qdrant qdrant,
-        Jina jina,
-        Neo4j neo4j,
         String curlHelperUrl,
         String imageProxy,
         String imageCacheDir
@@ -46,29 +42,9 @@ public record RentiProperties(
     public record Agent(String baseUrl, long timeoutSeconds) {
     }
 
-    public record Amap(String webServiceKey, String baseUrl) {
+    public record Amap(String baseUrl) {
     }
 
-    public record Tianditu(String serverKey, String baseUrl) {
-    }
-
-    public record Deepseek(String apiKey, String baseUrl, String chatModel) {
-    }
-
-    public record Qdrant(String url, String apiKey, String collection) {
-    }
-
-    public record Jina(String url, String apiKey, String model) {
-    }
-
-    public record Neo4j(
-            String uri,
-            String username,
-            String password,
-            String database,
-            String proxyUrl,
-            boolean insecureSkipVerify,
-            String instances
-    ) {
+    public record Tianditu(String baseUrl) {
     }
 }

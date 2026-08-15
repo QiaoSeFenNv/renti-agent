@@ -5,9 +5,9 @@ spring:
     virtual:
       enabled: true
   datasource:
-    url: ${DATABASE_URL:jdbc:postgresql://127.0.0.1:5432/postgres}
-    username: ${DATABASE_USERNAME:postgres}
-    password: ${DATABASE_PASSWORD:}
+    url: ${DATABASE_URL}
+    username: ${DATABASE_USERNAME}
+    password: ${DATABASE_PASSWORD}
     hikari:
       maximum-pool-size: 10
       connection-timeout: 5000
@@ -49,35 +49,14 @@ renti:
   agent:
     base-url: ${AGENT_SERVICE_URL:http://127.0.0.1:8001}
     timeout-seconds: 120
+  # 外部服务凭据/地址全部由数据库 platform_config(system_integrations) 配置，见管理后台页面。
+  # 以下仅保留固定默认基础 URL（不含密钥），密钥统一在后台配置。
   amap:
-    web-service-key: ${AMAP_WEB_SERVICE_KEY:}
     base-url: https://restapi.amap.com
-  # 地图供应商：tianditu（默认）/ amap；主选失败自动降级另一家（DB mapProviders 段可覆盖）
   map-provider: tianditu
   tianditu:
-    server-key: ${TIANDITU_SERVER_KEY:}
     base-url: http://api.tianditu.gov.cn
-  # 外部服务凭据由数据库 platform_config(system_integrations) 配置，.env 不再兜底（部署只需配置 DATABASE_*）
-  deepseek:
-    api-key: ${DEEPSEEK_API_KEY:}
-    base-url: ${DEEPSEEK_BASE_URL:}
-    chat-model: ${DEEPSEEK_CHAT_MODEL:}
-  qdrant:
-    url: ${QDRANT_URL:}
-    api-key: ${QDRANT_API_KEY:}
-    collection: ${QDRANT_COLLECTION:}
-  jina:
-    url: ${JINA_URL:}
-    api-key: ${JINA_APIKEY:}
-    model: ${JINA_MODEL:}
-  neo4j:
-    uri: ${NEO4J_URI:}
-    username: ${NEO4J_USERNAME:}
-    password: ${NEO4J_PASSWORD:}
-    database: ${NEO4J_DATABASE:}
-    proxy-url: ${NEO4J_PROXY_URL:}
-    insecure-skip-verify: ${NEO4J_INSECURE_SKIP_VERIFY:false}
-  # curl_cffi 转发中继（agent-service 的 /internal/embedding|rerank）；DB system 段可覆盖
-  curl-helper-url: ${RENTI_CURL_HELPER_URL:}
-  image-cache-dir: ${RENTI_IMAGE_CACHE_DIR:data/listing-images}
+  # 默认本地回调（本地开发），生产在管理后台配置
+  curl-helper-url: ${RENTI_CURL_HELPER_URL:http://127.0.0.1:8001}
+  image-cache-dir: data/listing-images
   image-proxy: ${RENTI_IMAGE_PROXY:http://127.0.0.1:7897}

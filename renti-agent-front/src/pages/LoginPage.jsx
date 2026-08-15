@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Link, useLocation, useNavigate } from 'react-router-dom'
+import { useLocation, useNavigate } from 'react-router-dom'
 
 import AuthShell from '../components/site/AuthShell.jsx'
 import Button from '../components/ui/Button.jsx'
@@ -26,13 +26,6 @@ function LoginPage() {
   const [fieldErrors, setFieldErrors] = useState({})
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
-  const [guestLoading, setGuestLoading] = useState(false)
-
-  const goVerify = (verifyEmail, devCode) => {
-    navigate('/register', {
-      state: { step: 'verify', email: verifyEmail || email, devCode: devCode || '' },
-    })
-  }
 
   const handleSubmit = async (event) => {
     event.preventDefault()
@@ -46,11 +39,6 @@ function LoginPage() {
     setLoading(true)
     try {
       const data = await login({ email: email.trim(), password, turnstileToken })
-      if (data?.requiresVerification) {
-        setError('该邮箱尚未完成验证，请先输入验证码完成验证。')
-        goVerify(data.email, data.devVerificationCode)
-        return
-      }
       if (data?.ok && data?.user) {
         navigate(location.state?.from || '/cities', { replace: true })
         return
@@ -60,11 +48,6 @@ function LoginPage() {
       window.turnstile?.reset()
       setTurnstileToken('')
     } catch (err) {
-      if (err?.code === 'email_unverified' || err?.payload?.requiresVerification) {
-        setError('该邮箱尚未完成验证，请先输入验证码完成验证。')
-        goVerify(err?.payload?.email, err?.payload?.devVerificationCode)
-        return
-      }
       setFieldErrors(err?.payload?.fieldErrors || {})
       setError(err.message || '登录失败，请稍后重试。')
       window.turnstile?.reset()
@@ -123,10 +106,7 @@ function LoginPage() {
           <OAuthSection />
 
           <p className="mt-6 text-center text-sm text-ink-500">
-            没有账号？
-            <Link to="/register" className="ml-1 font-medium text-brand-300 transition hover:text-brand-200">
-              去注册
-            </Link>
+            没有账号？请联系管理员开通或使用游客登录。
           </p>
         </CardBody>
       </Card>

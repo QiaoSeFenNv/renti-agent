@@ -11,7 +11,6 @@ import com.renti.agent.infrastructure.persistence.entity.SubscriptionTokenEntity
 import com.renti.agent.infrastructure.persistence.repository.SubscriberRepository;
 import com.renti.agent.infrastructure.persistence.repository.SubscriptionEventRepository;
 import com.renti.agent.infrastructure.persistence.repository.SubscriptionTokenRepository;
-import com.renti.agent.modules.auth.application.EmailOutboxService;
 import com.renti.agent.modules.auth.application.PasswordService;
 import com.renti.agent.modules.subscription.application.dto.SubscribeRequest;
 import lombok.RequiredArgsConstructor;
@@ -40,7 +39,6 @@ public class SubscriptionService {
     private final SubscriptionTokenRepository subscriptionTokenRepository;
     private final SubscriptionEventRepository subscriptionEventRepository;
     private final PasswordService passwordService;
-    private final EmailOutboxService emailOutboxService;
 
     /** POST /api/home/subscribe */
     @Transactional
@@ -83,12 +81,7 @@ public class SubscriptionService {
 
         var confirmUrl = subscriptionUrl(PURPOSE_CONFIRM, confirmToken);
         var unsubscribeUrl = subscriptionUrl(PURPOSE_UNSUBSCRIBE, unsubscribeToken);
-        emailOutboxService.send(
-                email,
-                "subscription_double_opt_in",
-                "确认订阅 RentAI 城市租房报告",
-                "请点击确认订阅：%s\n如需退订：%s".formatted(confirmUrl, unsubscribeUrl));
-        log.info("subscription request email={} source={} status={}", email, source, status);
+        log.info("subscription request email={} source={} status={} confirmUrl={}", email, source, status, confirmUrl);
 
         var body = new LinkedHashMap<String, Object>();
         body.put("ok", true);

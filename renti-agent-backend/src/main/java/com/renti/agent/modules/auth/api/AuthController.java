@@ -9,9 +9,7 @@ import com.renti.agent.modules.auth.application.SessionService;
 import com.renti.agent.modules.auth.application.UserPrincipal;
 import com.renti.agent.modules.auth.application.dto.ChangePasswordRequest;
 import com.renti.agent.modules.auth.application.dto.LoginRequest;
-import com.renti.agent.modules.auth.application.dto.RegisterRequest;
 import com.renti.agent.modules.auth.application.dto.SessionRequest;
-import com.renti.agent.modules.auth.application.dto.VerifyEmailRequest;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.RequiredArgsConstructor;
@@ -98,20 +96,6 @@ public class AuthController {
                     + java.net.URLEncoder.encode(exception.getMessage() == null ? "登录失败" : exception.getMessage(),
                             java.nio.charset.StandardCharsets.UTF_8)));
         }
-    }
-
-    @PostMapping("/api/auth/register")
-    public Map<String, Object> register(@RequestBody RegisterRequest request) {
-        var result = authService.register(request);
-        log.info("auth register email={} ok={}", request.email(), result.get("ok"));
-        return result;
-    }
-
-    @PostMapping("/api/auth/verify-email")
-    public Map<String, Object> verifyEmail(@RequestBody VerifyEmailRequest request) {
-        var result = authService.verifyEmail(request);
-        log.info("auth verify-email email={} ok={}", request.email(), result.get("ok"));
-        return result;
     }
 
     @PostMapping("/api/auth/login")

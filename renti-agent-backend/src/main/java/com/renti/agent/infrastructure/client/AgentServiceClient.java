@@ -14,7 +14,6 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.renti.agent.common.config.RentiProperties;
 import com.renti.agent.common.exception.BusinessException;
 
 import lombok.RequiredArgsConstructor;
@@ -34,12 +33,11 @@ public class AgentServiceClient {
             new ParameterizedTypeReference<>() {
             };
 
-    private final RentiProperties properties;
     private final HttpClientFactory httpClientFactory;
     private final ObjectMapper objectMapper;
     private final com.renti.agent.modules.platform.application.IntegrationSettingsService integrationSettings;
 
-    /** 运行时 Agent 服务地址：DB 优先、env 兜底 */
+    /** 运行时 Agent 服务地址：DB 配置 */
     private String agentBaseUrl() {
         return integrationSettings.system().agentBaseUrl();
     }
@@ -109,12 +107,11 @@ public class AgentServiceClient {
     }
 
     private void streamLines(String path, Map<String, Object> payload, Consumer<String> onLine) {
-        var agent = properties.agent();
         try {
             var body = objectMapper.writeValueAsBytes(withRuntimeConfig(payload));
             var request = HttpRequest.newBuilder()
                     .uri(URI.create(agentBaseUrl().replaceAll("/+$", "") + path))
-                    .timeout(Duration.ofSeconds(Math.max(agent.timeoutSeconds(), 60)))
+                    .timeout(Duration.ofSeconds(120))
                     .header("Content-Type", MediaType.APPLICATION_JSON_VALUE)
                     .POST(HttpRequest.BodyPublishers.ofByteArray(body))
                     .build();
@@ -161,7 +158,6 @@ public class AgentServiceClient {
     }
 
     private RestClient client() {
-        var agent = properties.agent();
-        return httpClientFactory.create(agentBaseUrl(), "", agent.timeoutSeconds());
+        return httpClientFactory.create(agentBaseUrl(), "", 120);
     }
 }

@@ -334,13 +334,7 @@ public class SystemIntegrationsConfigService {
         addSecretFlags(neo4j, List.of("apiKey"));
         addSecretFlags(llm, List.of("deepseekApiKey"));
 
-        // 认证/邮件段：smtp 密码保留原文 + passwordConfigured 标记
         var auth = asMap(safe.get("auth"));
-        if (auth.get("smtp") instanceof Map<?, ?> smtpMap) {
-            var smtp = asMap(smtpMap);
-            smtp.put("passwordConfigured", !String.valueOf(smtp.getOrDefault("password", "")).isBlank());
-            auth.put("smtp", smtp);
-        }
 
         var result = new LinkedHashMap<String, Object>();
         result.put("rag", rag);

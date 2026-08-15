@@ -337,7 +337,7 @@ public class AmapClient implements MapProvider {
         return restClient;
     }
 
-    /** Key 取自配置中心（管理端「地图供应商」页），未配置时回落 env */
+    /** Key 取自配置中心（管理端「地图供应商」页） */
     private String apiKey() {
         return integrationSettings.mapKeys().amapWebServiceKey();
     }

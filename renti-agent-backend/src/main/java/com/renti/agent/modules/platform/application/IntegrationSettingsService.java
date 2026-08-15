@@ -180,9 +180,9 @@ public class IntegrationSettingsService {
         var section = section("llm");
         return new LlmSettings(
                 str(section, "provider", "openai"),
-                str(section, "deepseekApiKey", properties.deepseek().apiKey()),
-                str(section, "deepseekBaseUrl", properties.deepseek().baseUrl()),
-                str(section, "deepseekChatModel", properties.deepseek().chatModel()),
+                str(section, "deepseekApiKey", ""),
+                str(section, "deepseekBaseUrl", "https://api.deepseek.com"),
+                str(section, "deepseekChatModel", "deepseek-chat"),
                 num(section, "deepseekTimeoutSeconds", 30.0));
     }
 
@@ -277,24 +277,22 @@ public class IntegrationSettingsService {
         return result;
     }
 
-    /** 地图 Key：DB（mapProviders 段）优先、env 兜底 */
+    /** 地图 Key：DB（mapProviders 段）配置，无 env 兜底 */
     public MapKeys mapKeys() {
         var section = section("mapProviders");
         return new MapKeys(
-                str(section, "tiandituServerKey",
-                        properties.tianditu() == null ? "" : properties.tianditu().serverKey()),
-                str(section, "amapWebServiceKey",
-                        properties.amap() == null ? "" : properties.amap().webServiceKey()));
+                str(section, "tiandituServerKey", ""),
+                str(section, "amapWebServiceKey", ""));
     }
 
-    /** 系统运行参数：DB（system 段）优先、env 兜底 */
+    /** 系统运行参数：DB（system 段）配置，无 env 兜底 */
     public SystemSettings system() {
         var section = section("system");
         return new SystemSettings(
-                str(section, "curlHelperUrl", properties.curlHelperUrl()),
-                str(section, "imageProxy", properties.imageProxy()),
-                str(section, "agentBaseUrl", properties.agent() == null ? "" : properties.agent().baseUrl()),
-                str(section, "imageCacheDir", properties.imageCacheDir()));
+                str(section, "curlHelperUrl", ""),
+                str(section, "imageProxy", ""),
+                str(section, "agentBaseUrl", ""),
+                str(section, "imageCacheDir", "data/listing-images"));
     }
 
     /** Redis 集群配置（redis 段）：无实例即禁用，不回落 env */
@@ -382,12 +380,12 @@ public class IntegrationSettingsService {
     public RagSettings rag() {
         var section = section("rag");
         return new RagSettings(
-                str(section, "qdrantUrl", properties.qdrant().url()),
-                str(section, "qdrantApiKey", properties.qdrant().apiKey()),
-                str(section, "qdrantCollection", properties.qdrant().collection()),
-                str(section, "jinaUrl", properties.jina().url()),
-                str(section, "jinaApiKey", properties.jina().apiKey()),
-                str(section, "jinaModel", properties.jina().model()),
+                str(section, "qdrantUrl", ""),
+                str(section, "qdrantApiKey", ""),
+                str(section, "qdrantCollection", "renti_listings_v2"),
+                str(section, "jinaUrl", "https://api.jina.ai/v1/embeddings"),
+                str(section, "jinaApiKey", ""),
+                str(section, "jinaModel", "jina-embeddings-v3"),
                 str(section, "embeddingProvider", "auto"),
                 (int) num(section, "localEmbeddingDimensions", 384),
                 str(section, "embeddingBaseUrl", ""),
@@ -413,36 +411,23 @@ public class IntegrationSettingsService {
     public Neo4jSettings neo4j() {
         var section = section("neo4j");
         return new Neo4jSettings(
-                str(section, "url", properties.neo4j().uri()),
-                str(section, "username", properties.neo4j().username()),
-                firstNonBlank(str(section, "apiKey", ""), str(section, "password", ""),
-                        properties.neo4j().password()),
-                str(section, "database", properties.neo4j().database()),
+                str(section, "url", ""),
+                str(section, "username", "neo4j"),
+                firstNonBlank(str(section, "apiKey", ""), str(section, "password", "")),
+                str(section, "database", "neo4j"),
                 str(section, "transport", "http"),
-                str(section, "proxyUrl", properties.neo4j().proxyUrl()),
-                bool(section, "insecureSkipVerify", properties.neo4j().insecureSkipVerify()),
+                str(section, "proxyUrl", ""),
+                bool(section, "insecureSkipVerify", false),
                 num(section, "timeoutSeconds", 15.0),
-                neo4jInstances(section));
+                mergedNeo4jInstances(section));
     }
 
-    /** 合并 DB 段 instances 与 env NEO4J_INSTANCES（JSON），同城 env 优先覆盖 */
+    /** 按城市独立实例：DB 段 instances（数据库配置，无 env 兜底） */
     @SuppressWarnings("unchecked")
-    private Map<String, Neo4jSettings> neo4jInstances(Map<String, Object> section) {
+    private Map<String, Neo4jSettings> mergedNeo4jInstances(Map<String, Object> section) {
         var merged = new LinkedHashMap<String, Object>();
         if (section.get("instances") instanceof Map<?, ?> dbInstances) {
             merged.putAll((Map<String, Object>) dbInstances);
-        }
-        var envJson = properties.neo4j().instances();
-        if (envJson != null && !envJson.isBlank()) {
-            try {
-                Map<String, Object> envInstances = objectMapper.readValue(envJson,
-                        objectMapper.getTypeFactory().constructMapType(LinkedHashMap.class, String.class, Object.class));
-                if (envInstances != null) {
-                    merged.putAll(envInstances);
-                }
-            } catch (Exception exception) {
-                log.warn("NEO4J_INSTANCES JSON 解析失败: {}", exception.getMessage());
-            }
         }
         var result = new LinkedHashMap<String, Neo4jSettings>();
         for (var entry : merged.entrySet()) {
@@ -467,30 +452,16 @@ public class IntegrationSettingsService {
     }
 
     /** SMTP 邮件配置 */
-    public record MailSettings(
-            boolean enabled, String host, int port, String username, String password,
-            String from, boolean ssl, double timeoutSeconds) {
-    }
-
-    /** 认证配置：游客登录开关 + SMTP */
-    public record AuthSettings(boolean guestLoginEnabled, MailSettings smtp) {
-    }
-
+    /** 认证配置：游客登录开关（SMTP 邮件已移除） */
     @SuppressWarnings("unchecked")
     public AuthSettings auth() {
         var section = section("auth");
-        var smtpRaw = section.get("smtp") instanceof Map<?, ?> map ? (Map<String, Object>) map : Map.<String, Object>of();
         return new AuthSettings(
-                bool(section, "guestLoginEnabled", true),
-                new MailSettings(
-                        bool(smtpRaw, "enabled", false),
-                        str(smtpRaw, "host", ""),
-                        (int) Math.round(num(smtpRaw, "port", 465)),
-                        str(smtpRaw, "username", ""),
-                        str(smtpRaw, "password", ""),
-                        str(smtpRaw, "from", ""),
-                        bool(smtpRaw, "ssl", true),
-                        num(smtpRaw, "timeoutSeconds", 10.0)));
+                bool(section, "guestLoginEnabled", true));
+    }
+
+    /** 认证配置：游客登录开关 */
+    public record AuthSettings(boolean guestLoginEnabled) {
     }
 
     @SuppressWarnings("unchecked")
