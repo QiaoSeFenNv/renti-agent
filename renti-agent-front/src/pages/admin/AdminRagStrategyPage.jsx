@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import Button from '../../components/ui/Button.jsx'
 import { Card, CardBody, CardHeader } from '../../components/ui/Card.jsx'
+import { SelectField } from '../../components/ui/Input.jsx'
 import { LoadingBlock } from '../../components/ui/Feedback.jsx'
 import { ErrorBar, SuccessBar } from '../../features/admin/components/Notice.jsx'
 import { useAsyncData, useFlash } from '../../features/admin/hooks.js'
@@ -92,12 +93,11 @@ function AdminRagStrategyPage() {
                   <span className="mb-1 block text-xs font-medium text-ink-500">候选池倍率</span>
                   <input type="number" min="1" max="10" className={inputCls} value={draft.candidatePoolMultiplier} onChange={(e) => setField('candidatePoolMultiplier', e.target.value)} />
                 </label>
-                <label className="block w-40">
-                  <span className="mb-1 block text-xs font-medium text-ink-500">扩展生成方式</span>
-                  <select className={inputCls} value={draft.queryExpansionProvider} onChange={(e) => setField('queryExpansionProvider', e.target.value)}>
+                <div className="block w-40">
+                  <SelectField label="扩展生成方式" value={draft.queryExpansionProvider} onChange={(e) => setField('queryExpansionProvider', e.target.value)}>
                     <option value="llm">llm（大模型生成）</option>
-                  </select>
-                </label>
+                  </SelectField>
+                </div>
               </div>
             </div>
 

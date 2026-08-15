@@ -1,7 +1,7 @@
 /**
  * 筛选条：一行排布筛选控件 + 提交按钮，回车触发查询。
  */
-import { SelectChevron } from '../../../components/ui/Input.jsx'
+import { CelSelect } from '../../../components/ui/CelSelect.jsx'
 
 function FilterBar({ onSubmit, children, className = '' }) {
   return (
@@ -30,23 +30,12 @@ export function FilterInput({ label, className = 'w-44', ...rest }) {
   )
 }
 
-/** 筛选条内的紧凑下拉框 */
+/** 筛选条内的紧凑下拉框（赛璐珞风格） */
 export function FilterSelect({ label, className = 'w-40', children, ...rest }) {
   return (
     <label className={['block', className].join(' ')}>
       <span className="mb-1 block text-xs font-medium text-foam">{label}</span>
-      <span className="relative block">
-        <select
-          className={[
-            'h-9 w-full cursor-pointer appearance-none truncate rounded-[var(--radius-field)] border-2 border-abyss bg-hull pl-3 pr-8 text-sm text-ink-900',
-            'transition hover:border-mid focus:border-track focus:shadow-fresnel',
-          ].join(' ')}
-          {...rest}
-        >
-          {children}
-        </select>
-        <SelectChevron className="right-2.5" />
-      </span>
+      <CelSelect {...rest}>{children}</CelSelect>
     </label>
   )
 }

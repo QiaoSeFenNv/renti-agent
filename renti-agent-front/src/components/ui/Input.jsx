@@ -1,4 +1,5 @@
 import { useId } from 'react'
+import { CelSelect } from './CelSelect.jsx'
 
 /**
  * 文本输入框（含可选 label 与错误提示）：深色内嵌场 + 墨线描边，聚焦描边变赛道绿 + 菲涅尔。
@@ -62,7 +63,7 @@ export function SelectChevron({ className = 'right-3' }) {
   )
 }
 
-/** 下拉选择框，样式与 TextField 对齐 */
+/** 下拉选择框，赛璐珞风格（内部用 CelSelect，兼容原 <option> children 写法） */
 export function SelectField({ label, error, className = '', id: idProp, children, ...rest }) {
   const autoId = useId()
   const id = idProp ?? autoId
@@ -73,20 +74,9 @@ export function SelectField({ label, error, className = '', id: idProp, children
           {label}
         </label>
       )}
-      <span className="relative block">
-        <select
-          id={id}
-          className={[
-            'field-surface h-[var(--field-h)] w-full cursor-pointer appearance-none truncate rounded-[var(--radius-field)] border-2 pl-3 pr-9 text-[length:var(--field-fs)]',
-            'transition duration-75 focus:shadow-fresnel',
-            error ? 'border-coral' : 'border-abyss hover:border-crest focus:border-track',
-          ].join(' ')}
-          {...rest}
-        >
-          {children}
-        </select>
-        <SelectChevron />
-      </span>
+      <CelSelect id={id} {...rest}>
+        {children}
+      </CelSelect>
       {error && <p className="mt-1.5 text-xs text-coral">{error}</p>}
     </div>
   )

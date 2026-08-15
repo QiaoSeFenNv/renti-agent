@@ -76,6 +76,18 @@ const LLM_FIELDS = [
   { key: 'apiKey', label: 'API Key', type: 'secret' },
   { key: 'timeoutSeconds', label: '超时（秒）', type: 'number' },
 ]
+
+/** 常见厂家预设（与个人 LLM 页 / 后端 UserSettingsService.LLM_VENDORS 对齐） */
+const LLM_VENDORS = [
+  { value: 'deepseek', label: 'DeepSeek', provider: 'openai', baseUrl: 'https://api.deepseek.com', models: ['deepseek-chat', 'deepseek-reasoner'] },
+  { value: 'qwen', label: '通义千问', provider: 'openai', baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode', models: ['qwen-plus', 'qwen-turbo', 'qwen-max'] },
+  { value: 'zhipu', label: '智谱清言', provider: 'openai', baseUrl: 'https://open.bigmodel.cn/api/paas/v4', models: ['glm-4-plus', 'glm-4-flash', 'glm-4-air'] },
+  { value: 'kimi', label: 'Kimi 月之暗面', provider: 'openai', baseUrl: 'https://api.moonshot.cn', models: ['moonshot-v1-8k', 'moonshot-v1-32k', 'moonshot-v1-128k'] },
+  { value: 'doubao', label: '豆包火山方舟', provider: 'openai', baseUrl: 'https://ark.cn-beijing.volces.com/api/v3', models: ['doubao-pro-32k', 'doubao-lite-32k'] },
+  { value: 'siliconflow', label: '硅基流动', provider: 'openai', baseUrl: 'https://api.siliconflow.cn/v1', models: ['Qwen/Qwen2.5-7B-Instruct', 'deepseek-ai/DeepSeek-V3'] },
+  { value: 'openai', label: 'OpenAI', provider: 'openai', baseUrl: 'https://api.openai.com/v1', models: ['gpt-4o', 'gpt-4o-mini', 'gpt-4.1'] },
+  { value: 'anthropic', label: 'Anthropic Claude', provider: 'anthropic', baseUrl: 'https://api.anthropic.com', models: ['claude-sonnet-4-5', 'claude-opus-4-1', 'claude-haiku-4-5'] },
+]
 const EMBEDDING_FIELDS = [
   { key: 'kind', label: '类型', type: 'select', default: 'openai', options: [{ value: 'jina', label: 'jina' }, { value: 'openai', label: 'openai 兼容' }] },
   { key: 'url', label: 'URL', type: 'text' },
@@ -118,6 +130,8 @@ function AdminProvidersPage() {
 
   // 本地草稿
   const [llmDraft, setLlmDraft] = useState(null)
+  // LLM 模式：常见厂家（点商家胶囊追加降级链）/ 自定义（PoolEditor 全字段手填）
+  const [llmMode, setLlmMode] = useState('vendor')
   const [embDraft, setEmbDraft] = useState(null)
   const [rerankDraft, setRerankDraft] = useState(null)
   const [searchDraft, setSearchDraft] = useState(null)
@@ -129,6 +143,21 @@ function AdminProvidersPage() {
   const rerankProviders = rerankDraft ?? (Array.isArray(read(rag, 'rerankProviders')) ? rag.rerankProviders : [])
   const searchEngines = searchDraft ?? (Array.isArray(read(integrations?.search, 'engines')) ? integrations.search.engines : [])
   const mapProviders = mapDraft ?? (Array.isArray(mapData?.providers) ? mapData.providers : [])
+
+  /** 常见厂家模式：点商家胶囊把该厂家作为一条渠道追加进降级链（带出协议/BaseURL/模型，只待填 Key） */
+  const addVendorChannel = (vendor) => {
+    const next = [...llmProviders, {
+      name: vendor.label,
+      vendor: vendor.value,
+      provider: vendor.provider,
+      baseUrl: vendor.baseUrl,
+      chatModel: vendor.models?.[0] ?? '',
+      apiKey: '',
+      enabled: true,
+      timeoutSeconds: 30,
+    }]
+    setLlmDraft(next)
+  }
 
   const saveLlm = async () => {
     setSaving(true); setSaveError(null)
@@ -244,7 +273,73 @@ function AdminProvidersPage() {
           }
         />
         <CardBody>
-          {tab === 'llm' && <PoolEditor rows={llmProviders} onChange={setLlmDraft} fields={LLM_FIELDS} empty={{ name: '', provider: 'openai', baseUrl: '', chatModel: '', apiKey: '', enabled: true, timeoutSeconds: 30 }} />}
+          {tab === 'llm' && (
+            <div className="space-y-4">
+              {/* 模式 toggle：常见厂家 / 自定义 */}
+              <div className="inline-flex gap-1 rounded-lg bg-surface p-1" role="group" aria-label="LLM 渠道来源">
+                {[
+                  { value: 'vendor', label: '常见厂家' },
+                  { value: 'custom', label: '自定义' },
+                ].map((option) => (
+                  <button
+                    key={option.value}
+                    type="button"
+                    onClick={() => setLlmMode(option.value)}
+                    aria-pressed={llmMode === option.value}
+                    className={[
+                      'cel-chip rounded-md px-3 py-1 text-xs font-medium transition',
+                      llmMode === option.value ? 'cel-chip-active' : 'cel-chip-idle',
+                    ].join(' ')}
+                  >
+                    {option.label}
+                  </button>
+                ))}
+              </div>
+
+              {llmMode === 'vendor' ? (
+                <>
+                  {/* 商家胶囊：点即追加该厂家为一条降级渠道 */}
+                  <div>
+                    <p className="mb-2 text-xs text-ink-500">点击厂家追加到降级链，自动带出协议 / Base URL / 模型，只需填 API Key</p>
+                    <div className="flex flex-wrap gap-2">
+                      {LLM_VENDORS.map((v) => (
+                        <button
+                          key={v.value}
+                          type="button"
+                          onClick={() => addVendorChannel(v)}
+                          className="cel-chip cel-chip-idle rounded-md px-3 py-1.5 text-xs font-medium transition"
+                        >
+                          + {v.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  {/* 降级链：vendor 渠道走精简编辑（协议/BaseURL/模型只读，Key 可填，可拖序/删） */}
+                  <PoolEditor
+                    rows={llmProviders}
+                    onChange={setLlmDraft}
+                    fields={[
+                      { key: 'name', label: '名称', type: 'text' },
+                      { key: 'provider', label: '协议', type: 'select', default: 'openai', options: [
+                        { value: 'openai', label: 'openai（OpenAI 兼容）' },
+                        { value: 'anthropic', label: 'anthropic' },
+                        { value: 'gemini', label: 'gemini（Google Gemini）' },
+                        { value: 'azure', label: 'azure（Azure OpenAI）' },
+                        { value: 'ollama', label: 'ollama（本地，无需 Key）' },
+                      ] },
+                      { key: 'baseUrl', label: 'Base URL', type: 'text' },
+                      { key: 'chatModel', label: '模型名', type: 'text' },
+                      { key: 'apiKey', label: 'API Key', type: 'secret' },
+                      { key: 'timeoutSeconds', label: '超时（秒）', type: 'number' },
+                    ]}
+                    empty={{ name: '', provider: 'openai', baseUrl: '', chatModel: '', apiKey: '', enabled: true, timeoutSeconds: 30 }}
+                  />
+                </>
+              ) : (
+                <PoolEditor rows={llmProviders} onChange={setLlmDraft} fields={LLM_FIELDS} empty={{ name: '', provider: 'openai', baseUrl: '', chatModel: '', apiKey: '', enabled: true, timeoutSeconds: 30 }} />
+              )}
+            </div>
+          )}
           {tab === 'embedding' && <PoolEditor rows={embeddingProviders} onChange={setEmbDraft} fields={EMBEDDING_FIELDS} empty={{ kind: 'openai', url: '', apiKey: '', model: '' }} />}
           {tab === 'rerank' && <PoolEditor rows={rerankProviders} onChange={setRerankDraft} fields={RERANK_FIELDS} empty={{ url: '', apiKey: '', model: '' }} />}
           {tab === 'search' && <PoolEditor rows={searchEngines} onChange={setSearchDraft} fields={SEARCH_FIELDS} empty={{ name: '', provider: 'langsearch', apiKey: '', endpoint: '', enabled: true, monthlyQuota: 0 }} />}

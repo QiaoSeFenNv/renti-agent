@@ -12,6 +12,7 @@
  * @param {(page: number) => void} props.onChange
  */
 import { useEffect, useState } from 'react'
+import { CelSelect } from '../../../components/ui/CelSelect.jsx'
 
 /** 当前页附近的页码 + 首尾页，不连续处插入 'gap-*' 占位（渲染成不可点的省略号） */
 function pageWindow(page, totalPages, span = 2) {
@@ -90,18 +91,13 @@ function Pagination({
         {typeof onPageSizeChange === 'function' && (
           <label className="flex items-center gap-1">
             <span className="sr-only">每页条数</span>
-            <select
+            <CelSelect
               value={pageSize}
               onChange={(event) => onPageSizeChange(Number(event.target.value))}
-              className="h-7 rounded-full border-0 bg-surface px-2 text-xs text-ink-600 ring-1 ring-inset ring-ink-200/70 focus:ring-brand-500/60"
               aria-label="每页条数"
-            >
-              {pageSizeOptions.map((size) => (
-                <option key={size} value={size}>
-                  {size} 条/页
-                </option>
-              ))}
-            </select>
+              className="w-28"
+              options={pageSizeOptions.map((size) => ({ value: size, label: `${size} 条/页` }))}
+            />
           </label>
         )}
       </span>

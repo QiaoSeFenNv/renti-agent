@@ -1160,3 +1160,48 @@ html.vt-switching *::after {
     animation: none;
   }
 }
+
+  /* ── 赛璐珞下拉选择（CelSelect）：触发器墨线描边 + 弹出面板泡沫白底 ── */
+  .cel-trigger {
+    background-color: #0B1021;
+    color: #EEF4FF;
+    border: 2px solid #0B1021;
+    box-shadow: 2px 2px 0 0 #0B1021;
+    transition: border-color 0.15s, transform 0.1s, box-shadow 0.1s;
+  }
+  .cel-trigger:hover {
+    border-color: #41FF7D;
+    transform: translate(-1px, -1px);
+    box-shadow: 3px 3px 0 0 #0B1021;
+  }
+  .cel-trigger:focus,
+  .cel-trigger[aria-expanded='true'] {
+    border-color: #41FF7D;
+  }
+  html[data-theme='light'] .cel-trigger {
+    background-color: rgb(var(--color-surface));
+    color: rgb(var(--color-ink-900));
+  }
+
+  .cel-panel {
+    background-color: #EEF4FF;            /* 泡沫白底 */
+    color: rgb(19 30 46);
+    border: 2px solid #0B1021;
+    box-shadow: 3px 3px 0 0 #0B1021;
+  }
+  html[data-theme='light'] .cel-panel {
+    background-color: #FFFFFF;
+  }
+  /* 选项：hover 描边赛道绿，选中深渊蓝底白字 */
+  .cel-option-active {
+    background-color: rgb(65 255 125 / 0.18);   /* 赛道绿淡底 */
+    border-left: 3px solid #41FF7D;
+    padding-left: calc(0.75rem - 3px);
+  }
+  .cel-option-selected {
+    background-color: #0E2F5E;            /* 深渊蓝 */
+    color: #EEF4FF;
+  }
+  .cel-option-selected .bg-track {
+    background-color: #41FF7D;
+  }

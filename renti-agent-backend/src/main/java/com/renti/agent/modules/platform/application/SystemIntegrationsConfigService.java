@@ -296,6 +296,8 @@ public class SystemIntegrationsConfigService {
             member.put("baseUrl", baseUrl);
             member.put("apiKey", text(item.get("apiKey"), ""));
             member.put("chatModel", chatModel);
+            // vendor：常见厂家标识（deepseek/qwen/...），空串表示自定义渠道；用于后台区分两类来源
+            member.put("vendor", text(item.get("vendor"), ""));
             member.put("modelProfiles", asMap(item.get("modelProfiles")));
             member.put("enabled", bool(item.get("enabled"), true));
             member.put("timeoutSeconds", boundedDouble(item.get("timeoutSeconds"), 30.0, 1.0, 300.0));
