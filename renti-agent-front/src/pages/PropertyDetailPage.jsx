@@ -377,7 +377,7 @@ function PropertyDetailPage() {
           </div>
 
           <aside className="animate-fade-up">
-            <section className="rounded-2xl bg-surface p-5 shadow-card ring-1 ring-white/[0.06] lg:sticky lg:top-20">
+            <section className="cel-ink shadow-ink rounded-2xl bg-surface p-5 lg:sticky lg:top-20">
               <div className="flex items-start justify-between gap-3">
                 <div className="min-w-0">
                   <h1 className="text-lg font-semibold leading-7 text-ink-900">{detail.title}</h1>
@@ -443,7 +443,7 @@ function PropertyDetailPage() {
 
               <dl className="mt-4 grid grid-cols-2 gap-3 border-t border-ink-100 pt-4">
                 {specs.map((spec) => (
-                  <div key={spec.label} className="rounded-xl bg-ink-50 px-3 py-2">
+                  <div key={spec.label} className="cel-ink rounded-xl bg-ink-50 px-3 py-2">
                     <dt className="text-[10px] font-medium uppercase tracking-wide text-ink-400">{spec.label}</dt>
                     <dd className="mt-0.5 truncate text-sm font-medium text-ink-800">{spec.value}</dd>
                   </div>
@@ -477,7 +477,7 @@ function PropertyDetailPage() {
         </div>
 
         {/* AI 评估：三卡 + 洞察 + 优劣（进页自动生成，后端缓存） */}
-        <section className="mt-6 rounded-2xl bg-surface p-5 shadow-card ring-1 ring-white/[0.06]" aria-label="AI 评估">
+        <section className="mt-6 cel-ink shadow-ink rounded-2xl bg-surface p-5" aria-label="AI 评估">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h2 className="text-sm font-semibold text-ink-900">AI 评估</h2>
@@ -497,7 +497,7 @@ function PropertyDetailPage() {
           </div>
 
           {insight.status === 'idle' && (
-            <p className="mt-4 rounded-xl bg-ink-50 px-3 py-2.5 text-xs leading-5 text-ink-500">
+            <p className="mt-4 cel-ink rounded-xl bg-ink-50 px-3 py-2.5 text-xs leading-5 text-ink-500">
               还没有生成 AI 评估。点击「运行 AI 评估」，AI 会结合价格、周边配套与通勤数据给出评分、优势与注意事项。
             </p>
           )}
@@ -513,7 +513,7 @@ function PropertyDetailPage() {
           )}
 
           {insight.status === 'error' && (
-            <div className="mt-4 rounded-xl bg-rose-50 p-3 text-xs leading-5 text-rose-700 ring-1 ring-rose-100">
+            <div className="mt-4 cel-ink rounded-xl bg-rose-50 p-3 text-xs leading-5 text-rose-700">
               <p>{insight.error}</p>
               <Button variant="secondary" size="sm" className="mt-2" onClick={() => runInsight()}>
                 重试
@@ -532,7 +532,7 @@ function PropertyDetailPage() {
           )}
 
           {analysisWarnings.length > 0 && (
-            <ul className="mt-3 space-y-1 rounded-xl bg-amber-50 px-3 py-2.5 text-xs leading-5 text-amber-800 ring-1 ring-amber-100">
+            <ul className="mt-3 space-y-1 cel-ink rounded-xl bg-amber-50 px-3 py-2.5 text-xs leading-5 text-amber-800">
               {analysisWarnings.map((warning) => (
                 <li key={warning}>{warning}</li>
               ))}
@@ -542,7 +542,7 @@ function PropertyDetailPage() {
           {insight.status === 'loading' && (
             <div className="mt-4 space-y-2">
               {streamInsightText && (
-                <div className="rounded-xl bg-ink-50 px-4 py-3">
+                <div className="cel-ink rounded-xl bg-ink-50 px-4 py-3">
                   <p className="whitespace-pre-wrap text-sm leading-6 text-ink-600">
                     {streamInsightText}
                     <span className="inline-block h-4 w-0.5 animate-pulse bg-brand-400 align-text-bottom" />
@@ -613,7 +613,7 @@ function PropertyDetailPage() {
           const hasPois = detail.nearbyPois.length > 0
           if (!hasMap && !hasAnchors && !hasPois && commuteRows.length === 0) return null
           return (
-            <section className="mt-6 rounded-2xl bg-surface p-5 shadow-card ring-1 ring-white/[0.06]" aria-label="通勤与周边">
+            <section className="mt-6 cel-ink shadow-ink rounded-2xl bg-surface p-5" aria-label="通勤与周边">
               <h2 className="text-sm font-semibold text-ink-900">通勤与周边</h2>
               <div className="mt-3 grid gap-4 lg:grid-cols-[minmax(0,1fr)_320px]">
                 {hasMap && (
@@ -635,7 +635,7 @@ function PropertyDetailPage() {
                       const mode = Number.isFinite(Number(transit.durationSeconds)) ? '公交' : '驾车'
                       const lines = Array.isArray(transit.lines) ? transit.lines.filter(Boolean) : []
                       return (
-                        <div key={`${item.anchor}-${index}`} className="rounded-xl bg-brand-600/10 px-3 py-2.5 ring-1 ring-brand-400/20">
+                        <div key={`${item.anchor}-${index}`} className="cel-ink rounded-xl bg-brand-600/10 px-3 py-2.5">
                           <div className="flex items-center justify-between gap-2">
                             <span className="flex min-w-0 items-center gap-1.5 text-sm text-ink-800">
                               <span aria-hidden="true">{/家/.test(String(item.anchor)) ? '🏠' : '🏢'}</span>
@@ -652,7 +652,7 @@ function PropertyDetailPage() {
                     {commuteRows.map((item, index) => (
                       <div
                         key={`${item.label}-${index}`}
-                        className="flex items-center justify-between gap-2 rounded-xl bg-ink-50 px-3 py-2.5"
+                        className="cel-ink flex items-center justify-between gap-2 rounded-xl bg-ink-50 px-3 py-2.5"
                       >
                         <span className="flex min-w-0 items-center gap-2 text-sm text-ink-700">
                           <CommuteIcon name={item.icon} />
@@ -678,7 +678,7 @@ function PropertyDetailPage() {
                     {detail.nearbyPois.slice(0, 10).map((poi, index) => (
                       <span
                         key={`${poi.name}-${index}`}
-                        className="inline-flex items-center gap-1 rounded-full bg-ink-50 px-2.5 py-1 text-xs text-ink-600 ring-1 ring-white/10"
+                        className="cel-ink inline-flex items-center gap-1 rounded-full bg-ink-50 px-2.5 py-1 text-xs text-ink-600"
                       >
                         {poi.name}
                         {Number.isFinite(Number(poi.distanceM)) && (
