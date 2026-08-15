@@ -36,6 +36,10 @@ build/
 *.sqlite
 .local-postgres/
 
+# Python
+__pycache__/
+*.pyc
+
 # Temp
 tmp/
 temp/
@@ -59,3 +63,6 @@ renti-agent-front/review.js
 *.jpg
 *.png
 *.jpeg
+
+# 空文件，防止误提交
+save_import.json

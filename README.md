@@ -1,6 +1,6 @@
-# Renti Agent Pro
+# Rentti Agent Pro
 
-地图驱动的 AI 租房决策平台 - 全栈重构版
+地图驱动的 AI 租房决策平台。
 
 ## 技术栈
 
@@ -9,6 +9,16 @@
 - **前端**：React 18 + Vite + Tailwind CSS
 - **向量检索**：Qdrant + Jina Embeddings
 - **图数据库**：Neo4j
+
+## 目录结构
+
+```
+renti-agent-backend/       # Java Spring Boot 后端
+  agent-service/           # Python AI 服务（LangGraph 工作流）
+  scripts/                 # 房源采集脚本
+  src/                     # 后端源码
+renti-agent-front/         # React 前端
+```
 
 ## 快速启动
 
@@ -25,18 +35,18 @@ powershell -ExecutionPolicy Bypass -File renti-agent-backend\scripts\start-all.p
 
 ### 手动启动
 ```bash
-# 1. 启动 PostgreSQL (端口 55432)
+# 1. 启动 PostgreSQL（端口 55432）
 pg_ctl -D path/to/data start
 
-# 2. 启动后端 (端口 8080)
+# 2. 启动后端（端口 8080）
 cd renti-agent-backend
 mvn spring-boot:run
 
-# 3. 启动 AI 服务 (端口 8001)
+# 3. 启动 AI 服务（端口 8001）
 cd renti-agent-backend/agent-service
 uv run uvicorn app.main:app --host 127.0.0.1 --port 8001
 
-# 4. 启动前端 (端口 5173)
+# 4. 启动前端（端口 5173）
 cd renti-agent-front
 npm install
 npm run dev
@@ -65,9 +75,9 @@ npm run dev
 
 ## 文档
 
-- [迁移报告](MIGRATION-REPORT.md)
 - [后端架构规范](renti-agent-backend/docs/CONVENTIONS.md)
 - [API 契约](renti-agent-backend/docs/API-CONTRACT.md)
+- [AI 服务契约](renti-agent-backend/docs/AGENT-SERVICE-CONTRACT.md)
 - [前端设计规范](renti-agent-front/docs/DESIGN-SPEC.md)
 
 ## 许可证
