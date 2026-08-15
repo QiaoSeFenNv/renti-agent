@@ -128,14 +128,14 @@ function LoginPage() {
                   placeholder="输入图上字符"
                   aria-label="验证码"
                   autoComplete="off"
-                  className="h-11 w-full flex-1 rounded-xl border-2 border-abyss bg-hull px-3.5 font-mono text-sm text-ink-900 outline-none transition placeholder:text-ink-400 focus:border-track"
+                  className="cel-field field-surface h-11 w-full flex-1 rounded-[var(--radius-field)] border-2 px-3.5 font-mono text-sm transition placeholder:text-ink-400 focus:border-track focus:shadow-fresnel"
                 />
                 {captchaImg ? (
-                  <button type="button" onClick={loadCaptcha} title="点击刷新" className="shrink-0 overflow-hidden rounded-xl border-2 border-abyss">
+                  <button type="button" onClick={loadCaptcha} title="点击刷新" className="cel-ink shrink-0 overflow-hidden rounded-xl">
                     <img src={captchaImg} alt="验证码" className="h-11 w-[110px] object-cover" />
                   </button>
                 ) : (
-                  <button type="button" onClick={loadCaptcha} className="shrink-0 rounded-xl border-2 border-brand-300/40 px-3 text-xs text-brand-300">加载</button>
+                  <button type="button" onClick={loadCaptcha} className="cel-ink shrink-0 rounded-xl px-3 py-2 text-xs">加载</button>
                 )}
               </div>
             </div>

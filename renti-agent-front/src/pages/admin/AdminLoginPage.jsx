@@ -90,7 +90,7 @@ function AdminLoginPage() {
               placeholder="用户名或邮箱"
               value={username}
               onChange={(event) => setUsername(event.target.value)}
-              className="h-11 w-full border-2 border-abyss bg-hull px-3.5 text-sm text-foam outline-none transition placeholder:text-crest/40 focus:border-track"
+              className="cel-field field-surface h-11 w-full rounded-[var(--radius-field)] border-2 px-3.5 text-sm transition placeholder:text-crest/40 focus:border-track focus:shadow-fresnel"
             />
           </div>
           <div>
@@ -101,7 +101,7 @@ function AdminLoginPage() {
               placeholder="请输入密码"
               value={password}
               onChange={(event) => setPassword(event.target.value)}
-              className="h-11 w-full border-2 border-abyss bg-hull px-3.5 text-sm text-foam outline-none transition placeholder:text-crest/40 focus:border-track"
+              className="cel-field field-surface h-11 w-full rounded-[var(--radius-field)] border-2 px-3.5 text-sm transition placeholder:text-crest/40 focus:border-track focus:shadow-fresnel"
             />
           </div>
 
@@ -116,14 +116,14 @@ function AdminLoginPage() {
                 placeholder="输入图上字符"
                 aria-label="验证码"
                 autoComplete="off"
-                className="h-11 w-full flex-1 border-2 border-abyss bg-hull px-3.5 font-mono text-sm text-foam outline-none transition placeholder:text-crest/40 focus:border-track"
+                className="cel-field field-surface h-11 w-full flex-1 rounded-[var(--radius-field)] border-2 px-3.5 font-mono text-sm transition placeholder:text-crest/40 focus:border-track focus:shadow-fresnel"
               />
               {captchaImg ? (
-                <button type="button" onClick={loadCaptcha} title="点击刷新" className="cel-ink shrink-0 overflow-hidden bg-hull">
+                <button type="button" onClick={loadCaptcha} title="点击刷新" className="cel-ink shrink-0 overflow-hidden">
                   <img src={captchaImg} alt="验证码" className="h-11 w-[110px] object-cover" />
                 </button>
               ) : (
-                <button type="button" onClick={loadCaptcha} className="cel-ink shrink-0 bg-abyss px-3 py-2 text-xs text-crest">加载</button>
+                <button type="button" onClick={loadCaptcha} className="cel-ink shrink-0 px-3 py-2 text-xs text-crest">加载</button>
               )}
             </div>
           </div>
