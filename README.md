@@ -34,9 +34,9 @@ renti-agent-front/         # React 前端
 cp .env.example .env.local
 ```
 
-打开 `.env.local`，只需要填 3 项即可启动：
+打开 `.env.local`，只需要填 5 项：
 - `DATABASE_URL`、`DATABASE_USERNAME`、`DATABASE_PASSWORD` — PostgreSQL 连接信息
-- `VITE_TIANDITU_WEB_KEY` — 天地图浏览器端 Key（免费注册 https://www.tianditu.gov.cn）
+- `VITE_TIANDITU_WEB_KEY`、`TIANDITU_SERVER_KEY` — 天地图 Key（免费注册 https://www.tianditu.gov.cn）
 
 其余所有配置（LLM / Qdrant / Neo4j / Redis / 地图 Key / 搜索引擎）**启动后**在管理后台页面填写，存入数据库即时生效，无需重启、无需配在环境变量里。
 
