@@ -75,9 +75,9 @@ public class AuthService {
             return error("invalid_input", "请检查注册信息。", fieldErrors);
         }
         // 邀请码校验：开启时必须有效；关闭时邀请码非空也尝试核销
-        var invite = inviteCodeService.findValid(request.inviteCode());
+        var inviteCode = inviteCodeService.findValidUserId(request.inviteCode());
         if (inviteCodeService.inviteRequired()) {
-            if (invite == null) {
+            if (inviteCode == null) {
                 return error("invalid_invite_code", "注册需要有效邀请码，请检查后重试。", Map.of("inviteCode", "请输入有效的邀请码。"));
             }
         }
@@ -95,11 +95,11 @@ public class AuthService {
         user = userRepository.save(user);
         ensureDefaultPreferences(user.getId());
 
-        if (invite != null) {
-            inviteCodeService.markUsed(invite, user.getId());
+        if (inviteCode != null) {
+            inviteCodeService.markUsed(request.inviteCode());
         }
 
-        log.info("user registered: userId={} usedInvite={}", user.getId(), invite != null);
+        log.info("user registered: userId={} usedInviteCode={}", user.getId(), inviteCode != null);
         return payload(
                 "ok", true,
                 "user", publicUser(user),
