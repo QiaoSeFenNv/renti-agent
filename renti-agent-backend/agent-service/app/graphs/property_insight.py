@@ -126,9 +126,8 @@ def run_property_insight(payload: dict[str, Any]) -> dict[str, Any]:
     status = str(result_state.get("status") or "fallback")
     model, provider = "", "local"
     if mode == "llm":
-        from app.config import settings as app_settings
-
-        model, provider = app_settings.deepseek_chat_model, "deepseek"
+        from app.llm import get_override_model
+        model, provider = get_override_model(), "deepseek"
 
     computed_at = datetime.now(UTC).isoformat()
     warnings = _string_list(insight.get("warnings"))[:8]
@@ -288,9 +287,8 @@ async def run_property_insight_stream(payload: dict[str, Any]):
     else:
         insight = _rule_insight(listing)
     if mode == "llm":
-        from app.config import settings as app_settings
-
-        model = app_settings.deepseek_chat_model
+        from app.llm import get_override_model
+        model = get_override_model()
 
     detail_patch = _build_detail_patch(insight, context, mode, model)
     warnings = _string_list(insight.get("warnings"))[:8]

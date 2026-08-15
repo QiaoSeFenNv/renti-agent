@@ -59,11 +59,20 @@ def _clean_endpoint(value: dict[str, Any]) -> dict[str, Any]:
 
 
 def llm_configured() -> bool:
+    """LLM 是否可用：请求级 override 已设置即为可用，不再依赖环境变量。"""
     if _llm_override.get() is not None:
         return True
     if _llm_disabled.get():
         return False
-    return bool(settings.deepseek_api_key and settings.deepseek_chat_model)
+    return False
+
+
+def get_override_model() -> str:
+    """返回当前请求 override 中的模型名，用于日志/元数据标注。"""
+    override = _llm_override.get()
+    if override:
+        return override.get("model") or "unknown"
+    return "unknown"
 
 
 def _build_model(endpoint: dict[str, Any], temperature: float, kwargs: dict[str, Any]):
@@ -82,9 +91,9 @@ def _build_model(endpoint: dict[str, Any], temperature: float, kwargs: dict[str,
             max_tokens=4096,
         )
     return ChatOpenAI(
-        base_url=endpoint.get("baseUrl") or settings.deepseek_base_url,
+        base_url=endpoint.get("baseUrl") or "https://api.deepseek.com",
         api_key=endpoint["apiKey"],
-        model=endpoint.get("model") or settings.deepseek_chat_model,
+        model=endpoint.get("model") or "deepseek-chat",
         temperature=temperature,
         timeout=settings.llm_timeout_seconds,
         max_retries=1,
@@ -97,24 +106,8 @@ def chat_model_candidates(temperature: float = 0.2, json_mode: bool = False) -> 
     override = _llm_override.get()
     if override is None and _llm_disabled.get():
         raise RuntimeError("平台 LLM 额度已用完，本次请求禁用平台模型。")
-    if override is None and not (settings.deepseek_api_key and settings.deepseek_chat_model):
-        raise RuntimeError("DeepSeek API 未配置。")
-    kwargs: dict[str, Any] = {}
-    if json_mode:
-        kwargs["response_format"] = {"type": "json_object"}
     if override is None:
-        return [
-            _build_model(
-                {
-                    "provider": "openai",
-                    "apiKey": settings.deepseek_api_key,
-                    "baseUrl": settings.deepseek_base_url,
-                    "model": settings.deepseek_chat_model,
-                },
-                temperature,
-                kwargs,
-            )
-        ]
+        raise RuntimeError("LLM 未配置。请先登录管理后台配置 LLM 接口提供商。")
     endpoints = [override, *override.get("fallbacks", [])]
     return [_build_model(endpoint, temperature, kwargs) for endpoint in endpoints]
 
@@ -136,7 +129,7 @@ def invoke_json(messages: list[Any], temperature: float = 0.2) -> dict[str, Any]
     cache_key = None
     if temperature <= _CACHEABLE_TEMPERATURE and redis_shard.enabled():
         override = _llm_override.get() or {}
-        model = override.get("model") or settings.deepseek_chat_model
+        model = override.get("model") or "deepseek-chat"
         cache_key = f"llm:{model}:{redis_shard.digest(_fingerprint(messages, temperature))}"
         cached = redis_shard.get_json(cache_key)
         if isinstance(cached, dict):
