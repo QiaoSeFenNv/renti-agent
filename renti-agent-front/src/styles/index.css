@@ -1216,3 +1216,39 @@ html.vt-switching *::after {
   .cel-option-selected .bg-track {
     background-color: #41FF7D;
   }
+
+  /* ── 赛璐珞菜单项（用户下拉等）：hover 赛道绿淡底 + 左侧赛道绿描边 ── */
+  .cel-menu-item {
+    color: rgb(238 244 255 / 0.85);
+  }
+  .cel-menu-item:hover {
+    background-color: rgb(65 255 125 / 0.18);
+    color: #41FF7D;
+    border-left: 3px solid #41FF7D;
+    padding-left: calc(1rem - 3px);
+  }
+  html[data-theme='light'] .cel-menu-item {
+    color: rgb(19 30 46 / 0.85);
+  }
+
+  /* ── 赛璐珞输入框（TextField / textarea）：墨线描边 + 块状投影，hover 描边赛道绿 ── */
+  .cel-field {
+    box-shadow: 2px 2px 0 0 #0B1021;
+    transition: border-color 0.15s, transform 0.1s, box-shadow 0.1s;
+  }
+  .cel-field:hover:not(:focus) {
+    border-color: #41FF7D;
+    transform: translate(-1px, -1px);
+    box-shadow: 3px 3px 0 0 #0B1021;
+  }
+  .cel-field:focus {
+    border-color: #41FF7D;
+  }
+  /* light 主题：墨线/投影用深墨色，避免黑边在白底过重 */
+  html[data-theme='light'] .cel-field {
+    box-shadow: 2px 2px 0 0 #1E293B;
+  }
+  html[data-theme='light'] .cel-field:hover:not(:focus) {
+    border-color: #41FF7D;
+    box-shadow: 3px 3px 0 0 #1E293B;
+  }

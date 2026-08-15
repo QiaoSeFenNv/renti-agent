@@ -787,7 +787,7 @@ function ImportsTab() {
                 onChange={(event) => setJsonText(event.target.value)}
                 rows={6}
                 placeholder='{"id": "demo-1", "title": "两室一厅", "price": "6500 元/月", "location": "徐汇区"}'
-                className="w-full rounded-xl border-0 bg-black/30 px-3.5 py-3 font-mono text-xs text-ink-900 ring-1 ring-inset ring-white/10 transition placeholder:text-ink-300 focus:bg-black/45 focus:ring-2 focus:ring-brand-500/80"
+                className="cel-field field-surface w-full rounded-[var(--radius-field)] border-2 border-abyss px-3.5 py-3 font-mono text-xs transition placeholder:text-ink-400 focus:border-track focus:shadow-fresnel"
               />
               {importState.message && (
                 <p
@@ -1214,15 +1214,13 @@ function SettingsTab() {
                   placeholder="sk-…"
                   onChange={(event) => updateField('personalLlmApiKey', event.target.value)}
                 />
-                <SelectField
-                  label="模型"
+                <TextField
+                  label="模型名"
                   value={settings?.personalLlmModel ?? ''}
+                  placeholder="如 deepseek-chat（自行填写）"
+                  hint="请填写该厂家实际可用的模型名"
                   onChange={(event) => updateField('personalLlmModel', event.target.value)}
-                >
-                  {(vendorPreset?.models || []).map((m) => (
-                    <option key={m} value={m}>{m}</option>
-                  ))}
-                </SelectField>
+                />
                 <TextField
                   label="Base URL"
                   value={vendorPreset?.baseUrl ?? ''}

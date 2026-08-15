@@ -25,7 +25,7 @@ export function TextField({
       <input
         id={id}
         className={[
-          'field-surface h-[var(--field-h)] w-full rounded-[var(--radius-field)] border-2 px-3 text-[length:var(--field-fs)] transition duration-75',
+          'cel-field field-surface h-[var(--field-h)] w-full rounded-[var(--radius-field)] border-2 px-3 text-[length:var(--field-fs)] transition duration-75',
           'placeholder:text-ink-400 focus:shadow-fresnel',
           error ? 'border-coral focus:border-coral' : 'border-abyss focus:border-track',
           inputClassName,

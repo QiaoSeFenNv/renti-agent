@@ -220,28 +220,25 @@ function SiteHeader({ onOpenChangePassword }) {
                 </svg>
               </button>
               {menuOpen && (
-                <div className="glass-strong absolute right-0 mt-2 w-44 overflow-hidden rounded-2xl py-1.5 shadow-float animate-fade-in">
+                <div className="cel-panel absolute right-0 mt-2 w-44 overflow-hidden rounded-[var(--radius-field)] py-1.5 animate-fade-in">
                   <Link
                     to="/workspace"
                     onClick={() => setMenuOpen(false)}
-                    className={[
-                      'block px-4 py-2 text-sm text-ink-700 transition',
-                      isDark ? 'hover:bg-white/[0.06] hover:text-white' : 'hover:bg-ink-100 hover:text-ink-900',
-                    ].join(' ')}
+                    className="cel-menu-item block px-4 py-2 text-sm transition"
                   >
                     我的工作台
                   </Link>
                   <button
                     type="button"
                     onClick={() => { setMenuOpen(false); onOpenChangePassword?.() }}
-                    className="block w-full px-4 py-2 text-left text-sm text-ink-700 transition hover:bg-ink-100 hover:text-ink-900"
+                    className="cel-menu-item block w-full px-4 py-2 text-left text-sm transition"
                   >
                     修改密码
                   </button>
                   <button
                     type="button"
                     onClick={handleLogout}
-                    className="block w-full px-4 py-2 text-left text-sm text-rose-700 transition hover:bg-rose-500/10"
+                    className="block w-full px-4 py-2 text-left text-sm text-rose-700 transition hover:bg-rose-500/15"
                   >
                     退出登录
                   </button>
