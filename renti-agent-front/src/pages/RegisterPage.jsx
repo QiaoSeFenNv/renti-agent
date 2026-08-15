@@ -126,16 +126,18 @@ function RegisterPage() {
               onChange={(event) => setPassword(event.target.value)}
               error={fieldErrors.password}
             />
-            <TextField
-              label="邀请码"
-              name="inviteCode"
-              autoComplete="off"
-              placeholder={inviteRequired ? '向已注册用户索取邀请码' : '选填'}
-              value={inviteCode}
-              onChange={(event) => setInviteCode(event.target.value)}
-              error={fieldErrors.inviteCode}
-              hint={inviteRequired ? '需邀请码注册时必填，向已有用户索取' : '注册开关开启时邀请码选填'}
-            />
+            {inviteRequired && (
+              <TextField
+                label="邀请码"
+                name="inviteCode"
+                autoComplete="off"
+                placeholder="向已注册用户索取邀请码"
+                value={inviteCode}
+                onChange={(event) => setInviteCode(event.target.value)}
+                error={fieldErrors.inviteCode}
+                hint="需邀请码注册时必填，向已有用户索取"
+              />
+            )}
 
             {error && (
               <p className="rounded-xl bg-rose-50 px-3.5 py-2.5 text-sm text-rose-700 ring-1 ring-inset ring-rose-100" role="alert">
