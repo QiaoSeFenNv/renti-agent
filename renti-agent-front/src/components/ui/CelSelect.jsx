@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from 'react'
+import { Children, useEffect, useId, useRef, useState } from 'react'
 
 /**
  * 赛璐珞下拉选择：墨线描边 + 块状投影触发器，泡沫白底 + 墨线描边弹出面板。
@@ -15,14 +15,14 @@ export function CelSelect({ value, onChange, children, options, id: idProp, clas
   const [open, setOpen] = useState(false)
   const [activeIndex, setActiveIndex] = useState(0)
 
-  // 归一化选项列表：优先用 options prop，否则从 children <option> 提取
+  // 归一化选项列表：优先用 options prop，否则从 children <option> 提取。
+  // 用 React.Children.toArray 扁平化嵌套数组（map 产生的数组被嵌入 children 时是嵌套结构），
+  // 并自动过滤 boolean/null（如 cond && <option/> 的 false 分支）。
   const items = options
     ? options
-    : Array.isArray(children)
-      ? children
-          .filter((c) => c?.type === 'option')
-          .map((c) => ({ value: c.props.value, label: c.props.children }))
-      : []
+    : Children.toArray(children)
+        .filter((c) => c?.type === 'option')
+        .map((c) => ({ value: c.props.value, label: c.props.children }))
 
   const selected = items.find((it) => String(it.value) === String(value))
   const selectedLabel = selected ? selected.label : (items[0]?.label ?? '')
