@@ -121,8 +121,11 @@ public class UserController {
 
     @GetMapping("/imported-listings")
     public Map<String, Object> listImported(@CurrentUser UserPrincipal user,
-                                            @RequestParam(defaultValue = "上海") String city) {
-        return userWorkspaceService.listImportedPayload(user.id(), city);
+                                            @RequestParam(defaultValue = "上海") String city,
+                                            @RequestParam(required = false) Integer page,
+                                            @RequestParam(required = false) Integer size,
+                                            @RequestParam(required = false) String q) {
+        return userWorkspaceService.listImportedPayload(user.id(), city, page, size, q);
     }
 
     /** 语义检索用户自己的导入房源（只查独立 Qdrant，ownerUserId 隔离；平台房源互不相见） */
@@ -163,6 +166,16 @@ public class UserController {
         var result = userWorkspaceService.clearImportedPayload(user.id(), city);
         log.info("user imported-listings clear userId={} city={} removed={}", user.id(),
                 result.get("city"), result.get("removed"));
+        return result;
+    }
+
+    /** 单条删除自有房源（imp- 前缀全局唯一，无需 city 上下文） */
+    @DeleteMapping("/imported-listings/{listingId}")
+    public Map<String, Object> deleteImported(@CurrentUser UserPrincipal user,
+                                              @PathVariable String listingId) {
+        var result = userWorkspaceService.deleteImportedPayload(user.id(), listingId);
+        log.info("user imported-listing delete userId={} listingId={} removed={}", user.id(),
+                listingId, result.get("removed"));
         return result;
     }
 

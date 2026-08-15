@@ -11,6 +11,7 @@ import SiteLayout from '../layouts/SiteLayout.jsx'
 import { listEnabledCities } from '../features/city/entryCity.js'
 import { listingService, searchService } from '../services/searchService.js'
 import { userService } from '../services/userService.js'
+import Pagination from '../features/admin/components/Pagination.jsx'
 
 const TABS = [
   { key: 'favorites', label: '收藏' },
@@ -323,11 +324,14 @@ function ImportsTab() {
   const [clearOpen, setClearOpen] = useState(false)
   const [clearing, setClearing] = useState(false)
   const [clearError, setClearError] = useState('')
-  const [semanticQuery, setSemanticQuery] = useState('')
-  const [semanticSearching, setSemanticSearching] = useState(false)
-  const [semanticResults, setSemanticResults] = useState([])
-  const [semanticMessage, setSemanticMessage] = useState('')
-  const [semanticError, setSemanticError] = useState(false)
+  const [keyword, setKeyword] = useState('')
+  const [page, setPage] = useState(1)
+  const [pageSize, setPageSize] = useState(10)
+  const [total, setTotal] = useState(0)
+  const [totalPages, setTotalPages] = useState(0)
+  const [pendingDelete, setPendingDelete] = useState(null)
+  const [deleting, setDeleting] = useState(false)
+  const [deleteError, setDeleteError] = useState('')
   const [enrichState, setEnrichState] = useState({ status: 'idle', message: '', warnings: [] })
 
   /** 城市下拉框选项：全部已开通城市（导入自有房源无限制） */
@@ -353,51 +357,64 @@ function ImportsTab() {
     setLoading(true)
     setError('')
     try {
-      const data = await userService.getImportedListings(city)
+      const data = await userService.getImportedListings(city, page, pageSize, keyword.trim())
       setListings(Array.isArray(data?.listings) ? data.listings : [])
+      setTotal(Number(data?.total) || 0)
+      setTotalPages(Number(data?.totalPages) || 0)
     } catch (err) {
       setError(err.message || '导入房源加载失败')
     } finally {
       setLoading(false)
     }
-  }, [city])
+  }, [city, page, pageSize, keyword])
 
   useEffect(() => {
     load()
   }, [load])
 
-  /** 语义检索自己的导入房源（复用平台房源检索逻辑，仅数据源换成独立库 + ownerUserId 隔离） */
-  const handleSemanticSearch = async () => {
-    const query = semanticQuery.trim()
-    if (!query || semanticSearching) return
-    setSemanticSearching(true)
-    setSemanticError(false)
-    setSemanticMessage('')
+  /** 关键词检索：重置到第 1 页后重新加载 */
+  const handleKeywordSearch = () => {
+    setPage(1)
+  }
+
+  /** 编辑某条导入房源：回填到导入表单（imp- 前缀 id 会触发 update） */
+  const handleEdit = (item) => {
+    const listing = item.listing || item
+    setForm({
+      title: listing.title || '',
+      rentPrice: String(listing.rentPrice || listing.rent_price || ''),
+      layout: listing.layout || '',
+      rentType: listing.rentType || '整租',
+      areaSqm: String(listing.areaSqm || ''),
+      district: listing.district || '',
+      community: listing.community || '',
+      image: listing.image || '',
+      longitude: listing.longitude ? String(listing.longitude) : '',
+      latitude: listing.latitude ? String(listing.latitude) : '',
+    })
+    setImportMode('form')
+    setGeo({ status: 'idle', message: '' })
+    setImportState({ status: 'idle', message: '已载入该房源，修改后点「导入房源」即更新。' })
+    window.scrollTo({ top: 0, behavior: 'smooth' })
+  }
+
+  const confirmDelete = async () => {
+    if (!pendingDelete) return
+    setDeleting(true)
+    setDeleteError('')
     try {
-      const data = await userService.searchImportedListings(query, city, 10)
-      if (data?.ok === false) throw new Error(data?.summary || '检索失败')
-      const matches = Array.isArray(data?.matches) ? data.matches : []
-      setSemanticResults(matches)
-      setSemanticMessage(`检索到 ${matches.length} 套你的导入房源。`)
-      if (matches.length === 0) setSemanticMessage('没有检索到匹配的导入房源，换个描述试试。')
+      const data = await userService.deleteImportedListing(pendingDelete.listingId)
+      if (data?.ok === false) throw new Error(data?.summary || '删除失败')
+      setPendingDelete(null)
+      // 删的是当前页最后一条时回退一页，避免空页
+      if (listings.length <= 1 && page > 1) setPage((p) => p - 1)
+      else load()
     } catch (err) {
-      setSemanticError(true)
-      setSemanticMessage(err?.message || '语义检索失败，请稍后重试。')
-      setSemanticResults([])
+      setDeleteError(err.message || '删除失败')
     } finally {
-      setSemanticSearching(false)
+      setDeleting(false)
     }
   }
-
-  const clearSemanticSearch = () => {
-    setSemanticQuery('')
-    setSemanticResults([])
-    setSemanticMessage('')
-    setSemanticError(false)
-  }
-
-  /** 列表展示：有语义检索结果时展示结果，否则展示全量导入 */
-  const displayedListings = semanticResults.length > 0 ? semanticResults : listings
 
   /** AI 智能补全：LLM 调地图/POI 工具补齐坐标、行政区、周边配套，结果填回表单供审核 */
   const handleEnrich = async () => {
@@ -813,9 +830,9 @@ function ImportsTab() {
       {/* 列表 */}
       <Card>
         <CardHeader
-          title={`已导入房源（${listings.length}）`}
+          title={`已导入房源（共 ${total} 条）`}
           actions={
-            listings.length > 0 && (
+            total > 0 && (
               <Button variant="secondary" size="sm" onClick={() => setClearOpen(true)}>
                 清空本城市
               </Button>
@@ -827,30 +844,30 @@ function ImportsTab() {
             className="mb-4 flex flex-wrap items-end gap-2"
             onSubmit={(event) => {
               event.preventDefault()
-              handleSemanticSearch()
+              handleKeywordSearch()
             }}
           >
             <TextField
-              label="语义检索自己的导入房源"
-              value={semanticQuery}
-              onChange={(event) => setSemanticQuery(event.target.value)}
-              placeholder="例如：张江 2 室 5000 以内"
+              label="关键词检索（标题 / 小区 / 行政区 / 商圈）"
+              value={keyword}
+              onChange={(event) => setKeyword(event.target.value)}
+              placeholder="例如：新华路 或 徐汇"
               className="min-w-64 flex-1"
             />
-            <Button type="submit" size="sm" loading={semanticSearching} disabled={!semanticQuery.trim() || semanticSearching}>
+            <Button type="submit" size="sm" disabled={!keyword.trim()}>
               检索
             </Button>
-            {semanticQuery && (
-              <Button type="button" size="sm" variant="ghost" onClick={clearSemanticSearch}>
+            {keyword && (
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                onClick={() => { setKeyword(''); setPage(1) }}
+              >
                 清除
               </Button>
             )}
           </form>
-          {semanticMessage && (
-            <p className={['mb-3 text-xs leading-5', semanticError ? 'text-rose-600' : 'text-emerald-600'].join(' ')}>
-              {semanticMessage}
-            </p>
-          )}
           {loading ? (
             <LoadingBlock text="正在加载导入房源…" className="py-10" />
           ) : error ? (
@@ -861,37 +878,57 @@ function ImportsTab() {
               className="py-10"
               action={<Button variant="secondary" size="sm" onClick={load}>重试</Button>}
             />
-          ) : displayedListings.length === 0 ? (
+          ) : listings.length === 0 ? (
             <EmptyState
               icon="📥"
-              title={semanticQuery ? '未检索到匹配的导入房源' : '该城市暂无导入房源'}
-              description={semanticQuery
-                ? '换个描述试试，检索只覆盖你自己的导入房源。'
-                : '通过上方 JSON 表单导入自有候选房源，即可在 user_import 模式下分析。'}
+              title={keyword ? '未检索到匹配的导入房源' : '该城市暂无导入房源'}
+              description={keyword
+                ? '换个关键词试试，检索覆盖标题/小区/行政区/商圈。'
+                : '通过上方表单导入自有候选房源，即可在 user_import 模式下分析。'}
               className="py-10"
             />
           ) : (
             <ul className="divide-y divide-ink-100">
-              {displayedListings.map((item) => {
-                // 语义检索结果结构与全量列表不同：match 是平铺字段，列表是 {listing, createdAt}
-                const isMatch = item.score !== undefined
-                const title = item.title || item.listing?.title || item.listingId
-                const meta = isMatch
-                  ? [item.community, item.layout, item.rentPrice ? `${item.rentPrice}元` : ''].filter(Boolean).join(' · ')
-                  : [item.listing?.price, item.listing?.location].filter(Boolean).join(' · ')
+              {listings.map((item) => {
+                const listing = item.listing || item
+                const title = listing.title || item.listingId
+                const meta = [listing.price, listing.location, listing.community, listing.layout]
+                  .filter(Boolean).join(' · ')
                 return (
                   <li key={item.listingId} className="flex items-center justify-between gap-3 py-3">
                     <div className="min-w-0">
                       <p className="truncate text-sm font-medium text-ink-900">{title}</p>
                       <p className="mt-0.5 truncate text-xs text-ink-500">{meta || '—'}</p>
                     </div>
-                    <span className="shrink-0 text-xs text-ink-400">
-                      {isMatch ? `相关度 ${Math.round((item.score || 0) * 100)}%` : formatTime(item.createdAt)}
-                    </span>
+                    <div className="flex shrink-0 items-center gap-1">
+                      <span className="mr-1 text-xs text-ink-400">{formatTime(item.createdAt)}</span>
+                      <Button size="sm" variant="ghost" onClick={() => handleEdit(item)}>编辑</Button>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => { setDeleteError(''); setPendingDelete(item) }}
+                        aria-label={`删除：${title}`}
+                      >
+                        删除
+                      </Button>
+                    </div>
                   </li>
                 )
               })}
             </ul>
+          )}
+          {!loading && !error && totalPages > 1 && (
+            <div className="mt-4">
+              <Pagination
+                page={page}
+                pageSize={pageSize}
+                total={total}
+                totalPages={totalPages}
+                onChange={(next) => setPage(next)}
+                onPageSizeChange={(next) => { setPageSize(next); setPage(1) }}
+                pageSizeOptions={[10, 20, 50]}
+              />
+            </div>
           )}
         </CardBody>
       </Card>
@@ -913,9 +950,31 @@ function ImportsTab() {
         }
       >
         <p className="text-sm text-ink-600">
-          将删除「{city}」下全部 {listings.length} 条导入房源，操作不可恢复。
+          将删除「{city}」下全部 {total} 条导入房源，操作不可恢复。
         </p>
         {clearError && <p className="mt-2 text-sm text-rose-600">{clearError}</p>}
+      </Modal>
+
+      <Modal
+        open={Boolean(pendingDelete)}
+        onClose={() => setPendingDelete(null)}
+        title="删除导入房源"
+        size="sm"
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setPendingDelete(null)}>
+              取消
+            </Button>
+            <Button variant="danger" loading={deleting} onClick={confirmDelete}>
+              确认删除
+            </Button>
+          </>
+        }
+      >
+        <p className="text-sm text-ink-600">
+          确定删除「{pendingDelete?.listing?.title || pendingDelete?.listingId}」吗？该房源及其向量索引将被移除，操作不可恢复。
+        </p>
+        {deleteError && <p className="mt-2 text-sm text-rose-600">{deleteError}</p>}
       </Modal>
     </div>
   )

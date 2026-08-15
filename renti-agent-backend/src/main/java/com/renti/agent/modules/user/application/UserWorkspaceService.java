@@ -99,16 +99,54 @@ public class UserWorkspaceService {
     // ---------------------------------------------------------- imported listings
 
     @Transactional(readOnly = true)
-    public Map<String, Object> listImportedPayload(Long userId, String city) {
+    public Map<String, Object> listImportedPayload(Long userId, String city, Integer page, Integer size, String keyword) {
         var selectedCity = cleanCity(city);
-        var rows = importedListingRepository.findByUserIdAndCityOrderByUpdatedAtDesc(userId, selectedCity).stream()
-                .map(this::importedToMap)
-                .toList();
+        var pageIndex = page == null || page < 1 ? 0 : page - 1;
+        var pageSize = size == null || size < 1 ? 10 : Math.min(size, 100);
+        var pageable = org.springframework.data.domain.PageRequest.of(pageIndex, pageSize,
+                org.springframework.data.domain.Sort.by(org.springframework.data.domain.Sort.Direction.DESC, "updatedAt"));
+        var trimmedQ = keyword == null ? "" : keyword.strip();
+        var pageResult = trimmedQ.isEmpty()
+                ? importedListingRepository.findByUserIdAndCity(userId, selectedCity, pageable)
+                : importedListingRepository.searchByKeyword(userId, selectedCity, trimmedQ, pageable);
+        var rows = pageResult.getContent().stream().map(this::importedToMap).toList();
         var body = new LinkedHashMap<String, Object>();
         body.put("ok", true);
         body.put("city", selectedCity);
+        body.put("query", trimmedQ);
         body.put("listings", rows);
-        body.put("total", rows.size());
+        body.put("total", pageResult.getTotalElements());
+        body.put("page", pageResult.getNumber() + 1);
+        body.put("size", pageResult.getSize());
+        body.put("totalPages", pageResult.getTotalPages());
+        return body;
+    }
+
+    /** 单条删除：先清独立 Qdrant 向量点，再删 PG 记录 */
+    @Transactional
+    public Map<String, Object> deleteImportedPayload(Long userId, String listingId) {
+        var cleanId = listingId == null ? "" : listingId.strip();
+        if (cleanId.isEmpty()) {
+            var body = new LinkedHashMap<String, Object>();
+            body.put("ok", false);
+            body.put("code", "missing_id");
+            body.put("summary", "缺少房源 ID。");
+            return body;
+        }
+        var existing = importedListingRepository.findByUserIdAndListingId(userId, cleanId).orElse(null);
+        if (existing == null) {
+            var body = new LinkedHashMap<String, Object>();
+            body.put("ok", false);
+            body.put("code", "not_found");
+            body.put("summary", "未找到该房源（可能已被删除）。");
+            return body;
+        }
+        importedListingIndexService.removeIndex(userId, existing.getCity(), existing.getListingId());
+        var removed = importedListingRepository.deleteByUserIdAndListingId(userId, cleanId);
+        var body = new LinkedHashMap<String, Object>();
+        body.put("ok", true);
+        body.put("removed", removed);
+        body.put("summary", "已删除该自有房源。");
         return body;
     }
 
