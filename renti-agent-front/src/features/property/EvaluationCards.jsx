@@ -10,7 +10,7 @@ function scoreTone(score) {
 function EvaluationCard({ title, score, summary, children }) {
   const bounded = boundScore(score)
   return (
-    <section className="flex flex-col rounded-2xl bg-surface p-4 shadow-card ring-1 ring-white/[0.06]">
+    <section className="cel-ink shadow-ink flex flex-col rounded-2xl bg-surface p-4">
       <div className="flex items-start justify-between gap-2">
         <h3 className="text-sm font-semibold text-ink-900">{title}</h3>
         <Badge tone={scoreTone(bounded)}>{bounded} 分</Badge>
@@ -43,9 +43,7 @@ function EvaluationCards({ valueIndex, environmentEvaluation, commuteEvaluation 
             </dl>
           )}
           {Array.isArray(valueIndex.evidence) && valueIndex.evidence.length > 0 && (
-            <p className="cel-ink mt-3 rounded-lg bg-ink-50 px-2.5 py-1.5 text-xs font-medium leading-5 text-ink-700">
-              参考：{valueIndex.evidence[0]}
-            </p>
+            <p className="mt-2 text-[11px] leading-4 text-ink-400">参考：{valueIndex.evidence[0]}</p>
           )}
         </EvaluationCard>
       )}
@@ -57,10 +55,11 @@ function EvaluationCards({ valueIndex, environmentEvaluation, commuteEvaluation 
           summary={environmentEvaluation.summary}
         >
           {Array.isArray(environmentEvaluation.factors) && environmentEvaluation.factors.length > 0 && (
-            <ul className="mt-3 flex flex-wrap gap-1.5 border-t border-ink-100 pt-3">
+            <ul className="mt-3 space-y-1.5 border-t border-ink-100 pt-3">
               {environmentEvaluation.factors.map((factor) => (
-                <li key={factor}>
-                  <Badge>{factor}</Badge>
+                <li key={factor} className="flex items-start gap-2 text-xs leading-5 text-ink-600">
+                  <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-ink-300" aria-hidden="true" />
+                  <span>{factor}</span>
                 </li>
               ))}
             </ul>
@@ -71,10 +70,11 @@ function EvaluationCards({ valueIndex, environmentEvaluation, commuteEvaluation 
       {commuteEvaluation && (
         <EvaluationCard title="通勤评估" score={commuteEvaluation.score} summary={commuteEvaluation.summary}>
           {Array.isArray(commuteEvaluation.factors) && commuteEvaluation.factors.length > 0 && (
-            <ul className="mt-3 flex flex-wrap gap-1.5 border-t border-ink-100 pt-3">
+            <ul className="mt-3 space-y-1.5 border-t border-ink-100 pt-3">
               {commuteEvaluation.factors.map((factor) => (
-                <li key={factor}>
-                  <Badge tone="info">{factor}</Badge>
+                <li key={factor} className="flex items-start gap-2 text-xs leading-5 text-ink-600">
+                  <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-ink-300" aria-hidden="true" />
+                  <span>{factor}</span>
                 </li>
               ))}
             </ul>
