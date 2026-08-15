@@ -333,6 +333,7 @@ function ImportsTab() {
   const [deleting, setDeleting] = useState(false)
   const [deleteError, setDeleteError] = useState('')
   const [enrichState, setEnrichState] = useState({ status: 'idle', message: '', warnings: [] })
+  const [editId, setEditId] = useState(null)
 
   /** 城市下拉框选项：全部已开通城市（导入自有房源无限制） */
   useEffect(() => {
@@ -379,6 +380,7 @@ function ImportsTab() {
 
   /** 编辑某条导入房源：回填到导入表单（imp- 前缀 id 会触发 update） */
   const handleEdit = (item) => {
+    setEditId(item.listingId)
     const listing = item.listing || item
     setForm({
       title: listing.title || '',
@@ -541,7 +543,7 @@ function ImportsTab() {
       return
     }
     const listing = {
-      id: `my-${Date.now().toString(36)}`,
+      id: editId || `my-${Date.now().toString(36)}`,
       title,
       community,
       district: form.district.trim(),
@@ -578,6 +580,7 @@ function ImportsTab() {
         message: '导入成功，该房源可在「自有房源」模式与详情页查看，AI 分析与问答直接可用。',
       })
       setForm((prev) => ({ ...emptyForm, district: prev.district, rentType: prev.rentType }))
+      setEditId(null)
       setGeo({ status: 'idle', message: '' })
       load()
     } catch (err) {
@@ -787,7 +790,16 @@ function ImportsTab() {
                   {importState.message}
                 </p>
               )}
-              <div className="flex justify-end">
+              <div className="flex justify-end gap-2">
+                {editId && (
+                  <Button type="button" variant="ghost" size="sm" onClick={() => {
+                    setEditId(null)
+                    setForm((prev) => ({ ...emptyForm, district: prev.district, rentType: prev.rentType }))
+                    setImportState({ status: 'idle', message: '' })
+                  }}>
+                    取消编辑
+                  </Button>
+                )}
                 <Button type="submit" loading={importState.status === 'loading'}>
                   导入房源
                 </Button>
