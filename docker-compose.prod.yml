@@ -1,5 +1,7 @@
 # 生产部署 compose。在服务器上：docker compose -f docker-compose.prod.yml up -d
 # Jenkins 拉取新镜像后：docker compose -f docker-compose.prod.yml up -d
+# 服务器 .env 只需填 IMAGE_TAG / POSTGRES_PASSWORD / RENTI_INTERNAL_TOKEN / 前端地图 Key。
+# 所有集成凭据（LLM / Qdrant / Neo4j / Redis / 地图 Key）在管理后台配置，数据库优先。
 name: renti
 
 services:

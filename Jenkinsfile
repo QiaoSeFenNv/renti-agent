@@ -15,8 +15,8 @@
 //   - Jenkins 容器挂 docker.sock + group_add 988（宿主 docker 组）
 //   - 部署目录 /home/ubuntu/workspace/renti 挂进 Jenkins 容器同路径
 //   - Jenkins 凭据：ghcr-pat (Secret text, GitHub PAT: write:packages/read:packages)
-//   - 服务器 .env 已手填（POSTGRES_PASSWORD / 各 API key 等）
-// 不再需要 ssh / deploy-ssh-key / DEPLOY_HOST / SSH_PORT。
+//   - 服务器 .env 已手填（POSTGRES_PASSWORD / RENTI_INTERNAL_TOKEN / 前端地图 Key）
+//   - 所有集成凭据（LLM / Qdrant / Neo4j / Redis / 地图 Key）在管理后台配置，无需写入 .env
 // =====================================================================
 
 pipeline {
