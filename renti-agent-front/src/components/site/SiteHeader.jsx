@@ -247,10 +247,10 @@ function SiteHeader({ onOpenChangePassword }) {
             </div>
           ) : (
             <>
-              <Button variant="ghost" size="sm" onClick={() => navigate('/login')}>
+              <Button variant="secondary" onClick={() => navigate('/login')}>
                 登录
               </Button>
-              <Button size="sm" onClick={() => navigate('/register')}>
+              <Button onClick={() => navigate('/register')}>
                 注册
               </Button>
             </>
