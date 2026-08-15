@@ -72,7 +72,7 @@ function AdminLoginPage() {
         <div className="absolute inset-x-0 bottom-0 h-3 bg-abyss" />
       </div>
 
-      <div className="cel-panel relative z-10 w-full max-w-sm p-8">
+      <div className="admin-auth-panel relative z-10 w-full max-w-sm p-8">
         <div className="mb-6 flex flex-col items-center gap-3">
           <span className="cel-ink flex h-12 w-12 items-center justify-center bg-mid font-display text-xl leading-none text-foam shadow-ink" aria-hidden="true">R</span>
           <div className="text-center">
@@ -90,7 +90,7 @@ function AdminLoginPage() {
               placeholder="用户名或邮箱"
               value={username}
               onChange={(event) => setUsername(event.target.value)}
-              className="cel-field field-surface h-11 w-full rounded-[var(--radius-field)] border-2 px-3.5 text-sm transition placeholder:text-crest/40 focus:border-track focus:shadow-fresnel"
+              className="admin-auth-field h-11 w-full rounded-[var(--radius-field)] border-2 border-abyss px-3.5 text-sm outline-none transition placeholder:text-crest/40 focus:border-track"
             />
           </div>
           <div>
@@ -101,7 +101,7 @@ function AdminLoginPage() {
               placeholder="请输入密码"
               value={password}
               onChange={(event) => setPassword(event.target.value)}
-              className="cel-field field-surface h-11 w-full rounded-[var(--radius-field)] border-2 px-3.5 text-sm transition placeholder:text-crest/40 focus:border-track focus:shadow-fresnel"
+              className="admin-auth-field h-11 w-full rounded-[var(--radius-field)] border-2 border-abyss px-3.5 text-sm outline-none transition placeholder:text-crest/40 focus:border-track"
             />
           </div>
 
@@ -116,7 +116,7 @@ function AdminLoginPage() {
                 placeholder="输入图上字符"
                 aria-label="验证码"
                 autoComplete="off"
-                className="cel-field field-surface h-11 w-full flex-1 rounded-[var(--radius-field)] border-2 px-3.5 font-mono text-sm transition placeholder:text-crest/40 focus:border-track focus:shadow-fresnel"
+                className="admin-auth-field h-11 w-full flex-1 rounded-[var(--radius-field)] border-2 border-abyss px-3.5 font-mono text-sm outline-none transition placeholder:text-crest/40 focus:border-track"
               />
               {captchaImg ? (
                 <button type="button" onClick={loadCaptcha} title="点击刷新" className="cel-ink shrink-0 overflow-hidden">
