@@ -1161,10 +1161,9 @@ html.vt-switching *::after {
   }
 }
 
-  /* ── 赛璐珞下拉选择（CelSelect）：触发器墨线描边 + 弹出面板泡沫白底 ── */
+  /* ── 赛璐珞下拉选择（CelSelect）：触发器随 field-surface 主题色 + 墨线描边块状投影 ── */
+  /* 触发器背景/文字继承 .field-surface（dark 深色船壳 / light 浅色），这里只加赛璐珞描边与投影 */
   .cel-trigger {
-    background-color: #0B1021;
-    color: #EEF4FF;
     border: 2px solid #0B1021;
     box-shadow: 2px 2px 0 0 #0B1021;
     transition: border-color 0.15s, transform 0.1s, box-shadow 0.1s;
@@ -1178,28 +1177,40 @@ html.vt-switching *::after {
   .cel-trigger[aria-expanded='true'] {
     border-color: #41FF7D;
   }
+  /* light 主题下墨线用深墨色，避免黑边在白底上过重 */
   html[data-theme='light'] .cel-trigger {
-    background-color: rgb(var(--color-surface));
-    color: rgb(var(--color-ink-900));
+    border-color: #1E293B;
+    box-shadow: 2px 2px 0 0 #1E293B;
+  }
+  html[data-theme='light'] .cel-trigger:hover {
+    border-color: #41FF7D;
+    box-shadow: 3px 3px 0 0 #1E293B;
   }
 
+  /* 弹出面板：dark 主题深蓝底浅字，light 主题泡沫白底深字 */
   .cel-panel {
-    background-color: #EEF4FF;            /* 泡沫白底 */
-    color: rgb(19 30 46);
+    background-color: #0B1021;
+    color: #EEF4FF;
     border: 2px solid #0B1021;
     box-shadow: 3px 3px 0 0 #0B1021;
   }
   html[data-theme='light'] .cel-panel {
-    background-color: #FFFFFF;
+    background-color: #EEF4FF;
+    color: rgb(19 30 46);
+    border-color: #1E293B;
+    box-shadow: 3px 3px 0 0 #1E293B;
   }
-  /* 选项：hover 描边赛道绿，选中深渊蓝底白字 */
+  /* 选项：hover 赛道绿淡底，选中深渊蓝底白字（两主题通用） */
   .cel-option-active {
-    background-color: rgb(65 255 125 / 0.18);   /* 赛道绿淡底 */
+    background-color: rgb(65 255 125 / 0.18);
     border-left: 3px solid #41FF7D;
     padding-left: calc(0.75rem - 3px);
   }
+  html[data-theme='light'] .cel-option-active {
+    color: rgb(19 30 46);
+  }
   .cel-option-selected {
-    background-color: #0E2F5E;            /* 深渊蓝 */
+    background-color: #0E2F5E;
     color: #EEF4FF;
   }
   .cel-option-selected .bg-track {
