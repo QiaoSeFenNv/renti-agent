@@ -41,6 +41,11 @@ renti:
     session-ttl-seconds: 604800
     admin-session-ttl-seconds: 43200
     internal-token: ${RENTI_INTERNAL_TOKEN:renti-internal-dev-token}
+    # Cloudflare Turnstile 人机校验（替换图形验证码）。enabled=false 跳过校验，仅适合本地开发。
+    turnstile:
+      enabled: ${TURNSTILE_ENABLED:true}
+      site-key: ${TURNSTILE_SITE_KEY:0x4AAAAAAEQkZMhFW775r_mU}
+      secret-key: ${TURNSTILE_SECRET_KEY:0x4AAAAAAEQkZMKV3V2VDEeHeKhp-m8AOFU}
   agent:
     base-url: ${AGENT_SERVICE_URL:http://127.0.0.1:8001}
     timeout-seconds: 120

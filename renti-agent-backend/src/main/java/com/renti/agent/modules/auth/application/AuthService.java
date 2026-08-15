@@ -53,6 +53,7 @@ public class AuthService {
     private final EmailOutboxService emailOutboxService;
     private final RentiProperties properties;
     private final com.renti.agent.modules.platform.application.CaptchaService captchaService;
+    private final com.renti.agent.modules.platform.application.TurnstileService turnstileService;
 
     /** 登录结果：body 为响应载荷，sessionToken 非空时由 Controller 写 Cookie */
     public record LoginOutcome(Map<String, Object> body, String sessionToken) {
@@ -153,7 +154,13 @@ public class AuthService {
 
     @Transactional
     public LoginOutcome login(LoginRequest request, String clientId) {
-        if (!captchaService.verify(request.captchaId(), request.captchaCode())) {
+        // 人机校验优先：Turnstile 启用时校验 token，未启用时自动放行（本地开发）
+        if (turnstileService.enabled()) {
+            if (!turnstileService.verify(request.turnstileToken(), clientId)) {
+                return new LoginOutcome(error("captcha_invalid", "人机校验未通过，请重试。", Map.of()), null);
+            }
+        } else if (!captchaService.verify(request.captchaId(), request.captchaCode())) {
+            // 兼容：未启用 Turnstile 时回退图形验证码
             return new LoginOutcome(error("captcha_invalid", "验证码错误或已过期，请刷新重试。", Map.of()), null);
         }
         var email = normalizeEmail(request.email());

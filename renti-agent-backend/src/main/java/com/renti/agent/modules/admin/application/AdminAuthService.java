@@ -34,13 +34,19 @@ public class AdminAuthService {
     private final PasswordService passwordService;
     private final RentiProperties properties;
     private final CaptchaService captchaService;
+    private final com.renti.agent.modules.platform.application.TurnstileService turnstileService;
 
-    /** POST /api/admin/login：校验验证码 → 校验账密 → 成功写 Cookie；失败返回 ok:false */
+    /** POST /api/admin/login：人机校验 → 校验账密 → 成功写 Cookie；失败返回 ok:false */
     @Transactional
     public Map<String, Object> login(String username, String password,
-                                     String captchaId, String captchaCode,
+                                     String captchaId, String captchaCode, String turnstileToken,
                                      HttpServletResponse response) {
-        if (!captchaService.verify(captchaId, captchaCode)) {
+        // 人机校验优先：Turnstile 启用时校验 token，未启用时回退图形验证码
+        if (turnstileService.enabled()) {
+            if (!turnstileService.verify(turnstileToken, null)) {
+                return error("captcha_invalid", "人机校验未通过，请重试。");
+            }
+        } else if (!captchaService.verify(captchaId, captchaCode)) {
             return error("captcha_invalid", "验证码错误或已过期，请刷新重试。");
         }
         var cleanUsername = username == null ? "" : username.strip();

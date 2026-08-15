@@ -2,12 +2,13 @@ import { useEffect, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 
 import Button from '../../components/ui/Button.jsx'
+import Turnstile from '../../components/ui/Turnstile.jsx'
 import { useAdminAuthStore } from '../../store/adminAuthStore.js'
 import apiClient from '../../services/apiClient.js'
 
 /**
  * 管理后台登录页：赛璐璐竞速风（黄昏天空带 + 太阳 + 墨线面板），与后台菜单主题一致。
- * 顶部一条天空带 + 太阳圆盘 hero，居中 cel-panel 墨线卡片，下方验证码防爆破。
+ * 顶部一条天空带 + 太阳圆盘 hero，居中墨线卡片，Cloudflare Turnstile 人机校验防爆破。
  */
 function AdminLoginPage() {
   const navigate = useNavigate()
@@ -16,23 +17,9 @@ function AdminLoginPage() {
 
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
-  const [captchaId, setCaptchaId] = useState('')
-  const [captchaImg, setCaptchaImg] = useState('')
-  const [captchaCode, setCaptchaCode] = useState('')
+  const [turnstileToken, setTurnstileToken] = useState('')
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState('')
-
-  const loadCaptcha = async () => {
-    try {
-      const { captchaId, captchaImage } = await apiClient.get('/api/admin/captcha')
-      setCaptchaId(captchaId)
-      setCaptchaImg(captchaImage)  // 后端已带 data:image/png;base64, 前缀
-      setCaptchaCode('')
-    } catch {
-      setCaptchaImg('')
-    }
-  }
-  useEffect(() => { loadCaptcha() }, [])
 
   const handleSubmit = async (event) => {
     event.preventDefault()
@@ -40,24 +27,21 @@ function AdminLoginPage() {
       setError('请输入管理员账号与密码')
       return
     }
-    if (!captchaCode.trim()) {
-      setError('请输入验证码')
-      loadCaptcha()
-      return
-    }
     setSubmitting(true)
     setError('')
     try {
-      const data = await login({ username: username.trim(), password, captchaId, captchaCode })
+      const data = await login({ username: username.trim(), password, turnstileToken })
       if (data?.ok && data?.admin) {
         navigate(location.state?.from || '/admin', { replace: true })
       } else {
         setError(data?.summary || data?.message || '登录失败，请检查账号密码')
-        loadCaptcha()
+        window.turnstile?.reset()
+        setTurnstileToken('')
       }
     } catch (err) {
       setError(err?.message || '登录失败，请稍后重试')
-      loadCaptcha()
+      window.turnstile?.reset()
+      setTurnstileToken('')
     } finally {
       setSubmitting(false)
     }
@@ -105,34 +89,14 @@ function AdminLoginPage() {
             />
           </div>
 
-          {/* 验证码 */}
-          <div>
-            <span className="mb-1.5 block text-sm font-medium text-crest">验证码</span>
-            <div className="flex items-center gap-3">
-              <input
-                type="text"
-                value={captchaCode}
-                onChange={(e) => setCaptchaCode(e.target.value)}
-                placeholder="输入图上字符"
-                aria-label="验证码"
-                autoComplete="off"
-                className="admin-auth-field h-11 w-full flex-1 rounded-[var(--radius-field)] border-2 border-abyss px-3.5 font-mono text-sm outline-none transition placeholder:text-crest/40 focus:border-track"
-              />
-              {captchaImg ? (
-                <button type="button" onClick={loadCaptcha} title="点击刷新" className="cel-ink shrink-0 overflow-hidden">
-                  <img src={captchaImg} alt="验证码" className="h-11 w-[110px] object-cover" />
-                </button>
-              ) : (
-                <button type="button" onClick={loadCaptcha} className="cel-ink shrink-0 px-3 py-2 text-xs text-crest">加载</button>
-              )}
-            </div>
-          </div>
+          {/* 人机校验：Cloudflare Turnstile（替换图形验证码） */}
+          <Turnstile onToken={setTurnstileToken} />
 
           {error && (
             <p className="cel-ink bg-coral px-3 py-2 text-xs text-foam" role="alert">{error}</p>
           )}
 
-          <Button type="submit" block loading={submitting}>
+          <Button type="submit" block loading={submitting} disabled={!turnstileToken}>
             登录
           </Button>
         </form>

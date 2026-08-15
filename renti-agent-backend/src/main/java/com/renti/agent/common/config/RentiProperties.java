@@ -34,8 +34,13 @@ public record RentiProperties(
             boolean cookieSecure,
             long sessionTtlSeconds,
             long adminSessionTtlSeconds,
-            String internalToken
+            String internalToken,
+            Turnstile turnstile
     ) {
+    }
+
+    /** Cloudflare Turnstile 人机校验：siteKey 前端公开、secret 后端校验。turnstile.enabled=false 时跳过校验（本地开发）。 */
+    public record Turnstile(boolean enabled, String siteKey, String secretKey) {
     }
 
     public record Agent(String baseUrl, long timeoutSeconds) {

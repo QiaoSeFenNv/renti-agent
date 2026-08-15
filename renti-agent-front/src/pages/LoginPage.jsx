@@ -5,11 +5,12 @@ import AuthShell from '../components/site/AuthShell.jsx'
 import Button from '../components/ui/Button.jsx'
 import Card, { CardBody } from '../components/ui/Card.jsx'
 import TextField from '../components/ui/Input.jsx'
+import Turnstile from '../components/ui/Turnstile.jsx'
 import apiClient from '../services/apiClient.js'
 import { useAuthStore } from '../store/authStore.js'
 
 /**
- * 独立登录页：email + password。
+ * 独立登录页：email + password + Cloudflare Turnstile 人机校验。
  * 成功后跳回 location.state.from 或 /cities；
  * 邮箱未验证时引导到注册页的验证码步骤。
  */
@@ -21,25 +22,11 @@ function LoginPage() {
 
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
-  const [captchaId, setCaptchaId] = useState('')
-  const [captchaImg, setCaptchaImg] = useState('')
-  const [captchaCode, setCaptchaCode] = useState('')
+  const [turnstileToken, setTurnstileToken] = useState('')
   const [fieldErrors, setFieldErrors] = useState({})
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
   const [guestLoading, setGuestLoading] = useState(false)
-
-  const loadCaptcha = async () => {
-    try {
-      const { captchaId, captchaImage } = await apiClient.get('/api/auth/captcha')
-      setCaptchaId(captchaId)
-      setCaptchaImg(captchaImage)  // 后端已带 data:image/png;base64, 前缀
-      setCaptchaCode('')
-    } catch {
-      setCaptchaImg('')
-    }
-  }
-  useEffect(() => { loadCaptcha() }, [])
 
   const goVerify = (verifyEmail, devCode) => {
     navigate('/register', {
@@ -58,7 +45,7 @@ function LoginPage() {
 
     setLoading(true)
     try {
-      const data = await login({ email: email.trim(), password, captchaId, captchaCode })
+      const data = await login({ email: email.trim(), password, turnstileToken })
       if (data?.requiresVerification) {
         setError('该邮箱尚未完成验证，请先输入验证码完成验证。')
         goVerify(data.email, data.devVerificationCode)
@@ -70,7 +57,8 @@ function LoginPage() {
       }
       setFieldErrors(data?.fieldErrors || {})
       setError(data?.summary || data?.message || '登录失败，请检查邮箱与密码。')
-      loadCaptcha()
+      window.turnstile?.reset()
+      setTurnstileToken('')
     } catch (err) {
       if (err?.code === 'email_unverified' || err?.payload?.requiresVerification) {
         setError('该邮箱尚未完成验证，请先输入验证码完成验证。')
@@ -79,7 +67,8 @@ function LoginPage() {
       }
       setFieldErrors(err?.payload?.fieldErrors || {})
       setError(err.message || '登录失败，请稍后重试。')
-      loadCaptcha()
+      window.turnstile?.reset()
+      setTurnstileToken('')
     } finally {
       setLoading(false)
     }
@@ -117,28 +106,8 @@ function LoginPage() {
               error={fieldErrors.password}
             />
 
-            {/* 验证码 */}
-            <div>
-              <span className="mb-1.5 block text-sm font-medium text-ink-700">验证码</span>
-              <div className="flex items-center gap-3">
-                <input
-                  type="text"
-                  value={captchaCode}
-                  onChange={(e) => setCaptchaCode(e.target.value)}
-                  placeholder="输入图上字符"
-                  aria-label="验证码"
-                  autoComplete="off"
-                  className="cel-field field-surface h-11 w-full flex-1 rounded-[var(--radius-field)] border-2 px-3.5 font-mono text-sm transition placeholder:text-ink-400 focus:border-track focus:shadow-fresnel"
-                />
-                {captchaImg ? (
-                  <button type="button" onClick={loadCaptcha} title="点击刷新" className="cel-ink shrink-0 overflow-hidden rounded-xl">
-                    <img src={captchaImg} alt="验证码" className="h-11 w-[110px] object-cover" />
-                  </button>
-                ) : (
-                  <button type="button" onClick={loadCaptcha} className="cel-ink shrink-0 rounded-xl px-3 py-2 text-xs">加载</button>
-                )}
-              </div>
-            </div>
+            {/* 人机校验：Cloudflare Turnstile（替换图形验证码） */}
+            <Turnstile onToken={setTurnstileToken} />
 
             {error && (
               <p className="rounded-xl bg-rose-50 px-3.5 py-2.5 text-sm text-rose-700 ring-1 ring-inset ring-rose-100" role="alert">
@@ -146,7 +115,7 @@ function LoginPage() {
               </p>
             )}
 
-            <Button type="submit" block size="lg" loading={loading}>
+            <Button type="submit" block size="lg" loading={loading} disabled={!turnstileToken}>
               登录
             </Button>
           </form>
