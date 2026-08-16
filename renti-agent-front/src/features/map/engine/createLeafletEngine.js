@@ -134,8 +134,9 @@ export function createLeafletEngine({ container, center, zoom, tiandituKey, onTi
         weight,
         opacity,
         dashArray: dashed ? '6 6' : null,
-      }).addTo(map)
-      return { remove: () => line.remove() }
+      })
+      line.addTo(map)
+      return { remove: () => line.remove(), bringToFront: () => line.bringToFront() }
     },
 
     openPopup({ lnglat, element, offsetY = 0 }) {

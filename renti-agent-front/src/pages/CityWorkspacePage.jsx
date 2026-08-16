@@ -214,7 +214,7 @@ function CityWorkspacePage() {
     }
   }, [mapReady, engineRef, anchors])
 
-  /** 选中房源 → 从每个锚点画驾车（实线）+ 公交（虚线）两条真实路线 */
+  /** 选中房源 → 从每个锚点画公交真实路线（虚线） */
   useEffect(() => {
     const engine = engineRef.current
     if (!mapReady || !engine) return undefined
@@ -246,20 +246,12 @@ function CityWorkspacePage() {
       return `${prefix}${parts.filter(Boolean).join(' · ')}`
     }
 
-    /** 为某个锚点请求驾车 + 公交两条路线 */
-    const fetchRoutes = (place, color) => {
+    /** 为某个锚点请求公交路线 */
+    const fetchRoute = (place, color) => {
       const anchorLng = Number(place.longitude)
       const anchorLat = Number(place.latitude)
-      const payload = {
-        originLongitude: anchorLng,
-        originLatitude: anchorLat,
-        destinationLongitude: listingLng,
-        destinationLatitude: listingLat,
-        city: currentCity,
-        mode: 'both',
-      }
 
-      // 画一条直线占位（候选，替换成公交线）
+      // 先画一条直线占位，等 API 返回后替换
       const placeholder = engine.addPolyline({
         path: [
           [anchorLng, anchorLat],
@@ -273,48 +265,28 @@ function CityWorkspacePage() {
       connectLinesRef.current.push(placeholder)
 
       listingService
-        .commute(payload)
+        .commute({
+          originLongitude: anchorLng,
+          originLatitude: anchorLat,
+          destinationLongitude: listingLng,
+          destinationLatitude: listingLat,
+          city: currentCity,
+          mode: 'transit',
+        })
         .then((data) => {
-          // 驾车实线：更深更粗，最醒目
-          const driving = data?.driving
-          const dPath = driving?.path
-          if (data?.ok && dPath && dPath.length > 1) {
-            const drivingLine = engine.addPolyline({
-              path: dPath,
-              color,
-              weight: 5,
-              opacity: 1,
-              dashed: false,
-            })
-            connectLinesRef.current.push(drivingLine)
-            // 驾车标签（路径尽头偏房源侧，避免与公交标签重叠）
-            const dMid = dPath[Math.floor(dPath.length * 0.72)]
-            if (dMid) {
-              const label = makeLabel(driving, '自驾 ')
-              if (label) {
-                connectLinesRef.current.push(engine.addMarker({
-                  lnglat: dMid,
-                  anchor: 'bottom',
-                  zIndex: 240,
-                  html: `<span class="whitespace-nowrap rounded-full px-2.5 py-1 text-[12px] font-bold text-white ring-2 shadow-lg" style="background:${color}">${label}</span>`,
-                }))
-              }
-            }
-          }
-
-          // 公交虚线：浅一点但保持可见，标签偏锚点侧
           const transit = data?.transit
           const tPath = transit?.path
-          if (transit && tPath && tPath.length > 1) {
-            const transitLine = engine.addPolyline({
+
+          // 公交虚线：清晰可见，黑色底标签白字
+          if (data?.ok && tPath && tPath.length > 1) {
+            connectLinesRef.current.push(engine.addPolyline({
               path: tPath,
               color,
               weight: 4,
-              opacity: 0.85,
+              opacity: 0.9,
               dashed: true,
-            })
-            connectLinesRef.current.push(transitLine)
-            const tMid = tPath[Math.floor(tPath.length * 0.28)]
+            }))
+            const tMid = tPath[Math.floor(tPath.length / 2)]
             if (tMid) {
               const label = makeLabel(transit, '公交 ')
               if (label) {
@@ -322,14 +294,11 @@ function CityWorkspacePage() {
                   lnglat: tMid,
                   anchor: 'bottom',
                   zIndex: 240,
-                  html: `<span class="whitespace-nowrap rounded-full px-2.5 py-1 text-[12px] font-bold ring-2 shadow-lg backdrop-blur" style="background:#000000cc;color:#fff">${label}</span>`,
+                  html: `<span class="whitespace-nowrap rounded-full px-2.5 py-1 text-[12px] font-bold ring-2 shadow-lg backdrop-blur" style="background:#111827;color:#fff">${label}</span>`,
                 }))
               }
             }
-          }
-
-          // 至少一条成了就移除占位直线
-          if ((data?.ok && (dPath?.length > 1 || tPath?.length > 1))) {
+            // 替换占位直线
             placeholder.remove()
             const idx = connectLinesRef.current.indexOf(placeholder)
             if (idx >= 0) connectLinesRef.current.splice(idx, 1)
@@ -342,7 +311,7 @@ function CityWorkspacePage() {
 
     validAnchors.forEach((place) => {
       const color = /家/.test(place.label) ? '#2563eb' : /公司/.test(place.label) ? '#ea580c' : '#9333ea'
-      fetchRoutes(place, color)
+      fetchRoute(place, color)
     })
 
     return () => {
