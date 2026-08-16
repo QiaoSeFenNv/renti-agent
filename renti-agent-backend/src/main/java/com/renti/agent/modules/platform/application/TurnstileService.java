@@ -54,19 +54,28 @@ public class TurnstileService {
         if (token == null || token.isBlank()) {
             return false;
         }
-        var builder = restClient.post()
-                .uri(SITEVERIFY_URL)
-                .body(Map.of("secret", config.secretKey(), "response", token));
+        // hCaptcha siteverify 只接受 application/x-www-form-urlencoded 表单，不是 JSON
+        var form = "secret=" + formEncode(config.secretKey())
+                + "&response=" + formEncode(token);
         if (remoteip != null && !remoteip.isBlank()) {
-            builder = builder.body(Map.of("secret", config.secretKey(), "response", token, "remoteip", remoteip));
+            form += "&remoteip=" + formEncode(remoteip);
         }
         try {
-            Map<String, Object> result = builder.retrieve().body(Map.class);
-            return Boolean.TRUE.equals(result.get("success"));
+            var result = restClient.post()
+                    .uri(SITEVERIFY_URL)
+                    .contentType(org.springframework.http.MediaType.APPLICATION_FORM_URLENCODED)
+                    .body(form)
+                    .retrieve()
+                    .body(Map.class);
+            return Boolean.TRUE.equals(result == null ? Boolean.FALSE : result.get("success"));
         } catch (Exception exception) {
             // 网络异常时降级：不放行（避免绕过），返回失败
             log.warn("hCaptcha siteverify 失败：{}", exception.getMessage());
             return false;
         }
+    }
+
+    private static String formEncode(String value) {
+        return java.net.URLEncoder.encode(value == null ? "" : value, java.nio.charset.StandardCharsets.UTF_8);
     }
 }
