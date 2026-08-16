@@ -52,4 +52,7 @@ export const listingService = {
     apiClient.post(`/api/listings/${encodeURIComponent(listingId)}/detail-analysis`, payload),
   /** 外部图片走后端代理，规避防盗链 */
   proxyImageUrl: (url) => (url ? `/api/assets/listing-image?url=${encodeURIComponent(url)}` : ''),
+
+  /** 通勤路线查询：返回驾车路径坐标等 */
+  commute: (payload) => apiClient.post('/internal/agent-tools/commute', payload),
 }

@@ -37,6 +37,8 @@ public class TiandituClient implements MapProvider {
 
     private static final Pattern DRIVE_DISTANCE = Pattern.compile("<distance>([\\d.]+)</distance>");
     private static final Pattern DRIVE_DURATION = Pattern.compile("<duration>([\\d.]+)</duration>");
+    private static final Pattern DRIVE_POLYLINE = Pattern.compile("<polyline><!\\[CDATA\\[([^\\]]+)\\]\\]></polyline>");
+    private static final Pattern DRIVE_POLYLINE2 = Pattern.compile("<polyline>([^<]+)</polyline>");
 
     private final RentiProperties properties;
     private final HttpClientFactory httpClientFactory;
@@ -225,7 +227,7 @@ public class TiandituClient implements MapProvider {
         return AmapResult.success(poisOut.size() > bounded ? new ArrayList<>(poisOut.subList(0, bounded)) : poisOut);
     }
 
-    /** 驾车距离/时长（/drive，XML：distance 单位 km、duration 秒） */
+    /** 驾车距离/时长（/drive，XML：distance 单位 km、duration 秒），含路径坐标 */
     @Override
     public AmapResult distance(double originLongitude, double originLatitude,
                                double destinationLongitude, double destinationLatitude, String distanceType) {
@@ -253,7 +255,40 @@ public class TiandituClient implements MapProvider {
         data.put("destinationId", "");
         data.put("type", distanceType == null || distanceType.isBlank() ? "1" : distanceType);
         data.put("source", "tianditu_drive");
+        // 提取路径坐标（WGS84→GCJ02）
+        var path = extractPolyline(xml);
+        if (!path.isEmpty()) {
+            data.put("path", path);
+        }
         return AmapResult.success(data);
+    }
+
+    /** 从驾车 XML 响应中提取 polyline 路径坐标（WGS84→GCJ02） */
+    private List<double[]> extractPolyline(String xml) {
+        if (xml == null || xml.isBlank()) return List.of();
+        var matcher = DRIVE_POLYLINE.matcher(xml);
+        String coords = null;
+        if (matcher.find()) {
+            coords = matcher.group(1);
+        } else {
+            var m2 = DRIVE_POLYLINE2.matcher(xml);
+            if (m2.find()) coords = m2.group(1);
+        }
+        if (coords == null || coords.isBlank()) return List.of();
+        var result = new ArrayList<double[]>();
+        for (var point : coords.split(";")) {
+            var parts = point.strip().split(",");
+            if (parts.length == 2) {
+                try {
+                    var wgsLng = Double.parseDouble(parts[0].strip());
+                    var wgsLat = Double.parseDouble(parts[1].strip());
+                    var gcj = GcjWgsConverter.wgs84ToGcj02(wgsLng, wgsLat);
+                    result.add(new double[]{gcj[0], gcj[1]});
+                } catch (NumberFormatException ignored) {
+                }
+            }
+        }
+        return result;
     }
 
     /** 公交路线（/transit）：取第一条方案，汇总分段时长/距离，收集途经线路名 */

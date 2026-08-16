@@ -241,8 +241,8 @@ function CityWorkspacePage() {
             [listingLng, listingLat],
           ],
           color,
-          weight: 2,
-          opacity: 0.6,
+          weight: 4,
+          opacity: 0.9,
           dashed: true,
         })
         connectLinesRef.current.push(line)

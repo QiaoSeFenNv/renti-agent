@@ -75,14 +75,16 @@ export async function createAmapEngine({ container, center, zoom }) {
       return { remove: () => circle.setMap(null) }
     },
 
-    addPolyline({ path, color = '#477bff', weight = 2, opacity = 0.7, dashed = false }) {
+    addPolyline({ path, color = '#477bff', weight = 3, opacity = 0.8, dashed = false }) {
       const line = new AMap.Polyline({
         path,
         strokeColor: color,
         strokeWeight: weight,
         strokeOpacity: opacity,
         strokeStyle: dashed ? 'dashed' : 'solid',
+        zIndex: 220,
         bubble: true,
+        showDir: true,
       })
       map.add(line)
       return { remove: () => line.setMap(null) }
