@@ -323,6 +323,7 @@ public class TiandituClient implements MapProvider {
         int totalDistance = 0;
         int walkingDistance = 0;
         var lineNames = new ArrayList<String>();
+        var transitPath = new ArrayList<double[]>();
         if (bestLine.get("segments") instanceof List<?> segments) {
             for (var segmentItem : segments) {
                 if (!(segmentItem instanceof Map<?, ?> segment) || !(segment.get("segmentLine") instanceof List<?> legs)) {
@@ -343,6 +344,20 @@ public class TiandituClient implements MapProvider {
                     if (!walking && !lineName.isEmpty()) {
                         lineNames.add(lineName);
                     }
+                    // 分段路径坐标（linePoint = "lng,lat;lng,lat;..." 的 WGS84 串）
+                    if (leg.get("linePoint") instanceof String lp && !lp.isBlank()) {
+                        for (var point : lp.split(";")) {
+                            var parts = point.strip().split(",");
+                            if (parts.length == 2) {
+                                try {
+                                    var wgsLng = Double.parseDouble(parts[0].strip());
+                                    var wgsLat = Double.parseDouble(parts[1].strip());
+                                    transitPath.add(GcjWgsConverter.wgs84ToGcj02(wgsLng, wgsLat));
+                                } catch (NumberFormatException ignored) {
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -360,6 +375,9 @@ public class TiandituClient implements MapProvider {
         data.put("lines", lineNames);
         data.put("mode", "transit");
         data.put("source", "tianditu_transit");
+        if (!transitPath.isEmpty()) {
+            data.put("path", transitPath);
+        }
         return AmapResult.success(data);
     }
 

@@ -214,12 +214,12 @@ function CityWorkspacePage() {
     }
   }, [mapReady, engineRef, anchors])
 
-  /** 选中房源 → 从每个锚点画连线到该房源（调用真实路线 API） */
+  /** 选中房源 → 从每个锚点画驾车/公交路线（调用真实路线 API） */
   useEffect(() => {
     const engine = engineRef.current
     if (!mapReady || !engine) return undefined
     // 清理旧连线
-    connectLinesRef.current.forEach((line) => line.remove())
+    connectLinesRef.current.forEach((item) => item.remove())
     connectLinesRef.current = []
 
     if (!selectedId || anchors.length === 0) return undefined
@@ -236,10 +236,21 @@ function CityWorkspacePage() {
     )
 
     const currentCity = stateRef.current.city || '上海'
+    // 驾车主路线：实线醒目；公交走 transit（虚线区分）
+    const mode = 'transit'
+
+    const makeLabel = (route) => {
+      if (!route) return ''
+      const parts = []
+      if (route.distanceM) parts.push(route.distanceM >= 1000 ? `${(route.distanceM / 1000).toFixed(1)}km` : `${route.distanceM}m`)
+      if (route.durationSeconds) parts.push(`${Math.round(route.durationSeconds / 60)}min`)
+      if (Array.isArray(route.lines) && route.lines.length > 0) parts.push(route.lines.slice(0, 2).join('/'))
+      return parts.filter(Boolean).join(' · ')
+    }
 
     // 并行请求每个锚点的通勤路线
     validAnchors.forEach((place) => {
-      const color = /家/.test(place.label) ? '#3b82f6' : /公司/.test(place.label) ? '#f97316' : '#a855f7'
+      const color = /家/.test(place.label) ? '#2563eb' : /公司/.test(place.label) ? '#ea580c' : '#9333ea'
       const anchorLng = Number(place.longitude)
       const anchorLat = Number(place.latitude)
 
@@ -256,7 +267,7 @@ function CityWorkspacePage() {
       })
       connectLinesRef.current.push(line)
 
-      // 异步调用通勤 API
+      // 异步调用通勤 API（mode=transit：公交路线）
       listingService
         .commute({
           originLongitude: anchorLng,
@@ -264,44 +275,39 @@ function CityWorkspacePage() {
           destinationLongitude: listingLng,
           destinationLatitude: listingLat,
           city: currentCity,
-          mode: 'driving',
+          mode,
         })
         .then((data) => {
-          if (data?.ok && data?.driving?.path?.length > 1) {
-            // 从直线替换为真实路径
-            line.remove()
-            const idx = connectLinesRef.current.indexOf(line)
-            if (idx >= 0) connectLinesRef.current.splice(idx, 1)
+          const transit = data?.transit
+          const tPath = transit?.path
+          if (!data?.ok || !tPath || tPath.length < 2) return
 
-            const realLine = engine.addPolyline({
-              path: data.driving.path,
-              color,
-              weight: 4,
-              opacity: 0.9,
-              dashed: true,
-            })
-            connectLinesRef.current.push(realLine)
+          // 从直线替换为真实公交路径
+          line.remove()
+          const idx = connectLinesRef.current.indexOf(line)
+          if (idx >= 0) connectLinesRef.current.splice(idx, 1)
 
-            // 在路径中点加距离标签
-            const mid = data.driving.path[Math.floor(data.driving.path.length / 2)]
-            if (mid) {
-              const distM = data.driving.distanceM
-              const durSec = data.driving.durationSeconds
-              const label = [
-                distM ? (distM >= 1000 ? `${(distM / 1000).toFixed(1)}km` : `${distM}m`) : '',
-                durSec ? `${Math.round(durSec / 60)}min` : '',
-              ]
-                .filter(Boolean)
-                .join(' · ')
-              if (label) {
-                const labelMarker = engine.addMarker({
-                  lnglat: mid,
-                  anchor: 'bottom',
-                  zIndex: 230,
-                  html: `<span class="whitespace-nowrap rounded-full bg-surface/80 px-2 py-0.5 text-[11px] font-medium text-ink-800 ring-1 ring-white/20 backdrop-blur shadow" style="color:${color}">${label}</span>`,
-                })
-                connectLinesRef.current.push(labelMarker)
-              }
+          const realLine = engine.addPolyline({
+            path: tPath,
+            color,
+            weight: 5,
+            opacity: 1,
+            dashed: false,
+          })
+          connectLinesRef.current.push(realLine)
+
+          // 路径中点加标签：距离 · 时长 · 线路
+          const mid = tPath[Math.floor(tPath.length / 2)]
+          if (mid) {
+            const label = makeLabel(transit)
+            if (label) {
+              const labelMarker = engine.addMarker({
+                lnglat: mid,
+                anchor: 'bottom',
+                zIndex: 240,
+                html: `<span class="whitespace-nowrap rounded-full px-2.5 py-1 text-[12px] font-bold text-white ring-2 shadow-lg" style="background:${color};border-color:#fff">${label}</span>`,
+              })
+              connectLinesRef.current.push(labelMarker)
             }
           }
         })

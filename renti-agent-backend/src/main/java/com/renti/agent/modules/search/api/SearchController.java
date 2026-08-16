@@ -115,7 +115,7 @@ public class SearchController {
         return result;
     }
 
-    /** 通勤驾车路线查询：返回路径坐标 + 距离 + 时长 */
+    /** 通勤路线查询：mode ∈ driving / transit，返回路径坐标 + 距离 + 时长 */
     @PostMapping("/api/search/commute")
     public Map<String, Object> commute(
             @CurrentUser UserPrincipal user,
@@ -131,12 +131,27 @@ public class SearchController {
             body.put("summary", "缺少起点或终点坐标。");
             return body;
         }
-        var result = mapProvider.distance(originLon, originLat, destLon, destLat, "1");
-        if (result.isSuccess()) {
-            body.put("ok", true);
-            body.put("driving", result.dataMap());
-        } else {
-            body.put("ok", false);
+        var city = source.get("city") == null ? "上海" : String.valueOf(source.get("city")).strip();
+        var mode = source.get("mode") == null ? "driving" : String.valueOf(source.get("mode")).strip();
+
+        // transit / both：公交路线（含路径坐标）
+        if (!"driving".equals(mode)) {
+            var transit = mapProvider.transitRoute(originLon, originLat, destLon, destLat, city);
+            if (transit.isSuccess()) {
+                body.put("transit", transit.dataMap());
+            } else {
+                body.put("transitUnavailable", firstNonEmpty(transit.message(), transit.status()));
+            }
+        }
+        // driving / both：驾车路线
+        if ("driving".equals(mode) || ("transit".equals(mode) && body.get("transit") == null)) {
+            var driving = mapProvider.distance(originLon, originLat, destLon, destLat, "1");
+            if (driving.isSuccess()) {
+                body.put("driving", driving.dataMap());
+            }
+        }
+        body.put("ok", body.get("transit") != null || body.get("driving") != null);
+        if (!Boolean.TRUE.equals(body.get("ok"))) {
             body.put("summary", "路线查询失败。");
         }
         return body;
@@ -144,6 +159,11 @@ public class SearchController {
 
     private static Map<String, Object> orEmpty(Map<String, Object> payload) {
         return payload == null ? Map.of() : payload;
+    }
+
+    private static String firstNonEmpty(Object value, String fallback) {
+        var text = value == null ? "" : String.valueOf(value).strip();
+        return text.isEmpty() ? fallback : text;
     }
 
     private static Double doubleOrNull(Object value) {
