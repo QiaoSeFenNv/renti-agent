@@ -3,6 +3,7 @@ package com.renti.agent.modules.search.api;
 import java.util.Map;
 
 import com.renti.agent.common.annotation.CurrentUser;
+import com.renti.agent.infrastructure.client.MapProvider;
 import com.renti.agent.modules.admin.application.RetrievalAuditService;
 import com.renti.agent.modules.admin.application.UserInteractionService;
 import com.renti.agent.modules.auth.application.UserPrincipal;
@@ -35,6 +36,7 @@ public class SearchController {
     private final SearchHistoryService searchHistoryService;
     private final RetrievalAuditService retrievalAuditService;
     private final UserInteractionService userInteractionService;
+    private final MapProvider mapProvider;
 
     @PostMapping("/api/places/resolve")
     public Map<String, Object> resolvePlace(
@@ -113,7 +115,42 @@ public class SearchController {
         return result;
     }
 
+    /** 通勤驾车路线查询：返回路径坐标 + 距离 + 时长 */
+    @PostMapping("/api/search/commute")
+    public Map<String, Object> commute(
+            @CurrentUser UserPrincipal user,
+            @RequestBody(required = false) Map<String, Object> payload) {
+        var source = orEmpty(payload);
+        var body = new java.util.LinkedHashMap<String, Object>();
+        var originLon = doubleOrNull(source.get("originLongitude"));
+        var originLat = doubleOrNull(source.get("originLatitude"));
+        var destLon = doubleOrNull(source.get("destinationLongitude"));
+        var destLat = doubleOrNull(source.get("destinationLatitude"));
+        if (originLon == null || originLat == null || destLon == null || destLat == null) {
+            body.put("ok", false);
+            body.put("summary", "缺少起点或终点坐标。");
+            return body;
+        }
+        var result = mapProvider.distance(originLon, originLat, destLon, destLat, "1");
+        if (result.isSuccess()) {
+            body.put("ok", true);
+            body.put("driving", result.dataMap());
+        } else {
+            body.put("ok", false);
+            body.put("summary", "路线查询失败。");
+        }
+        return body;
+    }
+
     private static Map<String, Object> orEmpty(Map<String, Object> payload) {
         return payload == null ? Map.of() : payload;
+    }
+
+    private static Double doubleOrNull(Object value) {
+        if (value instanceof Number number) return number.doubleValue();
+        if (value instanceof String text && !text.isBlank()) {
+            try { return Double.parseDouble(text.strip()); } catch (NumberFormatException ignored) {}
+        }
+        return null;
     }
 }

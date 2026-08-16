@@ -54,5 +54,5 @@ export const listingService = {
   proxyImageUrl: (url) => (url ? `/api/assets/listing-image?url=${encodeURIComponent(url)}` : ''),
 
   /** 通勤路线查询：返回驾车路径坐标等 */
-  commute: (payload) => apiClient.post('/internal/agent-tools/commute', payload),
+  commute: (payload) => apiClient.post('/api/search/commute', payload),
 }
