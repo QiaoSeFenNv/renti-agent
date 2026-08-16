@@ -99,6 +99,7 @@ function CityWorkspacePage() {
   const [customAnchorLabel, setCustomAnchorLabel] = useState('')
   const [customAnchorOpen, setCustomAnchorOpen] = useState(false)
   const anchorMarkersRef = useRef([])
+  const connectLinesRef = useRef([])
   const [refPoints, setRefPoints] = useState([])
   const refPointMarkersRef = useRef([])
 
@@ -212,6 +213,46 @@ function CityWorkspacePage() {
       anchorMarkersRef.current = []
     }
   }, [mapReady, engineRef, anchors])
+
+  /** 选中房源 → 从每个锚点画连线到该房源 */
+  useEffect(() => {
+    const engine = engineRef.current
+    if (!mapReady || !engine) return undefined
+    // 清理旧连线
+    connectLinesRef.current.forEach((line) => line.remove())
+    connectLinesRef.current = []
+
+    if (!selectedId || anchors.length === 0) return undefined
+
+    // 找到选中房源坐标
+    const selectedListing = listingIndexRef.current.get(selectedId)
+    if (!selectedListing) return undefined
+    const listingLng = toNumber(selectedListing.longitude)
+    const listingLat = toNumber(selectedListing.latitude)
+    if (!Number.isFinite(listingLng) || !Number.isFinite(listingLat)) return undefined
+
+    anchors
+      .filter((place) => Number.isFinite(Number(place.longitude)) && Number.isFinite(Number(place.latitude)))
+      .forEach((place) => {
+        const color = /家/.test(place.label) ? '#3b82f6' : /公司/.test(place.label) ? '#f97316' : '#a855f7'
+        const line = engine.addPolyline({
+          path: [
+            [Number(place.longitude), Number(place.latitude)],
+            [listingLng, listingLat],
+          ],
+          color,
+          weight: 2,
+          opacity: 0.6,
+          dashed: true,
+        })
+        connectLinesRef.current.push(line)
+      })
+
+    return () => {
+      connectLinesRef.current.forEach((line) => line.remove())
+      connectLinesRef.current = []
+    }
+  }, [mapReady, engineRef, selectedId, anchors])
 
   /** 点击弹窗内保存锚点：立即落库，避免用户离开丢失标记 */
   const saveAnchorFromPick = async (label) => {
@@ -831,6 +872,8 @@ function CityWorkspacePage() {
       markersRef.current = []
       targetMarkerRef.current?.remove()
       circleRef.current?.remove()
+      connectLinesRef.current.forEach((line) => line.remove())
+      connectLinesRef.current = []
       engineRef.current?.closePopup()
     },
     [],

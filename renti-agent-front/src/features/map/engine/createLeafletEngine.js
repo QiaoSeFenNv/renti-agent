@@ -127,6 +127,17 @@ export function createLeafletEngine({ container, center, zoom, tiandituKey, onTi
       return { remove: () => circle.remove() }
     },
 
+    addPolyline({ path, color = '#477bff', weight = 2, opacity = 0.7, dashed = false }) {
+      const latlngs = path.map(([lng, lat]) => toLatLng([lng, lat]))
+      const line = L.polyline(latlngs, {
+        color,
+        weight,
+        opacity,
+        dashArray: dashed ? '6 6' : null,
+      }).addTo(map)
+      return { remove: () => line.remove() }
+    },
+
     openPopup({ lnglat, element, offsetY = 0 }) {
       if (!popup) {
         popup = L.popup({

@@ -75,6 +75,19 @@ export async function createAmapEngine({ container, center, zoom }) {
       return { remove: () => circle.setMap(null) }
     },
 
+    addPolyline({ path, color = '#477bff', weight = 2, opacity = 0.7, dashed = false }) {
+      const line = new AMap.Polyline({
+        path,
+        strokeColor: color,
+        strokeWeight: weight,
+        strokeOpacity: opacity,
+        strokeStyle: dashed ? 'dashed' : 'solid',
+        bubble: true,
+      })
+      map.add(line)
+      return { remove: () => line.setMap(null) }
+    },
+
     openPopup({ lnglat, element, offsetY = 0 }) {
       if (!infoWindow) {
         infoWindow = new AMap.InfoWindow({ offset: new AMap.Pixel(0, offsetY) })
