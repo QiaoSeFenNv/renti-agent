@@ -307,12 +307,41 @@ public class TiandituClient implements MapProvider {
         if (intOr(payload.get("resultCode"), -1) != 0 || !(payload.get("results") instanceof List<?> results) || results.isEmpty()) {
             return AmapResult.empty("no transit route result");
         }
-        Map<String, Object> bestLine = null;
+        // 汇总所有方案（公交/地铁 lines），最后选总时长最短且带路径的一条
+        var candidates = new ArrayList<Map<String, Object>>();
         for (var resultItem : results) {
-            if (resultItem instanceof Map<?, ?> group && group.get("lines") instanceof List<?> lines && !lines.isEmpty()
-                    && lines.get(0) instanceof Map<?, ?> line) {
-                bestLine = (Map<String, Object>) line;
-                break;
+            if (!(resultItem instanceof Map<?, ?> group) || !(group.get("lines") instanceof List<?> lines)) {
+                continue;
+            }
+            for (var lineItem : lines) {
+                if (lineItem instanceof Map<?, ?> line) {
+                    candidates.add((Map<String, Object>) line);
+                }
+            }
+        }
+        if (candidates.isEmpty()) {
+            return AmapResult.empty("no transit route result");
+        }
+        Map<String, Object> bestLine = null;
+        int bestDuration = Integer.MAX_VALUE;
+        for (var candidate : candidates) {
+            int totalSeconds = 0;
+            if (candidate.get("segments") instanceof List<?> segments) {
+                for (var segmentItem : segments) {
+                    if (!(segmentItem instanceof Map<?, ?> segment) || !(segment.get("segmentLine") instanceof List<?> legs)) {
+                        continue;
+                    }
+                    for (var legItem : legs) {
+                        if (legItem instanceof Map<?, ?> leg) {
+                            totalSeconds += intOr(leg.get("segmentTime"), 0);
+                        }
+                    }
+                }
+            }
+            // 优先选时长最短的方案；同分时保留先遍历到的
+            if (bestLine == null || totalSeconds < bestDuration) {
+                bestLine = candidate;
+                bestDuration = totalSeconds;
             }
         }
         if (bestLine == null) {
