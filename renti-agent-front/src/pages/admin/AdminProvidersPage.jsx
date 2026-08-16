@@ -106,6 +106,13 @@ const SEARCH_FIELDS = [
   { key: 'endpoint', label: '端点', type: 'text' },
   { key: 'monthlyQuota', label: '月配额', type: 'number' },
 ]
+const VISION_FIELDS = [
+  { key: 'name', label: '名称', type: 'text' },
+  { key: 'baseUrl', label: 'Base URL（OpenAI 兼容）', type: 'text' },
+  { key: 'model', label: '模型名', type: 'text' },
+  { key: 'apiKey', label: 'API Key', type: 'secret' },
+  { key: 'timeoutSeconds', label: '超时（秒）', type: 'number' },
+]
 
 const TABS = [
   { key: 'llm', label: 'LLM', desc: '大模型配置池（有序降级，前一个失败自动切下一个）' },
@@ -113,6 +120,7 @@ const TABS = [
   { key: 'rerank', label: '重排', desc: '重排序渠道' },
   { key: 'map', label: '地图', desc: '地理编码 / POI / 通勤（按序调用，前一家失败自动降级）' },
   { key: 'search', label: '搜索', desc: '联网查询引擎（同 URL 多 key 轮询分摊额度）' },
+  { key: 'vision', label: '识图', desc: '房源截图识别号池（有序降级，额度用尽自动切下一个号；base64 直传不落盘）' },
 ]
 
 function AdminProvidersPage() {
@@ -136,12 +144,14 @@ function AdminProvidersPage() {
   const [rerankDraft, setRerankDraft] = useState(null)
   const [searchDraft, setSearchDraft] = useState(null)
   const [mapDraft, setMapDraft] = useState(null)
+  const [visionDraft, setVisionDraft] = useState(null)
   const [mapKeys, setMapKeys] = useState({})
 
   const llmProviders = llmDraft ?? (Array.isArray(read(integrations?.llm, 'providers')) ? integrations.llm.providers : [])
   const embeddingProviders = embDraft ?? (Array.isArray(read(rag, 'embeddingProviders')) ? rag.embeddingProviders : [])
   const rerankProviders = rerankDraft ?? (Array.isArray(read(rag, 'rerankProviders')) ? rag.rerankProviders : [])
   const searchEngines = searchDraft ?? (Array.isArray(read(integrations?.search, 'engines')) ? integrations.search.engines : [])
+  const visionProviders = visionDraft ?? (Array.isArray(read(integrations?.vision, 'providers')) ? integrations.vision.providers : [])
   const mapProviders = mapDraft ?? (Array.isArray(mapData?.providers) ? mapData.providers : [])
 
   /** 常见厂家模式：点商家胶囊把该厂家作为一条渠道追加进降级链（带出协议/BaseURL/模型，只待填 Key） */
@@ -173,6 +183,13 @@ function AdminProvidersPage() {
       showFlash('搜索引擎已保存'); setSearchDraft(null); reloadIntegrations()
     } catch (e) { setSaveError(e) } finally { setSaving(false) }
   }
+  const saveVision = async () => {
+    setSaving(true); setSaveError(null)
+    try {
+      await adminService.updateIntegrationsConfig({ vision: { providers: visionProviders.map((r) => ({ ...r, enabled: r.enabled !== false, timeoutSeconds: Number(r.timeoutSeconds) || 30 })) } })
+      showFlash('识图号池已保存，即时生效'); setVisionDraft(null); reloadIntegrations()
+    } catch (e) { setSaveError(e) } finally { setSaving(false) }
+  }
   const saveEmbedding = async () => {
     setSaving(true); setSaveError(null)
     try {
@@ -199,7 +216,7 @@ function AdminProvidersPage() {
     } catch (e) { setSaveError(e) } finally { setSaving(false) }
   }
 
-  const saveHandlers = { llm: saveLlm, embedding: saveEmbedding, rerank: saveRerank, map: saveMap, search: saveSearch }
+  const saveHandlers = { llm: saveLlm, embedding: saveEmbedding, rerank: saveRerank, map: saveMap, search: saveSearch, vision: saveVision }
   const active = TABS.find((c) => c.key === tab)
 
   // 各能力测试方法
@@ -211,6 +228,7 @@ function AdminProvidersPage() {
     map: adminService.testMap,
   }
   const handleTest = async () => {
+    if (!testHandlers[tab]) return
     setTesting(tab)
     setTestResult(null)
     setTestErr(null)
@@ -343,6 +361,7 @@ function AdminProvidersPage() {
           {tab === 'embedding' && <PoolEditor rows={embeddingProviders} onChange={setEmbDraft} fields={EMBEDDING_FIELDS} empty={{ kind: 'openai', url: '', apiKey: '', model: '' }} />}
           {tab === 'rerank' && <PoolEditor rows={rerankProviders} onChange={setRerankDraft} fields={RERANK_FIELDS} empty={{ url: '', apiKey: '', model: '' }} />}
           {tab === 'search' && <PoolEditor rows={searchEngines} onChange={setSearchDraft} fields={SEARCH_FIELDS} empty={{ name: '', provider: 'langsearch', apiKey: '', endpoint: '', enabled: true, monthlyQuota: 0 }} />}
+          {tab === 'vision' && <PoolEditor rows={visionProviders} onChange={setVisionDraft} fields={VISION_FIELDS} empty={{ name: '', provider: 'openai', baseUrl: 'https://apihub.agnes-ai.com/v1', model: 'agnes-image-20-flash', apiKey: '', enabled: true, timeoutSeconds: 30 }} />}
           {tab === 'map' && (
             <div className="space-y-3">
               {mapProviders.length === 0 && <p className="py-2 text-xs text-ink-400">暂无提供商</p>}
