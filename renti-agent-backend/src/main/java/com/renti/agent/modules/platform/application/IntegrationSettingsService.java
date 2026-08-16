@@ -465,6 +465,36 @@ public class IntegrationSettingsService {
     public record AuthSettings(boolean guestLoginEnabled, boolean inviteRequired) {
     }
 
+    /** 识图模型号池成员 */
+    public record VisionProvider(String name, String provider, String baseUrl,
+                                 String apiKey, String model, boolean enabled, double timeoutSeconds) {
+    }
+
+    /** 识图配置（vision 段）：号池列表，按顺序尝试 */
+    @SuppressWarnings("unchecked")
+    public List<VisionProvider> visionProviders() {
+        var section = section("vision");
+        var result = new java.util.ArrayList<VisionProvider>();
+        if (section.get("providers") instanceof List<?> rows) {
+            for (var raw : rows) {
+                if (!(raw instanceof Map<?, ?> map)) continue;
+                var item = (Map<String, Object>) map;
+                if (item.get("enabled") instanceof Boolean enabled && !enabled) continue;
+                var baseUrl = str(item.get("baseUrl"), "");
+                var apiKey = str(item.get("apiKey"), "");
+                var model = str(item.get("model"), "");
+                if (baseUrl.isBlank() || apiKey.isBlank() || model.isBlank()) continue;
+                result.add(new VisionProvider(
+                        str(item.get("name"), baseUrl),
+                        str(item.get("provider"), "openai"),
+                        baseUrl, apiKey, model,
+                        true,
+                        item.get("timeoutSeconds") instanceof Number n ? n.doubleValue() : 30.0));
+            }
+        }
+        return List.copyOf(result);
+    }
+
     @SuppressWarnings("unchecked")
     private Map<String, Object> section(String name) {
         var value = rawConfig().get(name);

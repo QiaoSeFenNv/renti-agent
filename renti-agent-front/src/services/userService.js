@@ -40,6 +40,8 @@ export const userService = {
   saveImportedListing: (payload) => apiClient.post('/api/user/imported-listings', payload),
   clearImportedListings: (city) =>
     apiClient.delete('/api/user/imported-listings', { params: { city } }),
+  /** 图片识别提取房源信息：传入 base64 图片，返回结构化字段 */
+  extractFromImage: (payload) => apiClient.post('/api/user/imported-listings/extract', payload),
 
   /* ---- 邀请码 ---- */
   getInviteCodes: () => apiClient.get('/api/auth/invite-codes'),

@@ -58,7 +58,7 @@ public class SystemIntegrationsConfigService {
     @Transactional
     public Map<String, Object> mergeAndSave(Map<String, Object> incoming) {
         var result = normalize(integrationSettingsService.rawConfig());
-        for (var section : List.of("rag", "neo4j", "llm", "auth", "mapProviders", "system", "redis", "search", "userImport")) {
+        for (var section : List.of("rag", "neo4j", "llm", "auth", "vision", "mapProviders", "system", "redis", "search", "userImport")) {
             if (!(incoming.get(section) instanceof Map<?, ?>)) {
                 continue;
             }
@@ -171,6 +171,7 @@ public class SystemIntegrationsConfigService {
         result.put("search", normalizeSearch(asMap(source.get("search"))));
         result.put("userImport", normalizeUserImport(asMap(source.get("userImport"))));
         result.put("auth", normalizeAuth(asMap(source.get("auth"))));
+        result.put("vision", normalizeVision(asMap(source.get("vision"))));
         return result;
     }
 
@@ -179,6 +180,34 @@ public class SystemIntegrationsConfigService {
         var out = new LinkedHashMap<>(section);
         out.put("guestLoginEnabled", bool(section.get("guestLoginEnabled"), true));
         out.put("inviteRequired", bool(section.get("inviteRequired"), false));
+        return out;
+    }
+
+    /** 识图模型段（vision）：号池列表，每个成员含 baseUrl/apiKey/model/enabled */
+    private Map<String, Object> normalizeVision(Map<String, Object> section) {
+        var out = new LinkedHashMap<>(section);
+        var providers = new java.util.ArrayList<Map<String, Object>>();
+        if (section.get("providers") instanceof List<?> rows) {
+            for (var raw : rows) {
+                if (!(raw instanceof Map<?, ?> map)) continue;
+                var item = asMap(map);
+                var baseUrl = text(item.get("baseUrl"), "");
+                var apiKey = text(item.get("apiKey"), "");
+                var model = text(item.get("model"), "");
+                if (baseUrl.isEmpty() && apiKey.isEmpty() && model.isEmpty()) continue;
+                var member = new LinkedHashMap<String, Object>();
+                member.put("name", text(item.get("name"), baseUrl.isEmpty() ? "未命名端点" : baseUrl));
+                member.put("provider", choice(item.get("provider"),
+                        java.util.Set.of("openai", "anthropic", "gemini", "azure", "ollama"), "openai"));
+                member.put("baseUrl", baseUrl);
+                member.put("apiKey", apiKey);
+                member.put("model", model);
+                member.put("enabled", bool(item.get("enabled"), true));
+                member.put("timeoutSeconds", boundedDouble(item.get("timeoutSeconds"), 30.0, 5.0, 120.0));
+                providers.add(member);
+            }
+        }
+        out.put("providers", providers);
         return out;
     }
 
@@ -349,6 +378,7 @@ public class SystemIntegrationsConfigService {
         result.put("neo4j", neo4j);
         result.put("llm", llm);
         result.put("auth", auth);
+        result.put("vision", asMap(safe.get("vision")));
         result.put("mapProviders", asMap(safe.get("mapProviders")));
         result.put("system", asMap(safe.get("system")));
         result.put("redis", asMap(safe.get("redis")));

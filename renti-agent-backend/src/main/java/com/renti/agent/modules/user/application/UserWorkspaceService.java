@@ -41,6 +41,8 @@ public class UserWorkspaceService {
     private final UserSettingsService userSettingsService;
     private final LlmQuotaService llmQuotaService;
     private final com.renti.agent.modules.platform.application.IntegrationSettingsService integrationSettings;
+    private final com.renti.agent.infrastructure.client.HttpClientFactory httpClientFactory;
+    private final com.fasterxml.jackson.databind.ObjectMapper objectMapper;
 
     // ---------------------------------------------------------------- favorites
 
@@ -179,6 +181,90 @@ public class UserWorkspaceService {
             body.put("summary", "AI 补全失败：" + exception.getMessage());
             return body;
         }
+    }
+
+    /** 图片识别提取房源信息：base64 截图转发 vision 号池，解析 JSON 返回结构化字段 */
+    @SuppressWarnings("unchecked")
+    public Map<String, Object> extractFromImage(Long userId, Map<String, Object> payload) {
+        var body = new LinkedHashMap<String, Object>();
+        var source = payload == null ? Map.<String, Object>of() : payload;
+        var image = source.get("image") == null ? "" : String.valueOf(source.get("image")).strip();
+        if (image.isEmpty()) {
+            body.put("ok", false);
+            body.put("code", "image_required");
+            body.put("summary", "请上传房源截图。");
+            return body;
+        }
+
+        var providers = integrationSettings.visionProviders();
+        if (providers.isEmpty()) {
+            body.put("ok", false);
+            body.put("code", "vision_not_configured");
+            body.put("summary", "识图模型未配置，请在后台接口提供商页面配置。");
+            return body;
+        }
+
+        var prompt = "你是一个房源信息提取助手。请仔细分析这张租房房源截图，提取以下字段：\n"
+                + "- title：房源标题\n"
+                + "- rentPrice：月租金（纯数字，如 6500）\n"
+                + "- layout：户型（如 2室1厅）\n"
+                + "- areaSqm：面积（纯数字，如 58）\n"
+                + "- district：行政区（如 徐汇）\n"
+                + "- community：小区名或地址\n"
+                + "- rentType：出租方式（整租或合租）\n"
+                + "只返回 JSON 对象，不要其他文字。提取不到的字段留空。";
+
+        RuntimeException lastError = null;
+        for (var provider : providers) {
+            try {
+                var client = httpClientFactory.create(provider.baseUrl(), "", provider.timeoutSeconds());
+                // OpenAI 兼容格式 chat/completions
+                var request = new LinkedHashMap<String, Object>();
+                request.put("model", provider.model());
+                request.put("messages", List.of(
+                        Map.of("role", "user", "content", List.of(
+                                Map.of("type", "text", "text", prompt),
+                                Map.of("type", "image_url", "image_url", Map.of("url", image))))));
+                request.put("max_tokens", 800);
+                request.put("temperature", 0.1);
+
+                var response = client.post()
+                        .uri("/chat/completions")
+                        .header("Authorization", "Bearer " + provider.apiKey())
+                        .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                        .body(request)
+                        .retrieve()
+                        .body(Map.class);
+
+                // 解析 choices[0].message.content → JSON
+                if (response == null) continue;
+                var choices = response.get("choices");
+                if (!(choices instanceof List<?> choiceList) || choiceList.isEmpty()) continue;
+                var choice = (Map<String, Object>) choiceList.get(0);
+                var message = (Map<String, Object>) choice.get("message");
+                if (message == null) continue;
+                var content = String.valueOf(message.getOrDefault("content", "")).strip();
+                // 去掉可能的 ```json 围栏
+                var fenced = content.indexOf("```");
+                if (fenced >= 0) {
+                    var start = content.indexOf("{", fenced);
+                    var end = content.lastIndexOf("}");
+                    if (start >= 0 && end > start) content = content.substring(start, end + 1);
+                }
+                var extracted = objectMapper.readValue(content, Map.class);
+                body.put("ok", true);
+                body.put("fields", extracted);
+                body.put("summary", "图片识别完成，请核对后导入。");
+                return body;
+            } catch (Exception exception) {
+                lastError = new RuntimeException(exception);
+            }
+        }
+
+        body.put("ok", false);
+        body.put("code", "vision_failed");
+        body.put("summary", "图片识别失败：" + (lastError == null ? "未知错误" : lastError.getMessage()));
+        return body;
     }
 
     /**

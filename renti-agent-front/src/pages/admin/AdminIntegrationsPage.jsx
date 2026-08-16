@@ -85,6 +85,73 @@ const emptyProvider = () => ({
   name: '', provider: 'openai', baseUrl: '', apiKey: '', chatModel: '', enabled: true, timeoutSeconds: 30,
 })
 
+/** 空白识图池成员（OpenAI 兼容，base64 直传，服务端不落盘） */
+const emptyVisionProvider = () => ({
+  name: '', provider: 'openai', baseUrl: 'https://apihub.agnes-ai.com/v1',
+  apiKey: '', model: 'agnes-image-20-flash', enabled: true, timeoutSeconds: 30,
+})
+
+/**
+ * 识图模型号池编辑器：有序降级链，额度用尽 / 高并发时自动切下一个。
+ * 每个成员自带模型名，同一网关多 key 可拆多行轮询分摊额度。
+ */
+function VisionProviderPool({ rows, onChange }) {
+  const update = (index, key, value) =>
+    onChange(rows.map((row, i) => (i === index ? { ...row, [key]: value } : row)))
+  const remove = (index) => onChange(rows.filter((_, i) => i !== index))
+  const move = (index, delta) => {
+    const target = index + delta
+    if (target < 0 || target >= rows.length) return
+    const next = [...rows]
+    ;[next[index], next[target]] = [next[target], next[index]]
+    onChange(next)
+  }
+
+  return (
+    <div className="space-y-3">
+      {rows.length === 0 && (
+        <p className="text-xs text-ink-400">
+          尚未配置识图。工作台「导入房源 → 图片识别」会提示未配置，请添加至少一个号。
+        </p>
+      )}
+      {rows.map((row, index) => (
+        <div key={index} className="rounded-xl bg-white/[0.02] p-4 ring-1 ring-white/[0.06]">
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Badge tone={row.enabled === false ? 'muted' : 'success'}>号 {index + 1}</Badge>
+              <span className="text-sm font-medium text-ink-800">{row.name || row.baseUrl || '未命名'}</span>
+            </div>
+            <div className="flex items-center gap-2">
+              <label className="flex items-center gap-1.5 text-xs text-ink-600">
+                <input
+                  type="checkbox"
+                  checked={row.enabled !== false}
+                  onChange={(e) => update(index, 'enabled', e.target.checked)}
+                  className="h-4 w-4 rounded accent-brand-500"
+                />
+                启用
+              </label>
+              <Button size="sm" variant="ghost" onClick={() => move(index, -1)} disabled={index === 0}>上移</Button>
+              <Button size="sm" variant="ghost" onClick={() => move(index, 1)} disabled={index === rows.length - 1}>下移</Button>
+              <Button size="sm" variant="ghost" onClick={() => remove(index)}>删除</Button>
+            </div>
+          </div>
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <TextField label="名称" value={row.name} onChange={(e) => update(index, 'name', e.target.value)} placeholder="agnes-image" />
+            <TextField label="Base URL（OpenAI 兼容）" value={row.baseUrl} onChange={(e) => update(index, 'baseUrl', e.target.value)} placeholder="https://apihub.agnes-ai.com/v1" />
+            <TextField label="模型名" value={row.model} onChange={(e) => update(index, 'model', e.target.value)} placeholder="agnes-image-20-flash" />
+            <SecretField label="API Key" value={row.apiKey} onChange={(v) => update(index, 'apiKey', v)} />
+            <TextField label="超时（秒）" type="number" min="1" max="300" value={row.timeoutSeconds} onChange={(e) => update(index, 'timeoutSeconds', e.target.value)} />
+          </div>
+        </div>
+      ))}
+      <Button size="sm" variant="secondary" onClick={() => onChange([...rows, emptyVisionProvider()])}>
+        + 添加上游号
+      </Button>
+    </div>
+  )
+}
+
 /**
  * LLM 配置池编辑器：有序降级链，自上而下依次尝试，前一个失败自动切下一个。
  * 每个成员自带模型名，因此不同网关的模型命名不一致也能混用。
@@ -169,6 +236,7 @@ function IntegrationsSection() {
   const auth = pick(data, 'auth') ?? {}
   const system = pick(data, 'system') ?? {}
   const search = pick(data, 'search') ?? {}
+  const vision = pick(data, 'vision') ?? {}
   // 旧版响应的 LLM 字段带 deepseek 前缀，新版为 baseUrl/chatModel/...，按响应实际形态选择提交字段名
   const legacyLlm = 'deepseekBaseUrl' in llm || 'deepseek_base_url' in llm
 
@@ -176,6 +244,9 @@ function IntegrationsSection() {
     setDraft({
       llmProviders: Array.isArray(read(llm, 'providers'))
         ? read(llm, 'providers').map((row) => ({ ...emptyProvider(), ...row }))
+        : [],
+      visionProviders: Array.isArray(read(vision, 'providers'))
+        ? read(vision, 'providers').map((row) => ({ ...emptyVisionProvider(), ...row }))
         : [],
       system: {
         curlHelperUrl: read(system, 'curlHelperUrl', ''),
@@ -299,6 +370,13 @@ function IntegrationsSection() {
         auth: {
           guestLoginEnabled: Boolean(draft.auth.guestLoginEnabled),
           inviteRequired: Boolean(draft.auth.inviteRequired),
+        },
+        vision: {
+          providers: draft.visionProviders.map((row) => ({
+            ...row,
+            enabled: row.enabled !== false,
+            timeoutSeconds: Number(row.timeoutSeconds) || 30,
+          })),
         },
         system: draft.system,
         search: {
@@ -442,6 +520,20 @@ function IntegrationsSection() {
           天然适合「多个 Tavily key」——每次查询只用一个 key，额度用尽那张自动跳过、换下一张。
           建议给每张 Tavily key 配「月配额」由后台计数。点击「测试全部引擎」会消耗各引擎少量查询额度。
           真实搜索由 Python 经 curl_cffi 发出，个别网络下 JVM 探活可能失败但实际可用，以实际搜索为准。
+        </p>
+      </Section>
+
+      <Section
+        title="识图模型号池"
+        description="工作台「图片识别」用：base64 直传识图 API，服务端不落盘；有序降级，额度用尽自动切下一个号"
+      >
+        <VisionProviderPool
+          rows={draft.visionProviders}
+          onChange={(rows) => setDraft((prev) => ({ ...prev, visionProviders: rows }))}
+        />
+        <p className="mt-3 text-xs leading-5 text-ink-400">
+          支持同一网关多个 key 拆成多行分摊额度，或混合不同网关做高并发负载。保存后即时生效，
+          工作台导入房源 Tab 用「图片识别」，一次性识别图上任意套房源并把能读到的字段回填表单。
         </p>
       </Section>
 

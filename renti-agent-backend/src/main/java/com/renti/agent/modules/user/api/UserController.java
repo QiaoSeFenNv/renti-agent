@@ -144,6 +144,13 @@ public class UserController {
         return userWorkspaceService.enrichImported(user.id(), payload);
     }
 
+    /** 图片识别提取房源信息：上传 base64 截图，调 vision API 返回结构化字段 */
+    @PostMapping("/imported-listings/extract")
+    public Map<String, Object> extractFromImage(@CurrentUser UserPrincipal user,
+                                                @RequestBody(required = false) Map<String, Object> payload) {
+        return userWorkspaceService.extractFromImage(user.id(), payload);
+    }
+
     /** 导入房源单条详情：与平台 /api/listings/{id} 同形状，详情页按 ?source=user_import 分流调用 */
     @GetMapping("/imported-listings/{listingId}")
     public Map<String, Object> importedDetail(@CurrentUser UserPrincipal user,

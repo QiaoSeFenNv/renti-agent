@@ -306,8 +306,9 @@ function ImportsTab() {
   const [listings, setListings] = useState([])
 
   const [importMode, setImportMode] = useState('form')
-  const [jsonText, setJsonText] = useState('')
   const [importState, setImportState] = useState({ status: 'idle', message: '' })
+  const [preview, setPreview] = useState('')
+  const [extractState, setExtractState] = useState({ status: 'idle', message: '' })
   const emptyForm = {
     title: '',
     rentPrice: '',
@@ -319,6 +320,7 @@ function ImportsTab() {
     image: '',
     longitude: '',
     latitude: '',
+    nearbyPois: [],
   }
   const [form, setForm] = useState(emptyForm)
   const [geo, setGeo] = useState({ status: 'idle', message: '' })
@@ -394,6 +396,7 @@ function ImportsTab() {
       image: listing.image || '',
       longitude: listing.longitude ? String(listing.longitude) : '',
       latitude: listing.latitude ? String(listing.latitude) : '',
+      nearbyPois: listing.nearbyPois || [],
     })
     setImportMode('form')
     setGeo({ status: 'idle', message: '' })
@@ -451,32 +454,64 @@ function ImportsTab() {
     }
   }
 
-  const handleImport = async (event) => {
-    event.preventDefault()
-    let parsed
-    try {
-      parsed = JSON.parse(jsonText)
-    } catch {
-      setImportState({ status: 'error', message: 'JSON 格式不正确，请检查后重试。' })
+  /** 读取本地图片 → base64 预览（服务端不做落盘，base64 直接透传识图 API） */
+  const handlePickImage = (event) => {
+    const file = event.target.files?.[0]
+    if (!file) return
+    if (!file.type.startsWith('image/')) {
+      setExtractState({ status: 'error', message: '请选择图片文件。' })
       return
     }
-    setImportState({ status: 'loading', message: '' })
+    setExtractState({ status: 'idle', message: '' })
+    setPreview('')
+    const reader = new FileReader()
+    reader.onload = () => setPreview(String(reader.result || ''))
+    reader.readAsDataURL(file)
+  }
+
+  const handleResetImage = () => {
+    setPreview('')
+    setExtractState({ status: 'idle', message: '' })
+    const input = document.getElementById('import-image')
+    if (input) input.value = ''
+  }
+
+  /** 图片识别：base64 直传识图号池，提取字段回填表单（用户核对后手动导入） */
+  const handleExtract = async () => {
+    if (!preview) {
+      setExtractState({ status: 'error', message: '请先选择一张房源截图。' })
+      return
+    }
+    setExtractState({ status: 'loading', message: '' })
     try {
-      const items = Array.isArray(parsed) ? parsed : [parsed]
-      for (const listing of items) {
-        // eslint-disable-next-line no-await-in-loop
-        const data = await userService.saveImportedListing({ city, listing })
-        if (data?.ok === false) {
-          const fields = data.fieldErrors && typeof data.fieldErrors === 'object' ? Object.values(data.fieldErrors) : []
-          const fieldMsg = fields.filter(Boolean).join('；')
-          throw new Error(`${data.summary || '导入失败'}${fieldMsg ? `：${fieldMsg}` : ''}`)
-        }
+      const data = await userService.extractFromImage({ image: preview, city })
+      if (data?.ok === false) throw new Error(data?.summary || '图片识别失败')
+      const fields = data?.fields || {}
+      const text = (k) => (fields[k] == null ? '' : String(fields[k]).trim())
+      const price = Number(text('rentPrice'))
+      const area = Number(text('areaSqm'))
+      const prev = form
+      setForm((current) => ({
+        ...current,
+        title: current.title || text('title') || form.title,
+        rentPrice: current.rentPrice || (Number.isFinite(price) && price > 0 ? String(price) : ''),
+        layout: current.layout || text('layout'),
+        rentType: current.rentType || text('rentType') || '整租',
+        areaSqm: current.areaSqm || (Number.isFinite(area) && area > 0 ? String(area) : ''),
+        district: current.district || text('district'),
+        community: current.community || text('community'),
+      }))
+      setExtractState({
+        status: 'success',
+        message: '识别完成，已把可读字段填入下方表单，请核对修改后点「导入房源」。',
+      })
+      if (typeof prev.title !== 'string' && !prev.title) {
+        setImportMode('form')
       }
-      setImportState({ status: 'success', message: `成功导入 ${items.length} 条房源。` })
-      setJsonText('')
-      load()
+      setImportMode('form')
+      window.scrollTo({ top: 0, behavior: 'smooth' })
     } catch (err) {
-      setImportState({ status: 'error', message: err.message || '导入失败，请稍后重试。' })
+      setExtractState({ status: 'error', message: err.message || '图片识别失败，请稍后重试。' })
     }
   }
 
@@ -563,6 +598,9 @@ function ImportsTab() {
       listing.latitude = latitude
       listing.position = [longitude, latitude]
     }
+    if (Array.isArray(form.nearbyPois) && form.nearbyPois.length > 0) {
+      listing.nearbyPois = form.nearbyPois
+    }
 
     if (!hasCoords) {
       setImportState({ status: 'error', message: '未能获取到位置坐标。请点「AI 补全」自动定位，或手动填写经纬度后再导入。' })
@@ -632,7 +670,7 @@ function ImportsTab() {
           description={
             importMode === 'form'
               ? '逐项填写房源信息，自动调用高德地图解析经纬度；导入后可在地图工作台「自有房源」模式标点分析。'
-              : '支持单个对象或数组，字段建议包含 id / title / price / location / longitude / latitude / image。'
+              : '上传房源截图，AI 识别图上信息并回填下方表单；图片不上传服务器，直接走识图接口识别。'
           }
           actions={
             <div
@@ -642,7 +680,7 @@ function ImportsTab() {
             >
               {[
                 { value: 'form', label: '表单录入' },
-                { value: 'json', label: 'JSON 导入' },
+                { value: 'image', label: '图片识别' },
               ].map((option) => (
                 <button
                   key={option.value}
@@ -807,35 +845,69 @@ function ImportsTab() {
               </div>
             </form>
           ) : (
-            <form onSubmit={handleImport} className="space-y-3">
-              <label htmlFor="import-json" className="sr-only">
-                房源 JSON
+            <div className="space-y-3">
+              <label
+                htmlFor="import-image"
+                className="cel-field field-surface flex min-h-[8rem] w-full cursor-pointer flex-col items-center justify-center gap-2 rounded-[var(--radius-field)] border-2 border-dashed border-abyss px-4 py-6 text-center transition hover:border-track hover:shadow-fresnel"
+              >
+                <input
+                  id="import-image"
+                  type="file"
+                  accept="image/*"
+                  className="sr-only"
+                  onChange={handlePickImage}
+                />
+                <span className="text-2xl" aria-hidden="true">🖼️</span>
+                <span className="text-sm text-ink-600">点击选择房源截图（JPG / PNG）</span>
+                <span className="text-xs text-ink-400">
+                  图片只在浏览器内转 base64 直达识图接口，不会上传到本服务器
+                </span>
               </label>
-              <textarea
-                id="import-json"
-                value={jsonText}
-                onChange={(event) => setJsonText(event.target.value)}
-                rows={6}
-                placeholder='{"id": "demo-1", "title": "两室一厅", "price": "6500 元/月", "location": "徐汇区"}'
-                className="cel-field field-surface w-full rounded-[var(--radius-field)] border-2 border-abyss px-3.5 py-3 font-mono text-xs transition placeholder:text-ink-400 focus:border-track focus:shadow-fresnel"
-              />
-              {importState.message && (
+
+              {preview && (
+                <div className="flex items-start gap-4">
+                  <img
+                    src={preview}
+                    alt="房源截图预览"
+                    className="h-32 w-48 shrink-0 rounded-lg border-2 border-abyss object-cover shadow-fresnel"
+                  />
+                  <div className="flex h-32 flex-col items-start justify-center gap-2">
+                    <p className="text-xs text-ink-400">已选择 1 张图片，点识别后字段会回填到下方表单</p>
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      loading={extractState.status === 'loading'}
+                      onClick={handleExtract}
+                    >
+                      ✨ 识别房源信息
+                    </Button>
+                    <Button size="sm" variant="ghost" onClick={handleResetImage}>
+                      重新选择
+                    </Button>
+                  </div>
+                </div>
+              )}
+
+              {(extractState.message || importState.message) && (
                 <p
                   className={[
                     'text-sm',
-                    importState.status === 'success' ? 'text-emerald-600' : 'text-rose-600',
+                    (extractState.status === 'success' || importState.status === 'success')
+                      ? 'text-emerald-600'
+                      : 'text-rose-600',
                   ].join(' ')}
                   role="status"
                 >
-                  {importState.message}
+                  {extractState.message || importState.message}
                 </p>
               )}
+
               <div className="flex justify-end">
-                <Button type="submit" loading={importState.status === 'loading'} disabled={!jsonText.trim()}>
-                  导入房源
+                <Button size="sm" variant="secondary" onClick={() => setImportMode('form')}>
+                  手动核对 / 补全
                 </Button>
               </div>
-            </form>
+            </div>
           )}
         </CardBody>
       </Card>
