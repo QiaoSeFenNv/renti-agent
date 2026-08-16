@@ -214,7 +214,7 @@ function CityWorkspacePage() {
     }
   }, [mapReady, engineRef, anchors])
 
-  /** 选中房源 → 从每个锚点画驾车/公交路线（调用真实路线 API） */
+  /** 选中房源 → 从每个锚点画驾车（实线）+ 公交（虚线）两条真实路线 */
   useEffect(() => {
     const engine = engineRef.current
     if (!mapReady || !engine) return undefined
@@ -236,84 +236,113 @@ function CityWorkspacePage() {
     )
 
     const currentCity = stateRef.current.city || '上海'
-    // 驾车主路线：实线醒目；公交走 transit（虚线区分）
-    const mode = 'transit'
 
-    const makeLabel = (route) => {
+    const makeLabel = (route, prefix = '') => {
       if (!route) return ''
       const parts = []
       if (route.distanceM) parts.push(route.distanceM >= 1000 ? `${(route.distanceM / 1000).toFixed(1)}km` : `${route.distanceM}m`)
       if (route.durationSeconds) parts.push(`${Math.round(route.durationSeconds / 60)}min`)
       if (Array.isArray(route.lines) && route.lines.length > 0) parts.push(route.lines.slice(0, 2).join('/'))
-      return parts.filter(Boolean).join(' · ')
+      return `${prefix}${parts.filter(Boolean).join(' · ')}`
     }
 
-    // 并行请求每个锚点的通勤路线
-    validAnchors.forEach((place) => {
-      const color = /家/.test(place.label) ? '#2563eb' : /公司/.test(place.label) ? '#ea580c' : '#9333ea'
+    /** 为某个锚点请求驾车 + 公交两条路线 */
+    const fetchRoutes = (place, color) => {
       const anchorLng = Number(place.longitude)
       const anchorLat = Number(place.latitude)
+      const payload = {
+        originLongitude: anchorLng,
+        originLatitude: anchorLat,
+        destinationLongitude: listingLng,
+        destinationLatitude: listingLat,
+        city: currentCity,
+        mode: 'both',
+      }
 
-      // 先画一条直线占位，等 API 返回后替换
-      const line = engine.addPolyline({
+      // 画一条直线占位（候选，替换成公交线）
+      const placeholder = engine.addPolyline({
         path: [
           [anchorLng, anchorLat],
           [listingLng, listingLat],
         ],
         color,
         weight: 4,
-        opacity: 0.9,
+        opacity: 0.4,
         dashed: true,
       })
-      connectLinesRef.current.push(line)
+      connectLinesRef.current.push(placeholder)
 
-      // 异步调用通勤 API（mode=transit：公交路线）
       listingService
-        .commute({
-          originLongitude: anchorLng,
-          originLatitude: anchorLat,
-          destinationLongitude: listingLng,
-          destinationLatitude: listingLat,
-          city: currentCity,
-          mode,
-        })
+        .commute(payload)
         .then((data) => {
+          // 驾车实线：更深更粗，最醒目
+          const driving = data?.driving
+          const dPath = driving?.path
+          if (data?.ok && dPath && dPath.length > 1) {
+            const drivingLine = engine.addPolyline({
+              path: dPath,
+              color,
+              weight: 5,
+              opacity: 1,
+              dashed: false,
+            })
+            connectLinesRef.current.push(drivingLine)
+            // 驾车标签（路径尽头偏房源侧，避免与公交标签重叠）
+            const dMid = dPath[Math.floor(dPath.length * 0.72)]
+            if (dMid) {
+              const label = makeLabel(driving, '自驾 ')
+              if (label) {
+                connectLinesRef.current.push(engine.addMarker({
+                  lnglat: dMid,
+                  anchor: 'bottom',
+                  zIndex: 240,
+                  html: `<span class="whitespace-nowrap rounded-full px-2.5 py-1 text-[12px] font-bold text-white ring-2 shadow-lg" style="background:${color}">${label}</span>`,
+                }))
+              }
+            }
+          }
+
+          // 公交虚线：浅一点但保持可见，标签偏锚点侧
           const transit = data?.transit
           const tPath = transit?.path
-          if (!data?.ok || !tPath || tPath.length < 2) return
-
-          // 从直线替换为真实公交路径
-          line.remove()
-          const idx = connectLinesRef.current.indexOf(line)
-          if (idx >= 0) connectLinesRef.current.splice(idx, 1)
-
-          const realLine = engine.addPolyline({
-            path: tPath,
-            color,
-            weight: 5,
-            opacity: 1,
-            dashed: false,
-          })
-          connectLinesRef.current.push(realLine)
-
-          // 路径中点加标签：距离 · 时长 · 线路
-          const mid = tPath[Math.floor(tPath.length / 2)]
-          if (mid) {
-            const label = makeLabel(transit)
-            if (label) {
-              const labelMarker = engine.addMarker({
-                lnglat: mid,
-                anchor: 'bottom',
-                zIndex: 240,
-                html: `<span class="whitespace-nowrap rounded-full px-2.5 py-1 text-[12px] font-bold text-white ring-2 shadow-lg" style="background:${color};border-color:#fff">${label}</span>`,
-              })
-              connectLinesRef.current.push(labelMarker)
+          if (transit && tPath && tPath.length > 1) {
+            const transitLine = engine.addPolyline({
+              path: tPath,
+              color,
+              weight: 4,
+              opacity: 0.85,
+              dashed: true,
+            })
+            connectLinesRef.current.push(transitLine)
+            const tMid = tPath[Math.floor(tPath.length * 0.28)]
+            if (tMid) {
+              const label = makeLabel(transit, '公交 ')
+              if (label) {
+                connectLinesRef.current.push(engine.addMarker({
+                  lnglat: tMid,
+                  anchor: 'bottom',
+                  zIndex: 240,
+                  html: `<span class="whitespace-nowrap rounded-full px-2.5 py-1 text-[12px] font-bold ring-2 shadow-lg backdrop-blur" style="background:#000000cc;color:#fff">${label}</span>`,
+                }))
+              }
             }
+          }
+
+          // 至少一条成了就移除占位直线
+          if ((data?.ok && (dPath?.length > 1 || tPath?.length > 1))) {
+            placeholder.remove()
+            const idx = connectLinesRef.current.indexOf(placeholder)
+            if (idx >= 0) connectLinesRef.current.splice(idx, 1)
           }
         })
         .catch(() => {
-          // API 失败时直线保留，不额外处理
+          // API 失败时占位直线保留，不额外处理
         })
+    }
+
+    validAnchors.forEach((place) => {
+      const color = /家/.test(place.label) ? '#2563eb' : /公司/.test(place.label) ? '#ea580c' : '#9333ea'
+      fetchRoutes(place, color)
     })
 
     return () => {
