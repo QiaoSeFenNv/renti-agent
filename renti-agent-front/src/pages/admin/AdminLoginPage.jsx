@@ -2,13 +2,13 @@ import { useEffect, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 
 import Button from '../../components/ui/Button.jsx'
-import Turnstile from '../../components/ui/Turnstile.jsx'
+import HCaptcha from '../../components/ui/HCaptcha.jsx'
 import { useAdminAuthStore } from '../../store/adminAuthStore.js'
 import apiClient from '../../services/apiClient.js'
 
 /**
  * 管理后台登录页：赛璐璐竞速风（黄昏天空带 + 太阳 + 墨线面板），与后台菜单主题一致。
- * 顶部一条天空带 + 太阳圆盘 hero，居中墨线卡片，Cloudflare Turnstile 人机校验防爆破。
+ * 顶部一条天空带 + 太阳圆盘 hero，居中墨线卡片，hCaptcha 人机校验防爆破。
  */
 function AdminLoginPage() {
   const navigate = useNavigate()
@@ -35,12 +35,14 @@ function AdminLoginPage() {
         navigate(location.state?.from || '/admin', { replace: true })
       } else {
         setError(data?.summary || data?.message || '登录失败，请检查账号密码')
-        window.turnstile?.reset()
+        window.hcaptcha?.reset?.(window._rentiHcaptchaWidgetId)
+      window.hcaptcha?.execute?.(window._rentiHcaptchaWidgetId)
         setTurnstileToken('')
       }
     } catch (err) {
       setError(err?.message || '登录失败，请稍后重试')
-      window.turnstile?.reset()
+      window.hcaptcha?.reset?.(window._rentiHcaptchaWidgetId)
+      window.hcaptcha?.execute?.(window._rentiHcaptchaWidgetId)
       setTurnstileToken('')
     } finally {
       setSubmitting(false)
@@ -89,8 +91,8 @@ function AdminLoginPage() {
             />
           </div>
 
-          {/* 人机校验：Cloudflare Turnstile（替换图形验证码） */}
-          <Turnstile onToken={setTurnstileToken} />
+          {/* 人机校验：hCaptcha（替换图形验证码） */}
+          <HCaptcha onToken={setTurnstileToken} />
 
           {error && (
             <p className="cel-ink bg-coral px-3 py-2 text-xs text-foam" role="alert">{error}</p>

@@ -5,12 +5,12 @@ import AuthShell from '../components/site/AuthShell.jsx'
 import Button from '../components/ui/Button.jsx'
 import Card, { CardBody } from '../components/ui/Card.jsx'
 import TextField from '../components/ui/Input.jsx'
-import Turnstile from '../components/ui/Turnstile.jsx'
+import HCaptcha from '../components/ui/HCaptcha.jsx'
 import apiClient from '../services/apiClient.js'
 import { useAuthStore } from '../store/authStore.js'
 
 /**
- * 独立登录页：email + password + Cloudflare Turnstile 人机校验。
+ * 独立登录页：email + password + hCaptcha 人机校验。
  * 成功后跳回 location.state.from 或 /cities；
  * 邮箱未验证时引导到注册页的验证码步骤。
  */
@@ -45,12 +45,14 @@ function LoginPage() {
       }
       setFieldErrors(data?.fieldErrors || {})
       setError(data?.summary || data?.message || '登录失败，请检查邮箱与密码。')
-      window.turnstile?.reset()
+      window.hcaptcha?.reset?.(window._rentiHcaptchaWidgetId)
+      window.hcaptcha?.execute?.(window._rentiHcaptchaWidgetId)
       setTurnstileToken('')
     } catch (err) {
       setFieldErrors(err?.payload?.fieldErrors || {})
       setError(err.message || '登录失败，请稍后重试。')
-      window.turnstile?.reset()
+      window.hcaptcha?.reset?.(window._rentiHcaptchaWidgetId)
+      window.hcaptcha?.execute?.(window._rentiHcaptchaWidgetId)
       setTurnstileToken('')
     } finally {
       setLoading(false)
@@ -89,8 +91,8 @@ function LoginPage() {
               error={fieldErrors.password}
             />
 
-            {/* 人机校验：Cloudflare Turnstile（替换图形验证码） */}
-            <Turnstile onToken={setTurnstileToken} />
+            {/* 人机校验：hCaptcha（替换图形验证码） */}
+            <HCaptcha onToken={setTurnstileToken} />
 
             {error && (
               <p className="rounded-xl bg-rose-50 px-3.5 py-2.5 text-sm text-rose-700 ring-1 ring-inset ring-rose-100" role="alert">
