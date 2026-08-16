@@ -37,8 +37,8 @@ public class TiandituClient implements MapProvider {
 
     private static final Pattern DRIVE_DISTANCE = Pattern.compile("<distance>([\\d.]+)</distance>");
     private static final Pattern DRIVE_DURATION = Pattern.compile("<duration>([\\d.]+)</duration>");
-    private static final Pattern DRIVE_POLYLINE = Pattern.compile("<polyline><!\\[CDATA\\[([^\\]]+)\\]\\]></polyline>");
-    private static final Pattern DRIVE_POLYLINE2 = Pattern.compile("<polyline>([^<]+)</polyline>");
+    /** 驾车路径总坐标：<routelatlon>lng,lat;lng,lat;...</routelatlon> */
+    private static final Pattern DRIVE_ROUTELATLON = Pattern.compile("<routelatlon>([^<]+)</routelatlon>");
 
     private final RentiProperties properties;
     private final HttpClientFactory httpClientFactory;
@@ -263,17 +263,12 @@ public class TiandituClient implements MapProvider {
         return AmapResult.success(data);
     }
 
-    /** 从驾车 XML 响应中提取 polyline 路径坐标（WGS84→GCJ02） */
+    /** 从驾车 XML 响应中提取路径总坐标（<routelatlon>，WGS84→GCJ02） */
     private List<double[]> extractPolyline(String xml) {
         if (xml == null || xml.isBlank()) return List.of();
-        var matcher = DRIVE_POLYLINE.matcher(xml);
-        String coords = null;
-        if (matcher.find()) {
-            coords = matcher.group(1);
-        } else {
-            var m2 = DRIVE_POLYLINE2.matcher(xml);
-            if (m2.find()) coords = m2.group(1);
-        }
+        var matcher = DRIVE_ROUTELATLON.matcher(xml);
+        if (!matcher.find()) return List.of();
+        String coords = matcher.group(1);
         if (coords == null || coords.isBlank()) return List.of();
         var result = new ArrayList<double[]>();
         for (var point : coords.split(";")) {
