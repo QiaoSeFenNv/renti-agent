@@ -214,7 +214,7 @@ function CityWorkspacePage() {
     }
   }, [mapReady, engineRef, anchors])
 
-  /** 选中房源 → 从每个锚点画连线到该房源 */
+  /** 选中房源 → 从每个锚点画连线到该房源（调用真实路线 API） */
   useEffect(() => {
     const engine = engineRef.current
     if (!mapReady || !engine) return undefined
@@ -231,25 +231,87 @@ function CityWorkspacePage() {
     const listingLat = toNumber(selectedListing.latitude)
     if (!Number.isFinite(listingLng) || !Number.isFinite(listingLat)) return undefined
 
-    anchors
-      .filter((place) => Number.isFinite(Number(place.longitude)) && Number.isFinite(Number(place.latitude)))
-      .forEach((place) => {
-        const color = /家/.test(place.label) ? '#3b82f6' : /公司/.test(place.label) ? '#f97316' : '#a855f7'
-        const line = engine.addPolyline({
-          path: [
-            [Number(place.longitude), Number(place.latitude)],
-            [listingLng, listingLat],
-          ],
-          color,
-          weight: 4,
-          opacity: 0.9,
-          dashed: true,
-        })
-        connectLinesRef.current.push(line)
+    const validAnchors = anchors.filter(
+      (place) => Number.isFinite(Number(place.longitude)) && Number.isFinite(Number(place.latitude)),
+    )
+
+    const currentCity = stateRef.current.city || '上海'
+
+    // 并行请求每个锚点的通勤路线
+    validAnchors.forEach((place) => {
+      const color = /家/.test(place.label) ? '#3b82f6' : /公司/.test(place.label) ? '#f97316' : '#a855f7'
+      const anchorLng = Number(place.longitude)
+      const anchorLat = Number(place.latitude)
+
+      // 先画一条直线占位，等 API 返回后替换
+      const line = engine.addPolyline({
+        path: [
+          [anchorLng, anchorLat],
+          [listingLng, listingLat],
+        ],
+        color,
+        weight: 4,
+        opacity: 0.9,
+        dashed: true,
       })
+      connectLinesRef.current.push(line)
+
+      // 异步调用通勤 API
+      listingService
+        .commute({
+          originLongitude: anchorLng,
+          originLatitude: anchorLat,
+          destinationLongitude: listingLng,
+          destinationLatitude: listingLat,
+          city: currentCity,
+          mode: 'driving',
+        })
+        .then((data) => {
+          if (data?.ok && data?.driving?.path?.length > 1) {
+            // 从直线替换为真实路径
+            line.remove()
+            const idx = connectLinesRef.current.indexOf(line)
+            if (idx >= 0) connectLinesRef.current.splice(idx, 1)
+
+            const realLine = engine.addPolyline({
+              path: data.driving.path,
+              color,
+              weight: 4,
+              opacity: 0.9,
+              dashed: true,
+            })
+            connectLinesRef.current.push(realLine)
+
+            // 在路径中点加距离标签
+            const mid = data.driving.path[Math.floor(data.driving.path.length / 2)]
+            if (mid) {
+              const distM = data.driving.distanceM
+              const durSec = data.driving.durationSeconds
+              const label = [
+                distM ? (distM >= 1000 ? `${(distM / 1000).toFixed(1)}km` : `${distM}m`) : '',
+                durSec ? `${Math.round(durSec / 60)}min` : '',
+              ]
+                .filter(Boolean)
+                .join(' · ')
+              if (label) {
+                const labelMarker = engine.addMarker({
+                  lnglat: mid,
+                  anchor: 'bottom',
+                  zIndex: 230,
+                  html: `<span class="whitespace-nowrap rounded-full bg-surface/80 px-2 py-0.5 text-[11px] font-medium text-ink-800 ring-1 ring-white/20 backdrop-blur shadow" style="color:${color}">${label}</span>`,
+                })
+                connectLinesRef.current.push(labelMarker)
+              }
+            }
+          }
+        })
+        .catch(() => {
+          // API 失败时直线保留，不额外处理
+        })
+    })
 
     return () => {
-      connectLinesRef.current.forEach((line) => line.remove())
+      connectLinesRef.current.forEach((item) => item.remove())
       connectLinesRef.current = []
     }
   }, [mapReady, engineRef, selectedId, anchors])
