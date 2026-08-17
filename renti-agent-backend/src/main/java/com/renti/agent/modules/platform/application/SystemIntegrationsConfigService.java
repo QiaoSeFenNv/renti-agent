@@ -20,7 +20,7 @@ public class SystemIntegrationsConfigService {
 
     /** 敏感字段：PUT 时空值不覆盖，回显时替换为 xxxConfigured 布尔 */
     private static final Set<String> SECRET_KEYS = Set.of(
-            "qdrantApiKey", "deepseekApiKey", "embeddingApiKey", "jinaApiKey", "apiKey");
+            "qdrantApiKey", "deepseekApiKey", "embeddingApiKey", "jinaApiKey", "apiKey", "secretKey");
     private static final List<String> RAG_SECRETS = List.of(
             "qdrantApiKey", "deepseekApiKey", "embeddingApiKey", "jinaApiKey");
     private static final Set<String> EMBEDDING_PROVIDERS = Set.of("auto", "local_hash", "deepseek", "openai", "jina");
@@ -58,7 +58,7 @@ public class SystemIntegrationsConfigService {
     @Transactional
     public Map<String, Object> mergeAndSave(Map<String, Object> incoming) {
         var result = normalize(integrationSettingsService.rawConfig());
-        for (var section : List.of("rag", "neo4j", "llm", "auth", "vision", "mapProviders", "system", "redis", "search", "userImport")) {
+        for (var section : List.of("rag", "neo4j", "llm", "auth", "vision", "turnstile", "mapProviders", "system", "redis", "search", "userImport")) {
             if (!(incoming.get(section) instanceof Map<?, ?>)) {
                 continue;
             }
@@ -172,6 +172,7 @@ public class SystemIntegrationsConfigService {
         result.put("userImport", normalizeUserImport(asMap(source.get("userImport"))));
         result.put("auth", normalizeAuth(asMap(source.get("auth"))));
         result.put("vision", normalizeVision(asMap(source.get("vision"))));
+        result.put("turnstile", normalizeTurnstile(asMap(source.get("turnstile"))));
         return result;
     }
 
@@ -180,6 +181,27 @@ public class SystemIntegrationsConfigService {
         var out = new LinkedHashMap<>(section);
         out.put("guestLoginEnabled", bool(section.get("guestLoginEnabled"), true));
         out.put("inviteRequired", bool(section.get("inviteRequired"), false));
+        return out;
+    }
+
+    /** 人机校验段（turnstile）：号池列表，每个成员含 siteKey/secretKey/enabled */
+    private Map<String, Object> normalizeTurnstile(Map<String, Object> section) {
+        var out = new LinkedHashMap<>(section);
+        var providers = new java.util.ArrayList<Map<String, Object>>();
+        if (section.get("providers") instanceof List<?> rows) {
+            for (var raw : rows) {
+                if (!(raw instanceof Map<?, ?> map)) continue;
+                var item = asMap(map);
+                var siteKey = text(item.get("siteKey"), "");
+                var secretKey = text(item.get("secretKey"), "");
+                if (siteKey.isEmpty() && secretKey.isEmpty()) continue;
+                var member = new LinkedHashMap<>(item);
+                member.putIfAbsent("name", "captcha-" + (providers.size() + 1));
+                member.putIfAbsent("enabled", true);
+                providers.add(member);
+            }
+        }
+        out.put("providers", providers);
         return out;
     }
 
@@ -376,6 +398,7 @@ public class SystemIntegrationsConfigService {
         result.put("llm", llm);
         result.put("auth", auth);
         result.put("vision", asMap(safe.get("vision")));
+        result.put("turnstile", asMap(safe.get("turnstile")));
         result.put("mapProviders", asMap(safe.get("mapProviders")));
         result.put("system", asMap(safe.get("system")));
         result.put("redis", asMap(safe.get("redis")));

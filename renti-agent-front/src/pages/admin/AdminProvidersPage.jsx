@@ -113,6 +113,11 @@ const VISION_FIELDS = [
   { key: 'apiKey', label: 'API Key', type: 'secret' },
   { key: 'timeoutSeconds', label: '超时（秒）', type: 'number' },
 ]
+const TURNSTILE_FIELDS = [
+  { key: 'name', label: '名称', type: 'text' },
+  { key: 'siteKey', label: 'Site Key（公开密钥，前端嵌入用）', type: 'text' },
+  { key: 'secretKey', label: 'Secret Key（私有密钥，后端校验用）', type: 'secret' },
+]
 
 const TABS = [
   { key: 'llm', label: 'LLM', desc: '大模型配置池（有序降级，前一个失败自动切下一个）' },
@@ -121,6 +126,7 @@ const TABS = [
   { key: 'map', label: '地图', desc: '地理编码 / POI / 通勤（按序调用，前一家失败自动降级）' },
   { key: 'search', label: '搜索', desc: '联网查询引擎（同 URL 多 key 轮询分摊额度）' },
   { key: 'vision', label: '识图', desc: '房源截图识别号池（有序降级，额度用尽自动切下一个号；base64 直传不落盘）' },
+  { key: 'turnstile', label: '人机校验', desc: 'hCaptcha/Turnstile 号池，第一个启用的生效；号池空 = 关闭人机校验' },
 ]
 
 function AdminProvidersPage() {
@@ -145,6 +151,7 @@ function AdminProvidersPage() {
   const [searchDraft, setSearchDraft] = useState(null)
   const [mapDraft, setMapDraft] = useState(null)
   const [visionDraft, setVisionDraft] = useState(null)
+  const [turnstileDraft, setTurnstileDraft] = useState(null)
   const [mapKeys, setMapKeys] = useState({})
 
   const llmProviders = llmDraft ?? (Array.isArray(read(integrations?.llm, 'providers')) ? integrations.llm.providers : [])
@@ -152,6 +159,7 @@ function AdminProvidersPage() {
   const rerankProviders = rerankDraft ?? (Array.isArray(read(rag, 'rerankProviders')) ? rag.rerankProviders : [])
   const searchEngines = searchDraft ?? (Array.isArray(read(integrations?.search, 'engines')) ? integrations.search.engines : [])
   const visionProviders = visionDraft ?? (Array.isArray(read(integrations?.vision, 'providers')) ? integrations.vision.providers : [])
+  const turnstileProviders = turnstileDraft ?? (Array.isArray(read(integrations?.turnstile, 'providers')) ? integrations.turnstile.providers : [])
   const mapProviders = mapDraft ?? (Array.isArray(mapData?.providers) ? mapData.providers : [])
 
   // 地图数据加载后，用实际 key 原文预填 mapKeys 草稿（仅首次）
@@ -199,6 +207,13 @@ function AdminProvidersPage() {
       showFlash('识图号池已保存，即时生效'); setVisionDraft(null); reloadIntegrations()
     } catch (e) { setSaveError(e) } finally { setSaving(false) }
   }
+  const saveTurnstile = async () => {
+    setSaving(true); setSaveError(null)
+    try {
+      await adminService.updateIntegrationsConfig({ turnstile: { providers: turnstileProviders.map((r) => ({ ...r, enabled: r.enabled !== false })) } })
+      showFlash('人机校验号池已保存，即时生效'); setTurnstileDraft(null); reloadIntegrations()
+    } catch (e) { setSaveError(e) } finally { setSaving(false) }
+  }
   const saveEmbedding = async () => {
     setSaving(true); setSaveError(null)
     try {
@@ -225,7 +240,7 @@ function AdminProvidersPage() {
     } catch (e) { setSaveError(e) } finally { setSaving(false) }
   }
 
-  const saveHandlers = { llm: saveLlm, embedding: saveEmbedding, rerank: saveRerank, map: saveMap, search: saveSearch, vision: saveVision }
+  const saveHandlers = { llm: saveLlm, embedding: saveEmbedding, rerank: saveRerank, map: saveMap, search: saveSearch, vision: saveVision, turnstile: saveTurnstile }
   const active = TABS.find((c) => c.key === tab)
 
   // 各能力测试方法
@@ -372,6 +387,7 @@ function AdminProvidersPage() {
           {tab === 'rerank' && <PoolEditor rows={rerankProviders} onChange={setRerankDraft} fields={RERANK_FIELDS} empty={{ url: '', apiKey: '', model: '' }} />}
           {tab === 'search' && <PoolEditor rows={searchEngines} onChange={setSearchDraft} fields={SEARCH_FIELDS} empty={{ name: '', provider: 'langsearch', apiKey: '', endpoint: '', enabled: true, monthlyQuota: 0 }} />}
           {tab === 'vision' && <PoolEditor rows={visionProviders} onChange={setVisionDraft} fields={VISION_FIELDS} empty={{ name: '', provider: 'openai', baseUrl: 'https://apihub.agnes-ai.com/v1', model: 'agnes-image-20-flash', apiKey: '', enabled: true, timeoutSeconds: 30 }} />}
+          {tab === 'turnstile' && <PoolEditor rows={turnstileProviders} onChange={setTurnstileDraft} fields={TURNSTILE_FIELDS} empty={{ name: '', siteKey: '', secretKey: '', enabled: true }} />}
           {tab === 'map' && (
             <div className="space-y-3">
               {mapProviders.length === 0 && <p className="py-2 text-xs text-ink-400">暂无提供商</p>}

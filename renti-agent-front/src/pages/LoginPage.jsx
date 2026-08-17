@@ -26,6 +26,18 @@ function LoginPage() {
   const [fieldErrors, setFieldErrors] = useState({})
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
+  const [captchaEnabled, setCaptchaEnabled] = useState(false)
+
+  useEffect(() => {
+    let disposed = false
+    apiClient
+      .get('/api/auth/features')
+      .then((data) => {
+        if (!disposed) setCaptchaEnabled(Boolean(data?.captchaEnabled))
+      })
+      .catch(() => {})
+    return () => { disposed = true }
+  }, [])
 
   const handleSubmit = async (event) => {
     event.preventDefault()
@@ -45,14 +57,18 @@ function LoginPage() {
       }
       setFieldErrors(data?.fieldErrors || {})
       setError(data?.summary || data?.message || '登录失败，请检查邮箱与密码。')
-      window.hcaptcha?.reset?.(window._rentiHcaptchaWidgetId)
-      window.hcaptcha?.execute?.(window._rentiHcaptchaWidgetId)
+      if (captchaEnabled) {
+        window.hcaptcha?.reset?.(window._rentiHcaptchaWidgetId)
+        window.hcaptcha?.execute?.(window._rentiHcaptchaWidgetId)
+      }
       setTurnstileToken('')
     } catch (err) {
       setFieldErrors(err?.payload?.fieldErrors || {})
       setError(err.message || '登录失败，请稍后重试。')
-      window.hcaptcha?.reset?.(window._rentiHcaptchaWidgetId)
-      window.hcaptcha?.execute?.(window._rentiHcaptchaWidgetId)
+      if (captchaEnabled) {
+        window.hcaptcha?.reset?.(window._rentiHcaptchaWidgetId)
+        window.hcaptcha?.execute?.(window._rentiHcaptchaWidgetId)
+      }
       setTurnstileToken('')
     } finally {
       setLoading(false)
@@ -91,8 +107,8 @@ function LoginPage() {
               error={fieldErrors.password}
             />
 
-            {/* 人机校验：hCaptcha（替换图形验证码） */}
-            <HCaptcha onToken={setTurnstileToken} />
+            {/* 人机校验：hCaptcha（替换图形验证码），后台关闭时不显示 */}
+            {captchaEnabled && <HCaptcha onToken={setTurnstileToken} />}
 
             {error && (
               <p className="rounded-xl bg-rose-50 px-3.5 py-2.5 text-sm text-rose-700 ring-1 ring-inset ring-rose-100" role="alert">

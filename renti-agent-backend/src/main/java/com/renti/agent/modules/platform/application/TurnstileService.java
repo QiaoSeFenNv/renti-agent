@@ -1,8 +1,8 @@
 package com.renti.agent.modules.platform.application;
 
+import java.util.List;
 import java.util.Map;
 
-import com.renti.agent.common.config.RentiProperties;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestClient;
@@ -10,7 +10,8 @@ import org.springframework.web.client.RestClient;
 /**
  * hCaptcha 人机校验：后端拿前端提交的 token 调 siteverify 校验。
  *
- * <p>hcaptcha.enabled=false 时直接放行（本地开发 / 无网络环境）。</p>
+ * <p>配置由数据库 turnstile.providers 号池控制（接口提供商页「人机校验」标签页），
+ * 取第一个启用的提供商。号池空或全部禁用时关闭人机校验。</p>
  *
  * <p>校验接口：POST https://hcaptcha.com/siteverify
  * form/form 参数 secret + response（+ 可选 remoteip），返回 {success: true/false, ...}。</p>
@@ -21,21 +22,28 @@ public class TurnstileService {
 
     private static final String SITEVERIFY_URL = "https://hcaptcha.com/siteverify";
 
-    private final RentiProperties.Turnstile config;
+    private final IntegrationSettingsService integrationSettings;
     private final RestClient restClient = RestClient.builder().build();
 
-    public TurnstileService(RentiProperties properties) {
-        this.config = properties.security().turnstile();
+    public TurnstileService(IntegrationSettingsService integrationSettings) {
+        this.integrationSettings = integrationSettings;
+    }
+
+    /** 当前启用的第一个人机校验提供商，无可用时返回 null */
+    private IntegrationSettingsService.TurnstileProvider activeProvider() {
+        var providers = integrationSettings.turnstileProviders();
+        return providers.isEmpty() ? null : providers.get(0);
     }
 
     /** 前端 widget 嵌入用的站点密钥（公开值）。未启用时返回空串。 */
     public String siteKey() {
-        return config == null || !config.enabled() ? "" : config.siteKey();
+        var p = activeProvider();
+        return p == null ? "" : p.siteKey();
     }
 
-    /** 是否启用 hCaptcha 校验。 */
+    /** 是否启用 hCaptcha 校验：号池中有启用的提供商。 */
     public boolean enabled() {
-        return config != null && config.enabled();
+        return activeProvider() != null;
     }
 
     /**
@@ -47,15 +55,15 @@ public class TurnstileService {
      */
     @SuppressWarnings("unchecked")
     public boolean verify(String token, String remoteip) {
-        if (!enabled()) {
-            // 未启用：本地开发直接放行，不调外部接口
+        var provider = activeProvider();
+        if (provider == null) {
             return true;
         }
         if (token == null || token.isBlank()) {
             return false;
         }
         // hCaptcha siteverify 只接受 application/x-www-form-urlencoded 表单，不是 JSON
-        var form = "secret=" + formEncode(config.secretKey())
+        var form = "secret=" + formEncode(provider.secretKey())
                 + "&response=" + formEncode(token);
         if (remoteip != null && !remoteip.isBlank()) {
             form += "&remoteip=" + formEncode(remoteip);

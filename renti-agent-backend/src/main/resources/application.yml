@@ -41,10 +41,6 @@ renti:
     session-ttl-seconds: 604800
     admin-session-ttl-seconds: 43200
     internal-token: ${RENTI_INTERNAL_TOKEN:renti-internal-dev-token}
-    turnstile:
-      enabled: false
-      site-key: ${TURNSTILE_SITE_KEY:a3f6f41e-a5ec-4ba8-b3aa-6d023dc80ae0}
-      secret-key: ${TURNSTILE_SECRET_KEY:}
   agent:
     base-url: ${AGENT_SERVICE_URL:http://127.0.0.1:8001}
     timeout-seconds: 120

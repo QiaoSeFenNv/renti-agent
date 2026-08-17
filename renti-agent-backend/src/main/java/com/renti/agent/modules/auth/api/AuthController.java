@@ -34,17 +34,19 @@ public class AuthController {
     private final RentiProperties properties;
     private final com.renti.agent.modules.auth.application.LinuxDoOAuthService linuxDoOAuthService;
     private final com.renti.agent.modules.platform.application.IntegrationSettingsService integrationSettings;
+    private final com.renti.agent.modules.platform.application.TurnstileService turnstileService;
 
     // ----------------------------------------------------------- 登录功能探测
 
-    /** 前端探测登录能力：游客登录开关 + 邀请码注册开关 + 第三方登录可用性 */
+    /** 前端探测登录能力：游客登录开关 + 邀请码注册开关 + 第三方登录可用性 + 人机校验 */
     @GetMapping("/api/auth/features")
     public Map<String, Object> features() {
         return Map.of(
                 "ok", true,
                 "guestLogin", integrationSettings.auth().guestLoginEnabled(),
                 "inviteRequired", integrationSettings.auth().inviteRequired(),
-                "linuxdo", linuxDoOAuthService.configured());
+                "linuxdo", linuxDoOAuthService.configured(),
+                "captchaEnabled", turnstileService.enabled());
     }
 
     @PostMapping("/api/auth/register")

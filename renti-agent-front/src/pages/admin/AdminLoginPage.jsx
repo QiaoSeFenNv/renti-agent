@@ -20,6 +20,18 @@ function AdminLoginPage() {
   const [turnstileToken, setTurnstileToken] = useState('')
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState('')
+  const [captchaEnabled, setCaptchaEnabled] = useState(false)
+
+  useEffect(() => {
+    let disposed = false
+    apiClient
+      .get('/api/auth/features')
+      .then((data) => {
+        if (!disposed) setCaptchaEnabled(Boolean(data?.captchaEnabled))
+      })
+      .catch(() => {})
+    return () => { disposed = true }
+  }, [])
 
   const handleSubmit = async (event) => {
     event.preventDefault()
@@ -35,14 +47,18 @@ function AdminLoginPage() {
         navigate(location.state?.from || '/admin', { replace: true })
       } else {
         setError(data?.summary || data?.message || '登录失败，请检查账号密码')
-        window.hcaptcha?.reset?.(window._rentiHcaptchaWidgetId)
-      window.hcaptcha?.execute?.(window._rentiHcaptchaWidgetId)
+        if (captchaEnabled) {
+          window.hcaptcha?.reset?.(window._rentiHcaptchaWidgetId)
+          window.hcaptcha?.execute?.(window._rentiHcaptchaWidgetId)
+        }
         setTurnstileToken('')
       }
     } catch (err) {
       setError(err?.message || '登录失败，请稍后重试')
-      window.hcaptcha?.reset?.(window._rentiHcaptchaWidgetId)
-      window.hcaptcha?.execute?.(window._rentiHcaptchaWidgetId)
+      if (captchaEnabled) {
+        window.hcaptcha?.reset?.(window._rentiHcaptchaWidgetId)
+        window.hcaptcha?.execute?.(window._rentiHcaptchaWidgetId)
+      }
       setTurnstileToken('')
     } finally {
       setSubmitting(false)
@@ -91,8 +107,8 @@ function AdminLoginPage() {
             />
           </div>
 
-          {/* 人机校验：hCaptcha（替换图形验证码） */}
-          <HCaptcha onToken={setTurnstileToken} />
+          {/* 人机校验：hCaptcha（替换图形验证码），后台关闭时不显示 */}
+          {captchaEnabled && <HCaptcha onToken={setTurnstileToken} />}
 
           {error && (
             <p className="cel-ink bg-coral px-3 py-2 text-xs text-foam" role="alert">{error}</p>

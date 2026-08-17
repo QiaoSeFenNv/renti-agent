@@ -452,7 +452,7 @@ public class IntegrationSettingsService {
     }
 
     /** SMTP 邮件配置 */
-    /** 认证配置：游客登录开关 + 邀请码注册开关（注册需邀请码） */
+    /** 认证配置：游客登录开关 + 邀请码注册开关 */
     @SuppressWarnings("unchecked")
     public AuthSettings auth() {
         var section = section("auth");
@@ -468,6 +468,10 @@ public class IntegrationSettingsService {
     /** 识图模型号池成员 */
     public record VisionProvider(String name, String provider, String baseUrl,
                                  String apiKey, String model, boolean enabled, double timeoutSeconds) {
+    }
+
+    /** 人机校验（Turnstile/hCaptcha）号池成员 */
+    public record TurnstileProvider(String name, String siteKey, String secretKey, boolean enabled) {
     }
 
     /** 识图配置（vision 段）：号池列表，按顺序尝试 */
@@ -490,6 +494,27 @@ public class IntegrationSettingsService {
                         baseUrl, apiKey, model,
                         true,
                         item.get("timeoutSeconds") instanceof Number n ? n.doubleValue() : 30.0));
+            }
+        }
+        return List.copyOf(result);
+    }
+
+    /** 人机校验（Turnstile/hCaptcha）配置：从 DB 的 turnstile 段读取号池，第一个启用的生效 */
+    @SuppressWarnings("unchecked")
+    public List<TurnstileProvider> turnstileProviders() {
+        var section = section("turnstile");
+        var result = new java.util.ArrayList<TurnstileProvider>();
+        if (section.get("providers") instanceof List<?> rows) {
+            for (var raw : rows) {
+                if (!(raw instanceof Map<?, ?> map)) continue;
+                var item = (Map<String, Object>) map;
+                if (item.get("enabled") instanceof Boolean enabled && !enabled) continue;
+                var siteKey = str(item.get("siteKey"), "");
+                var secretKey = str(item.get("secretKey"), "");
+                if (siteKey.isBlank() || secretKey.isBlank()) continue;
+                result.add(new TurnstileProvider(
+                        str(item.get("name"), "captcha-" + (result.size() + 1)),
+                        siteKey, secretKey, true));
             }
         }
         return List.copyOf(result);
