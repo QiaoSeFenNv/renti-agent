@@ -69,31 +69,76 @@ public class Neo4jHttpClient {
         if (!isConfigured(conn)) {
             throw new IllegalStateException("Neo4j URL 或 API key 未配置。");
         }
-        var base = allowHttpUrlOverride ? effectiveBaseUrl(conn) : baseUrl(conn);
-        var endpoint = queryApiUrl(base, conn.database());
-        var proxyPlan = conn.proxyUrl().isBlank() ? new boolean[]{false, false} : new boolean[]{true, true, false};
-        Exception lastFailure = null;
-        for (int attempt = 0; attempt < proxyPlan.length; attempt++) {
+        // 优先走 curl_cffi 中继（绕过 JVM TLS 指纹被掐断的问题），无中继时回退直连
+        var relayUrl = settings.system().curlHelperUrl();
+        if (relayUrl != null && !relayUrl.isBlank()) {
             try {
-                return executeOnce(conn, endpoint, statement, parameters, proxyPlan[attempt]);
+                return executeViaRelay(relayUrl, conn, statement, parameters);
             } catch (IllegalStateException exception) {
                 throw exception;
             } catch (Exception exception) {
-                lastFailure = exception;
-                if (attempt < proxyPlan.length - 1) {
-                    log.warn("Neo4j 请求失败（第 {} 次，via {}），自动重试：{}", attempt + 1,
-                            proxyPlan[attempt] ? "proxy" : "direct",
-                            mask(String.valueOf(exception.getMessage()), conn.password()));
-                }
+                throw new IllegalStateException(
+                        mask(String.valueOf(exception.getMessage()), conn.password()), exception);
             }
         }
-        throw new IllegalStateException(
-                mask(String.valueOf(lastFailure == null ? "unknown" : lastFailure.getMessage()), conn.password()),
-                lastFailure);
+        var base = allowHttpUrlOverride ? effectiveBaseUrl(conn) : baseUrl(conn);
+        var endpoint = queryApiUrl(base, conn.database());
+        try {
+            return executeOnce(conn, endpoint, statement, parameters, false);
+        } catch (IllegalStateException exception) {
+            throw exception;
+        } catch (Exception exception) {
+            throw new IllegalStateException(
+                    mask(String.valueOf(exception.getMessage()), conn.password()), exception);
+        }
     }
 
     private boolean isConfigured(IntegrationSettingsService.Neo4jSettings conn) {
         return conn != null && !conn.url().isBlank() && !conn.password().isBlank();
+    }
+
+    /** 经 curl_cffi 中继执行 Cypher：JVM 直连 Aura 会被 TLS 握手掐断，中继 Chrome 指纹不受影响 */
+    @SuppressWarnings("unchecked")
+    private List<Map<String, Object>> executeViaRelay(String relayUrl,
+                                                       IntegrationSettingsService.Neo4jSettings conn,
+                                                       String statement, Map<String, Object> parameters) throws Exception {
+        var base = baseUrl(conn);
+        var neo4jEndpoint = queryApiUrl(base, conn.database());
+        var body = new LinkedHashMap<String, Object>();
+        body.put("url", neo4jEndpoint);
+        body.put("username", conn.username());
+        body.put("password", conn.password());
+        body.put("statement", statement);
+        body.put("parameters", parameters == null ? Map.of() : parameters);
+        body.put("timeout", conn.timeoutSeconds());
+        var endpoint = relayUrl.replaceAll("/+$", "") + "/internal/neo4j";
+        var client = java.net.http.HttpClient.newBuilder()
+                .connectTimeout(Duration.ofMillis((long) (conn.timeoutSeconds() * 1000)))
+                .build();
+        var request = java.net.http.HttpRequest.newBuilder(URI.create(endpoint))
+                .timeout(Duration.ofMillis((long) (conn.timeoutSeconds() * 1000)))
+                .header("Content-Type", "application/json")
+                .POST(java.net.http.HttpRequest.BodyPublishers.ofString(objectMapper.writeValueAsString(body), StandardCharsets.UTF_8))
+                .build();
+        var response = client.send(request, java.net.http.HttpResponse.BodyHandlers.ofString());
+        if (response.statusCode() >= 400) {
+            var detail = response.body() == null ? "" : response.body();
+            throw new IllegalStateException("neo4j relay HTTP %d: %s".formatted(response.statusCode(),
+                    mask(detail.length() > 300 ? detail.substring(0, 300) : detail, conn.password())));
+        }
+        Map<String, Object> parsed = new LinkedHashMap<>();
+        if (response.body() != null && !response.body().isBlank()) {
+            parsed = objectMapper.readValue(response.body(), objectMapper.getTypeFactory()
+                    .constructMapType(LinkedHashMap.class, String.class, Object.class));
+        }
+        var results = parsed.get("results");
+        if (results instanceof List<?> list) {
+            return list.stream()
+                    .filter(item -> item instanceof Map<?, ?>)
+                    .map(item -> (Map<String, Object>) item)
+                    .toList();
+        }
+        return List.of();
     }
 
     private List<Map<String, Object>> executeOnce(IntegrationSettingsService.Neo4jSettings neo4j, String endpoint,

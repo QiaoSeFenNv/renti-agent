@@ -34,7 +34,7 @@
       "llmRerankEnabled": false,
       "llmRerankTopN": 12,
       "queryExpansionProvider": "local",
-      "proxyUrl": "http://127.0.0.1:7897",
+      "proxyUrl": "",
       "timeoutSeconds": 15.0
     },
     "neo4j": {
@@ -43,7 +43,7 @@
       "apiKey": "",
       "database": "neo4j",
       "transport": "http",
-      "proxyUrl": "http://127.0.0.1:7897",
+      "proxyUrl": "",
       "insecureSkipVerify": true,
       "timeoutSeconds": 15.0
     }

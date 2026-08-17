@@ -10,43 +10,25 @@ import CitySelect from '../../features/admin/components/CitySelect.jsx'
 import JsonBlock from '../../features/admin/components/JsonBlock.jsx'
 import { ErrorBar, SuccessBar } from '../../features/admin/components/Notice.jsx'
 import SecretField from '../../features/admin/components/SecretField.jsx'
-import StatCard from '../../features/admin/components/StatCard.jsx'
 import { useAsyncData, useFlash } from '../../features/admin/hooks.js'
 import { pick, read, toJson } from '../../features/admin/utils.js'
 import { adminService } from '../../services/adminService.js'
 
-/* ---- StatusSection ---- */
-function StatusSection({ store }) {
-  const [city, setCity] = useState('')
-  const { loading, error, data, reload } = useAsyncData(
+/* ---- 实例行内状态（每个实例独立请求自己的 status） ---- */
+function InstanceStatusBadge({ store, city }) {
+  const { loading, error, data } = useAsyncData(
     () => adminService.getGraphStatus(store, city || undefined), [store, city])
-  if (loading) return <LoadingBlock text="正在检查图谱状态…" className="py-8" />
-  if (error) return <ErrorBar error={error} onRetry={reload} />
-  const isPlatform = store !== 'userImport'
+  if (loading) return <span className="text-xs text-ink-400">检查中…</span>
+  if (error) return <Badge tone="neutral">连接失败</Badge>
   const configured = read(data, 'configured')
-  const labels = read(data, 'labels') ?? []
-  const cities = isPlatform ? (read(data, 'cities') ?? []) : []
+  if (!configured) return <Badge tone="neutral">未配置</Badge>
+  const ok = read(data, 'ok') !== false
   return (
-    <div className="space-y-3">
-      <div className="flex flex-wrap items-center gap-2">
-        {isPlatform && <CitySelect value={city} onChange={setCity} allowEmpty label="实例城市" className="w-36" />}
-        {configured ? (read(data, 'ok') !== false ? <Badge tone="success">连接健康</Badge> : <Badge tone="danger">连接异常</Badge>) : <Badge tone="danger">未配置</Badge>}
-        {read(data, 'database') && <Badge tone="brand">{read(data, 'database')}</Badge>}
-        {read(data, 'summary') && <span className="text-xs text-ink-400">{read(data, 'summary')}</span>}
-      </div>
-      {isPlatform && cities.length > 0 && !city && (
-        <div className="flex flex-wrap items-center gap-1.5 text-xs text-ink-500">
-          <span>已配置实例：</span>
-          {cities.map((item) => <Badge key={item.city} tone={item.configured ? 'success' : 'neutral'}>{item.city}{item.configured ? '' : '（未配置）'}</Badge>)}
-        </div>
-      )}
-      <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
-        <StatCard label="Database" value={read(data, 'database') ?? '—'} />
-        <StatCard label="节点数" value={read(data, 'nodeCount')?.toLocaleString?.() ?? read(data, 'nodeCount') ?? '—'} tone="brand" />
-        <StatCard label="关系数" value={read(data, 'relationshipCount')?.toLocaleString?.() ?? read(data, 'relationshipCount') ?? '—'} />
-        <StatCard label="API Key" value={read(data, 'apiKeyConfigured') ? '已配置' : '未配置'} tone={read(data, 'apiKeyConfigured') ? 'success' : 'warning'} />
-      </div>
-      {labels.length > 0 && <div className="flex flex-wrap items-center gap-1.5 text-xs">{labels.map((l) => <Badge key={`l-${l}`} tone="info">:{l}</Badge>)}</div>}
+    <div className="flex flex-wrap items-center gap-1.5">
+      {ok ? <Badge tone="success">健康</Badge> : <Badge tone="danger">异常</Badge>}
+      {read(data, 'database') && <span className="text-xs text-ink-400">{read(data, 'database')}</span>}
+      <span className="text-xs text-ink-400">节点 {read(data, 'nodeCount')?.toLocaleString?.() ?? read(data, 'nodeCount') ?? '—'}</span>
+      <span className="text-xs text-ink-400">关系 {read(data, 'relationshipCount')?.toLocaleString?.() ?? read(data, 'relationshipCount') ?? '—'}</span>
     </div>
   )
 }
@@ -90,7 +72,7 @@ function InstanceModal({ open, onClose, city = '', instance = null, onSaved, onF
   )
 }
 
-/* ---- ConfigSection ---- */
+/* ---- ConfigSection（含行内状态） ---- */
 function ConfigSection({ store, onFlash }) {
   const isPlatform = store !== 'userImport'
   const { loading, error, data, reload } = useAsyncData(() => adminService.getGraphConfig(store), [store])
@@ -106,7 +88,6 @@ function ConfigSection({ store, onFlash }) {
   const del = async (c) => { if (!window.confirm(`确认删除实例 ${c}？`)) return; setDeleting(c); try { await adminService.deleteGraphInstance(store, c); onFlash('实例已删除'); reload() } catch { onFlash('删除失败') } finally { setDeleting('') } }
 
   if (!isPlatform) {
-    const configured = Boolean(read(data, 'neo4jUri'))
     if (loading) return <LoadingBlock text="正在加载配置…" className="py-8" />
     if (error) return <ErrorBar error={error} onRetry={reload} />
     return (
@@ -116,7 +97,7 @@ function ConfigSection({ store, onFlash }) {
           {saveError && <ErrorBar error={saveError} />}
           <div className="flex flex-wrap items-center gap-2">
             {read(data, 'enabled') !== false ? <Badge tone="success">已启用</Badge> : <Badge tone="danger">未启用</Badge>}
-            {configured ? <Badge tone="success">连接已配置</Badge> : <Badge tone="warning">连接未配置</Badge>}
+            <InstanceStatusBadge store={store} />
           </div>
           {draft && (<div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <TextField label="Neo4j URI" value={draft.neo4jUri} onChange={(e) => setF('neo4jUri', e.target.value)} placeholder="neo4j+s://…" />
@@ -143,6 +124,7 @@ function ConfigSection({ store, onFlash }) {
           {entries.map(([c, inst]) => (<li key={c} className="rounded-xl ring-1 ring-white/[0.06]">
             <div className="flex w-full flex-wrap items-center gap-x-3 gap-y-1 px-4 py-3">
               <Badge tone="brand">{c}</Badge>
+              <InstanceStatusBadge store={store} city={c} />
               <span className="min-w-0 flex-1 text-xs text-ink-500"><span className="block truncate">{read(inst, 'url') || '—'}</span><span className="mt-0.5 block text-ink-400">{[read(inst, 'username'), read(inst, 'database'), read(inst, 'transport')].filter(Boolean).join(' · ') || '—'}</span></span>
               <Badge tone={read(inst, 'apiKeyConfigured') ? 'success' : 'warning'}>{read(inst, 'apiKeyConfigured') ? 'Key 已配置' : 'Key 未配置'}</Badge>
               <div className="flex shrink-0 gap-1"><Button size="sm" variant="ghost" onClick={() => setModal({ city: c, instance: inst })}>编辑</Button><Button size="sm" variant="danger" loading={deleting === c} onClick={() => del(c)}>删除</Button></div>
@@ -176,7 +158,7 @@ function NodeEditModal({ open, onClose, store, city, node = null, onSaved, onFla
       footer={<><Button variant="secondary" size="sm" onClick={onClose}>取消</Button><Button size="sm" loading={busy} onClick={save}>保存</Button></>}>
       <div className="space-y-3">
         {!isEdit && <TextField label="节点标签（Label）" value={label} onChange={(e) => setLabel(e.target.value)} placeholder="如：Listing / City" />}
-        <label className="block"><span className="mb-1 block text-xs font-medium text-ink-500">属性（JSON）</span><textarea className="h-48 w-full rounded-xl border-0 bg-black/50 px-3.5 py-3 font-mono text-xs leading-5 text-ink-800 ring-1 ring-inset ring-white/10 scrollbar-thin focus:ring-2 focus:ring-brand-500/80" value={propsText} onChange={(e) => setPropsText(e.target.value)} spellCheck="false" /></label>
+        <label className="block"><span className="mb-1 block text-xs font-medium text-ink-500">属性（JSON）</span><textarea className="field-surface cel-field h-48 w-full rounded-xl px-3.5 py-3 font-mono text-xs leading-5 scrollbar-thin focus:shadow-fresnel" value={propsText} onChange={(e) => setPropsText(e.target.value)} spellCheck="false" /></label>
         {error && <ErrorBar error={error} />}
       </div>
     </Modal>
@@ -285,7 +267,7 @@ function CypherSection({ store }) {
     <Card>
       <CardHeader title="Cypher 控制台" description="只读查询" />
       <CardBody className="space-y-3">
-        <textarea className="h-28 w-full rounded-xl border-0 bg-black/50 px-3.5 py-3 font-mono text-xs leading-5 text-ink-800 ring-1 ring-inset ring-white/10 scrollbar-thin focus:ring-2 focus:ring-brand-500/80" value={query} onChange={(e) => setQuery(e.target.value)} aria-label="Cypher" spellCheck="false" />
+        <textarea className="field-surface cel-field h-28 w-full rounded-xl px-3.5 py-3 font-mono text-xs leading-5 scrollbar-thin focus:shadow-fresnel" value={query} onChange={(e) => setQuery(e.target.value)} aria-label="Cypher" spellCheck="false" />
         <div className="flex flex-wrap items-end gap-3">
           {isPlatform && <SelectField label="实例" value={city} onChange={(e) => setCity(e.target.value)} className="w-32">{cities.map((n) => <option key={n} value={n}>{n}</option>)}</SelectField>}
           <FilterInput label="行数上限" type="number" min="1" max="200" value={limit} onChange={(e) => setLimit(e.target.value)} className="w-28" />
@@ -365,14 +347,13 @@ function AdminGraphStorePage() {
 
   return (
     <div className="space-y-6 animate-fade-up">
-      <div><h1 className="font-display text-xl uppercase tracking-wide">图谱 Neo4j</h1><p className="mt-1 text-sm text-crest/70">海图：图数据库状态、连接配置与只读查询</p></div>
+      <div><h1 className="font-display text-xl uppercase tracking-wide">图谱 Neo4j</h1><p className="mt-1 text-sm text-crest/70">图数据库状态、连接配置与只读查询</p></div>
       <SuccessBar message={flash} />
       <div className="flex flex-wrap gap-2">
         {[['platform', '平台图谱'], ['userImport', '用户导入图谱']].map(([k, l]) => (
           <button key={k} type="button" onClick={() => setTab(k)} className={['cel-ink px-4 py-1.5 font-mono text-xs uppercase tracking-wide transition', tab === k ? 'bg-mid text-foam' : 'bg-abyss text-foam hover:bg-mid'].join(' ')}>{l}</button>
         ))}
       </div>
-      <StatusSection store={store} />
       <ConfigSection store={store} onFlash={showFlash} />
       <NodesSection store={store} onFlash={showFlash} />
       <div className="grid grid-cols-1 gap-6 xl:grid-cols-2">

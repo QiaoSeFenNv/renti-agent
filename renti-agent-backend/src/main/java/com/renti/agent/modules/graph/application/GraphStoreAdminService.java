@@ -200,8 +200,14 @@ public class GraphStoreAdminService {
             if (!settings.userImport().configured()) return err("not_configured", "未配置。");
             var u = cypher.strip().toUpperCase();
             for (var kw : WRITE_KW) if (u.contains(kw.toUpperCase())) return err("read_only", "只读：" + kw);
+            var q = cypher;
+            if (u.contains(" LIMIT ")) {
+                q = cypher.replaceAll("(?i)\\s+LIMIT\\s+\\d+", " LIMIT " + boundedInt(limit, 20, 1, 200));
+            } else {
+                q = cypher + " LIMIT " + boundedInt(limit, 20, 1, 200);
+            }
             try {
-                var rows = neo4jHttpClient.execute(userNeo4j(),cypher + " LIMIT " + boundedInt(limit, 20, 1, 200), Map.of());
+                var rows = neo4jHttpClient.execute(userNeo4j(), q, Map.of());
                 var b = new LinkedHashMap<String, Object>(); b.put("ok", true); b.put("rows", rows); b.put("summary", rows.size() + " 行。"); return b;
             } catch (Exception e) { return err("query_failed", e.getMessage()); }
         }

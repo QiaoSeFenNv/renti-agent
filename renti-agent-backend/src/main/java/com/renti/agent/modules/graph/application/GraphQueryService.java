@@ -131,6 +131,13 @@ public class GraphQueryService {
         }
         var params = source.get("params") instanceof Map<?, ?> map ? asMap(map) : Map.<String, Object>of();
         int limit = boundedInt(source.get("limit"), 50, 1, 200);
+        // 如果查询已有 LIMIT 子句，替换为新的 limit；否则追加
+        var upperQuery = query.toUpperCase();
+        if (upperQuery.contains(" LIMIT ")) {
+            query = query.replaceAll("(?i)\\s+LIMIT\\s+\\d+", " LIMIT " + limit);
+        } else {
+            query = query + " LIMIT " + limit;
+        }
         try {
             var rows = neo4jHttpClient.execute(conn, query, params);
             var limited = rows.subList(0, Math.min(rows.size(), limit));
