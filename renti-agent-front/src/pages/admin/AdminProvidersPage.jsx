@@ -45,9 +45,9 @@ function PoolEditor({ rows, onChange, fields, empty }) {
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             {fields.map((field) =>
               field.type === 'secret' ? (
-                <SecretField key={field.key} label={field.label} value={row[field.key] || ''} onChange={(v) => update(index, field.key, v)} />
+                <SecretField key={field.key} label={field.label} value={row[field.key] || ''} onChange={(v) => update(index, field.key, v)} configured={Boolean(row[field.key])} />
               ) : field.type === 'select' ? (
-                <SelectField key={field.key} label={field.label} value={row[field.key] || field.default || ''} onChange={(e) => update(index, field.key, e.target.value)}>
+                <SelectField key={field.key} label={field.label} value={row[field.key] ?? field.default ?? ''} onChange={(e) => update(index, field.key, e.target.value)}>
                   {field.options.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
                 </SelectField>
               ) : (
@@ -381,7 +381,7 @@ function AdminProvidersPage() {
                     label={`服务端 Key${row.keyMasked ? `（当前 ${row.keyMasked}）` : '（当前未配置）'}`}
                     value={mapKeys[row.name] ?? ''}
                     onChange={(v) => setMapKeys((prev) => ({ ...prev, [row.name]: v }))}
-                    placeholder="留空则不修改；填 - 表示清空并回落 .env"
+                    placeholder="留空则不修改；填 - 表示清空该 Key"
                   />
                 </div>
               ))}

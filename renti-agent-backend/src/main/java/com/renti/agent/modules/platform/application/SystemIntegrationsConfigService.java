@@ -195,15 +195,12 @@ public class SystemIntegrationsConfigService {
                 var apiKey = text(item.get("apiKey"), "");
                 var model = text(item.get("model"), "");
                 if (baseUrl.isEmpty() && apiKey.isEmpty() && model.isEmpty()) continue;
-                var member = new LinkedHashMap<String, Object>();
-                member.put("name", text(item.get("name"), baseUrl.isEmpty() ? "未命名端点" : baseUrl));
-                member.put("provider", choice(item.get("provider"),
-                        java.util.Set.of("openai", "anthropic", "gemini", "azure", "ollama"), "openai"));
-                member.put("baseUrl", baseUrl);
-                member.put("apiKey", apiKey);
-                member.put("model", model);
-                member.put("enabled", bool(item.get("enabled"), true));
-                member.put("timeoutSeconds", boundedDouble(item.get("timeoutSeconds"), 30.0, 5.0, 120.0));
+                // 保留原始全部字段，再补默认值（与 normalizeLlmProviders 一致）
+                var member = new LinkedHashMap<>(item);
+                member.putIfAbsent("name", baseUrl.isEmpty() ? "未命名端点" : baseUrl);
+                member.putIfAbsent("provider", "openai");
+                member.putIfAbsent("enabled", true);
+                member.putIfAbsent("timeoutSeconds", 30.0);
                 providers.add(member);
             }
         }

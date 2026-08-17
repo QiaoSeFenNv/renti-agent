@@ -102,7 +102,7 @@ public class MapProviderAdminController {
         return providers(admin);
     }
 
-    /** 空值不覆盖（前端不回显原文）；"-" 清空回落 env */
+    /** 空值不覆盖（前端不回显原文）；"-" 清空 */
     private void applyKey(Map<String, Object> section, String field, Object value) {
         var text = value == null ? "" : String.valueOf(value).strip();
         if (text.isEmpty()) {
