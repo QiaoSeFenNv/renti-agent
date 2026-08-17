@@ -64,6 +64,7 @@ function Modal({ open, onClose, title, size = 'md', children, footer }) {
               'relative w-full bg-surface text-ink-700 cel-ink shadow-ink',
               sizes[size] ?? sizes.md,
             ].join(' ')}
+            data-ui="admin"
             initial={{ opacity: 0, scale: closedScale }}
             animate={{ opacity: 1, scale: 1 }}
             exit={{ opacity: 0, scale: closedScale }}

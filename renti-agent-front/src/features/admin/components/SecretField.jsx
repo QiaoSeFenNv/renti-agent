@@ -39,7 +39,7 @@ function SecretField({ label, value, onChange, configured, clearChecked, onClear
       <div className="relative">
         <input
           type="text"
-          className="h-11 w-full border-2 border-abyss bg-hull px-3.5 pr-16 font-mono text-sm text-ink-900 transition placeholder:font-sans placeholder:text-ink-400 focus:border-track focus:shadow-fresnel"
+          className="h-[var(--field-h)] w-full rounded-[var(--radius-field)] border-2 border-abyss bg-hull px-3.5 pr-16 font-mono text-[length:var(--field-fs)] text-ink-900 transition placeholder:font-sans placeholder:text-ink-400 focus:border-track focus:shadow-fresnel"
           placeholder={placeholder ?? '留空保留已保存的密钥'}
           value={displayValue}
           onChange={(event) => onChange(event.target.value)}
