@@ -9,6 +9,9 @@ function DataSourceCard({ dataSource }) {
     <section className="rounded-2xl bg-surface p-5 shadow-card ring-1 ring-white/[0.06]" aria-label="房源数据来源">
       <h3 className="text-sm font-semibold text-ink-900">数据来源</h3>
       <p className="mt-1 text-xs leading-5 text-ink-400">这条记录从哪里来、何时更新，以及如何核验。</p>
+      <p className="mt-3 rounded-xl bg-ink-50 px-3 py-2 text-xs leading-5 text-ink-500">
+        本房源信息由公开渠道自动采集，可能与实际情况存在出入，请核实后再联系看房。
+      </p>
 
       <dl className="mt-4 grid grid-cols-2 gap-x-4 gap-y-3 text-xs sm:grid-cols-4">
         <div>

@@ -247,6 +247,10 @@ function HomePage() {
               </Button>
             </div>
 
+            <p className="mt-6 text-xs text-ink-400 animate-fade-in" style={{ animationDelay: '420ms' }}>
+              房源信息仅供研究学习，不构成租赁建议，请以线下实勘为准。
+            </p>
+
             {/* 滚动提示 */}
             <div
               className="pointer-events-none absolute bottom-8 left-1/2 -translate-x-1/2 text-ink-400 animate-fade-in"

@@ -42,7 +42,8 @@ function SiteFooter() {
       </div>
       <div className="border-t border-white/[0.04]">
         <p className="mx-auto max-w-7xl px-4 py-4 text-xs leading-5 text-ink-300 sm:px-6">
-          © {new Date().getFullYear()} Renti Agent · 房源数据仅供研究学习，不构成任何租赁建议，实际信息以来源平台与线下核实为准。
+          © {new Date().getFullYear()} Renti Agent · 房源信息来源于公开渠道，仅供参考，不保证实时性、真实性与完整性，
+          实际信息以房源方及线下核实为准。如需管理自持房源，请使用「导入房源」功能。
         </p>
       </div>
     </footer>
