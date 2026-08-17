@@ -110,14 +110,11 @@ public class AuthService {
 
     @Transactional
     public LoginOutcome login(LoginRequest request, String clientId) {
-        // 人机校验优先：Turnstile 启用时校验 token，未启用时自动放行（本地开发）
+        // 人机校验优先：Turnstile 启用时校验 token，未启用时跳过所有人机校验（本地开发）
         if (turnstileService.enabled()) {
             if (!turnstileService.verify(request.turnstileToken(), clientId)) {
                 return new LoginOutcome(error("captcha_invalid", "人机校验未通过，请重试。", Map.of()), null);
             }
-        } else if (!captchaService.verify(request.captchaId(), request.captchaCode())) {
-            // 兼容：未启用 Turnstile 时回退图形验证码
-            return new LoginOutcome(error("captcha_invalid", "验证码错误或已过期，请刷新重试。", Map.of()), null);
         }
         var email = normalizeEmail(request.email());
         var password = orEmpty(request.password());

@@ -41,13 +41,11 @@ public class AdminAuthService {
     public Map<String, Object> login(String username, String password,
                                      String captchaId, String captchaCode, String turnstileToken,
                                      HttpServletResponse response) {
-        // 人机校验优先：Turnstile 启用时校验 token，未启用时回退图形验证码
+        // 人机校验优先：Turnstile 启用时校验 token，未启用时跳过所有人机校验（本地开发）
         if (turnstileService.enabled()) {
             if (!turnstileService.verify(turnstileToken, null)) {
                 return error("captcha_invalid", "人机校验未通过，请重试。");
             }
-        } else if (!captchaService.verify(captchaId, captchaCode)) {
-            return error("captcha_invalid", "验证码错误或已过期，请刷新重试。");
         }
         var cleanUsername = username == null ? "" : username.strip();
         var cleanPassword = password == null ? "" : password;

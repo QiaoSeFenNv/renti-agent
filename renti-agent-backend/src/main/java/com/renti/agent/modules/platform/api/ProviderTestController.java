@@ -136,7 +136,11 @@ public class ProviderTestController {
                 var client = httpClientFactory.create(p.baseUrl(), "", p.timeoutSeconds());
                 var request = new LinkedHashMap<String, Object>();
                 request.put("model", p.model());
-                request.put("messages", List.of(Map.of("role", "user", "content", "hi")));
+                // 识图模型需要 image 内容，送一个 1x1 透明像素 base64 避免被拒
+                var tinyPixel = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+                request.put("messages", List.of(Map.of("role", "user", "content", List.of(
+                        Map.of("type", "text", "text", "respond with OK"),
+                        Map.of("type", "image_url", "image_url", Map.of("url", tinyPixel))))));
                 request.put("max_tokens", 10);
                 var response = client.post()
                         .uri("/chat/completions")
