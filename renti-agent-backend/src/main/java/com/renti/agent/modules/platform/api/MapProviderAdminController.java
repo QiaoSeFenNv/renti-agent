@@ -55,6 +55,7 @@ public class MapProviderAdminController {
             row.put("order", chainNames.indexOf(name) >= 0 ? chainNames.indexOf(name) : KNOWN.size());
             row.put("keyConfigured", provider.available());
             row.put("keyMasked", mask(key));
+            row.put("key", key); // 原文，前端用 password 类型展示，点击显示可查看
             var calls = new LinkedHashMap<String, Long>();
             counters.forEach((counterKey, value) -> {
                 if (counterKey.startsWith(name + ":")) {

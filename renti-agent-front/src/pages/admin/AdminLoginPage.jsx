@@ -98,7 +98,7 @@ function AdminLoginPage() {
             <p className="cel-ink bg-coral px-3 py-2 text-xs text-foam" role="alert">{error}</p>
           )}
 
-          <Button type="submit" block loading={submitting} disabled={!turnstileToken}>
+          <Button type="submit" block loading={submitting}>
             登录
           </Button>
         </form>

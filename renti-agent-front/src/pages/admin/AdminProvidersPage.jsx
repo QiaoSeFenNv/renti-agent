@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
 import Badge from '../../components/ui/Badge.jsx'
 import Button from '../../components/ui/Button.jsx'
 import { Card, CardBody, CardHeader } from '../../components/ui/Card.jsx'
@@ -153,6 +153,15 @@ function AdminProvidersPage() {
   const searchEngines = searchDraft ?? (Array.isArray(read(integrations?.search, 'engines')) ? integrations.search.engines : [])
   const visionProviders = visionDraft ?? (Array.isArray(read(integrations?.vision, 'providers')) ? integrations.vision.providers : [])
   const mapProviders = mapDraft ?? (Array.isArray(mapData?.providers) ? mapData.providers : [])
+
+  // 地图数据加载后，用实际 key 原文预填 mapKeys 草稿（仅首次）
+  useEffect(() => {
+    if (mapData?.providers && Object.keys(mapKeys).length === 0) {
+      const initial = {}
+      mapData.providers.forEach((row) => { if (row.key) initial[row.name] = row.key })
+      if (Object.keys(initial).length > 0) setMapKeys(initial)
+    }
+  }, [mapData])
 
   /** 常见厂家模式：点商家胶囊把该厂家作为一条渠道追加进降级链（带出协议/BaseURL/模型，只待填 Key） */
   const addVendorChannel = (vendor) => {
@@ -378,10 +387,12 @@ function AdminProvidersPage() {
                     </span>
                   </div>
                   <SecretField
-                    label={`服务端 Key${row.keyMasked ? `（当前 ${row.keyMasked}）` : '（当前未配置）'}`}
+                    label={`服务端 Key${row.keyMasked ? '' : '（当前未配置）'}`}
                     value={mapKeys[row.name] ?? ''}
                     onChange={(v) => setMapKeys((prev) => ({ ...prev, [row.name]: v }))}
                     placeholder="留空则不修改；填 - 表示清空该 Key"
+                    configured={row.keyConfigured}
+                    maskedValue={row.keyMasked}
                   />
                 </div>
               ))}

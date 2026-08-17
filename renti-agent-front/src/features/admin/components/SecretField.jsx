@@ -1,7 +1,7 @@
 import { useState } from 'react'
 
 /**
- * 密钥输入框：password 型 + 显示切换 + 「已配置」回显 + 可选清除勾选。
+ * 密钥输入框：默认用掩码展示（如 sk-G0****r5VU），点击「显示」可查看原文。
  *
  * @param {object} props
  * @param {string} props.label
@@ -10,9 +10,21 @@ import { useState } from 'react'
  * @param {boolean} [props.configured] 服务端是否已保存密钥
  * @param {boolean} [props.clearChecked] 「清除已保存密钥」勾选态（传入才显示）
  * @param {(checked: boolean) => void} [props.onClearChange]
+ * @param {string} [props.maskedValue] 外部掩码值（如后端返回的 keyMasked），优先使用
  */
-function SecretField({ label, value, onChange, configured, clearChecked, onClearChange, placeholder }) {
+function SecretField({ label, value, onChange, configured, clearChecked, onClearChange, placeholder, maskedValue }) {
   const [visible, setVisible] = useState(false)
+
+  // 默认显示掩码（外部传入的 maskedValue 优先，否则自动从 value 生成）
+  const displayValue = (() => {
+    if (visible) return value
+    if (maskedValue) return maskedValue
+    if (value && String(value).length > 8) {
+      const clean = String(value)
+      return clean.substring(0, 4) + '****' + clean.substring(clean.length - 4)
+    }
+    return value
+  })()
 
   return (
     <div>
@@ -26,10 +38,10 @@ function SecretField({ label, value, onChange, configured, clearChecked, onClear
       </div>
       <div className="relative">
         <input
-          type={visible ? 'text' : 'password'}
+          type="text"
           className="h-11 w-full border-2 border-abyss bg-hull px-3.5 pr-16 font-mono text-sm text-ink-900 transition placeholder:font-sans placeholder:text-ink-400 focus:border-track focus:shadow-fresnel"
           placeholder={placeholder ?? '留空保留已保存的密钥'}
-          value={value}
+          value={displayValue}
           onChange={(event) => onChange(event.target.value)}
           autoComplete="new-password"
           aria-label={label}

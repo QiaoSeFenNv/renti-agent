@@ -42,7 +42,7 @@ renti:
     admin-session-ttl-seconds: 43200
     internal-token: ${RENTI_INTERNAL_TOKEN:renti-internal-dev-token}
     turnstile:
-      enabled: ${TURNSTILE_ENABLED:true}
+      enabled: ${TURNSTILE_ENABLED:false}
       site-key: ${TURNSTILE_SITE_KEY:a3f6f41e-a5ec-4ba8-b3aa-6d023dc80ae0}
       secret-key: ${TURNSTILE_SECRET_KEY:}
   agent:

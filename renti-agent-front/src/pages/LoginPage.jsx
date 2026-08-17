@@ -100,7 +100,7 @@ function LoginPage() {
               </p>
             )}
 
-            <Button type="submit" block size="lg" loading={loading} disabled={!turnstileToken}>
+            <Button type="submit" block size="lg" loading={loading}>
               登录
             </Button>
           </form>
