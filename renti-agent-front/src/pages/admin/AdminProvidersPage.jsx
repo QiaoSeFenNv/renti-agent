@@ -235,6 +235,7 @@ function AdminProvidersPage() {
     rerank: adminService.testRerank,
     search: adminService.testSearch,
     map: adminService.testMap,
+    vision: adminService.testVision,
   }
   const handleTest = async () => {
     if (!testHandlers[tab]) return

@@ -50,6 +50,7 @@ export const adminService = {
   testEmbedding: () => apiClient.post('/api/admin/system-integrations/embedding-test', {}),
   testRerank: () => apiClient.post('/api/admin/system-integrations/rerank-test', {}),
   testMap: () => apiClient.post('/api/admin/system-integrations/map-test', {}),
+  testVision: () => apiClient.post('/api/admin/system-integrations/vision-test', {}),
 
   // Redis 集群（独立页）
   getRedisConfig: () => apiClient.get('/api/admin/redis/config'),

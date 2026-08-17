@@ -11,6 +11,9 @@ import com.renti.agent.infrastructure.client.RerankClient;
 import com.renti.agent.infrastructure.client.AmapClient;
 import com.renti.agent.infrastructure.client.TiandituClient;
 import com.renti.agent.modules.auth.application.AdminPrincipal;
+import com.renti.agent.modules.platform.application.IntegrationSettingsService;
+import com.renti.agent.infrastructure.client.HttpClientFactory;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -32,6 +35,9 @@ public class ProviderTestController {
     private final MapProviderRouter mapRouter;
     private final AmapClient amapClient;
     private final TiandituClient tiandituClient;
+    private final IntegrationSettingsService integrationSettings;
+    private final HttpClientFactory httpClientFactory;
+    private final ObjectMapper objectMapper;
 
     /** 嵌入测试：用固定短文本按当前生效链做一次嵌入，返回是否可用、向量维数、延迟 */
     @PostMapping("/embedding-test")
@@ -113,6 +119,47 @@ public class ProviderTestController {
         body.put("ok", true);
         body.put("results", rows);
         body.put("summary", "已测试 " + rows.size() + " 个地图渠道，" + okCount + " 个可用。");
+        return body;
+    }
+
+    /** 识图测试：遍历 vision 号池，每个号发一次简单 chat/completions 探活 */
+    @PostMapping("/vision-test")
+    public Map<String, Object> visionTest(@CurrentAdmin AdminPrincipal admin) {
+        var providers = integrationSettings.visionProviders();
+        var rows = new java.util.ArrayList<Map<String, Object>>();
+        for (var p : providers) {
+            var row = new LinkedHashMap<String, Object>();
+            row.put("name", p.name());
+            row.put("model", p.model());
+            var startedAt = System.nanoTime();
+            try {
+                var client = httpClientFactory.create(p.baseUrl(), "", p.timeoutSeconds());
+                var request = new LinkedHashMap<String, Object>();
+                request.put("model", p.model());
+                request.put("messages", List.of(Map.of("role", "user", "content", "hi")));
+                request.put("max_tokens", 10);
+                var response = client.post()
+                        .uri("/chat/completions")
+                        .header("Authorization", "Bearer " + p.apiKey())
+                        .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                        .body(request)
+                        .retrieve()
+                        .body(Map.class);
+                var ok = response != null && response.get("choices") instanceof List<?> cl && !cl.isEmpty();
+                row.put("ok", ok);
+                if (!ok) row.put("error", "响应异常");
+            } catch (Exception e) {
+                row.put("ok", false);
+                row.put("error", snippet(e.getMessage()));
+            }
+            row.put("latencyMs", (System.nanoTime() - startedAt) / 1_000_000);
+            rows.add(row);
+        }
+        var okCount = rows.stream().filter(r -> Boolean.TRUE.equals(r.get("ok"))).count();
+        var body = new LinkedHashMap<String, Object>();
+        body.put("ok", true);
+        body.put("results", rows);
+        body.put("summary", "已测试 " + rows.size() + " 个识图号，" + okCount + " 个可用。");
         return body;
     }
 
