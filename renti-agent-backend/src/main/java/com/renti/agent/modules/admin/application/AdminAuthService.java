@@ -11,7 +11,6 @@ import com.renti.agent.infrastructure.persistence.repository.AdminUserRepository
 import com.renti.agent.modules.auth.application.AdminPrincipal;
 import com.renti.agent.modules.auth.application.PasswordService;
 import com.renti.agent.modules.auth.application.SessionService;
-import com.renti.agent.modules.platform.application.CaptchaService;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.RequiredArgsConstructor;
@@ -33,13 +32,12 @@ public class AdminAuthService {
     private final SessionService sessionService;
     private final PasswordService passwordService;
     private final RentiProperties properties;
-    private final CaptchaService captchaService;
     private final com.renti.agent.modules.platform.application.TurnstileService turnstileService;
 
     /** POST /api/admin/login：人机校验 → 校验账密 → 成功写 Cookie；失败返回 ok:false */
     @Transactional
     public Map<String, Object> login(String username, String password,
-                                     String captchaId, String captchaCode, String turnstileToken,
+                                     String turnstileToken,
                                      HttpServletResponse response) {
         // 人机校验优先：Turnstile 启用时校验 token，未启用时跳过所有人机校验（本地开发）
         if (turnstileService.enabled()) {

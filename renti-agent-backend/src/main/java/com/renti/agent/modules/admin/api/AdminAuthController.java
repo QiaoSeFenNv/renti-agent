@@ -24,9 +24,9 @@ public class AdminAuthController {
 
     private final AdminAuthService adminAuthService;
 
-    /** 登录请求（兼容 username/email 字段名 + 验证码 + Turnstile 人机校验 token） */
+    /** 登录请求（兼容 username/email 字段名 + 人机校验 token） */
     public record AdminLoginRequest(String username, String email, String password,
-                                    String captchaId, String captchaCode, String turnstileToken) {
+                                    String turnstileToken) {
 
         public String account() {
             return username != null && !username.isBlank() ? username : email;
@@ -36,7 +36,7 @@ public class AdminAuthController {
     @PostMapping("/login")
     public Map<String, Object> login(@RequestBody AdminLoginRequest request, HttpServletResponse response) {
         return adminAuthService.login(request.account(), request.password(),
-                request.captchaId(), request.captchaCode(), request.turnstileToken(), response);
+                request.turnstileToken(), response);
     }
 
     @GetMapping("/session")

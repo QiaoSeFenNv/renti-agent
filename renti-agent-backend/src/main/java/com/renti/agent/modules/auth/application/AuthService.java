@@ -45,7 +45,6 @@ public class AuthService {
     private final PasswordService passwordService;
     private final SessionService sessionService;
     private final RentiProperties properties;
-    private final com.renti.agent.modules.platform.application.CaptchaService captchaService;
     private final com.renti.agent.modules.platform.application.TurnstileService turnstileService;
     private final InviteCodeService inviteCodeService;
 

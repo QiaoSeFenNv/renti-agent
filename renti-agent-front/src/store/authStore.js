@@ -28,8 +28,8 @@ export const useAuthStore = create((set, get) => ({
     return get().user
   },
 
-  login: async ({ email, password, captchaId, captchaCode, turnstileToken }) => {
-    const data = await apiClient.post('/api/auth/login', { email, password, captchaId, captchaCode, turnstileToken })
+  login: async ({ email, password, turnstileToken }) => {
+    const data = await apiClient.post('/api/auth/login', { email, password, turnstileToken })
     if (data?.ok && data?.user) {
       set({ status: 'authenticated', user: data.user })
     }
