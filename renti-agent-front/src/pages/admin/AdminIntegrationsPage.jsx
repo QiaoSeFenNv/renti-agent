@@ -200,7 +200,8 @@ function LlmProviderPool({ rows, onChange }) {
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <TextField label="名称" value={row.name} onChange={(e) => update(index, 'name', e.target.value)} placeholder="主网关" />
             <SelectField label="协议" value={row.provider} onChange={(e) => update(index, 'provider', e.target.value)}>
-              <option value="openai">openai（OpenAI 兼容）</option>
+              <option value="openai">OpenAI Chat Completions</option>
+              <option value="openai-responses">OpenAI Responses API</option>
               <option value="anthropic">anthropic</option>
             </SelectField>
             <TextField label="Base URL" value={row.baseUrl} onChange={(e) => update(index, 'baseUrl', e.target.value)} placeholder="https://api.deepseek.com" />

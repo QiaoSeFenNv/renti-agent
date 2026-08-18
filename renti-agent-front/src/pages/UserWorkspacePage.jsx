@@ -1292,7 +1292,8 @@ function NotificationsTab() {
 
 /** 第三方自定义协议选项（对齐后端 LlmGateway） */
 const LLM_PROTOCOL_OPTIONS = [
-  { value: 'openai', label: 'OpenAI 兼容' },
+  { value: 'openai', label: 'OpenAI Chat Completions' },
+  { value: 'openai-responses', label: 'OpenAI Responses API' },
   { value: 'anthropic', label: 'Anthropic' },
   { value: 'gemini', label: 'Google Gemini' },
   { value: 'azure', label: 'Azure OpenAI' },

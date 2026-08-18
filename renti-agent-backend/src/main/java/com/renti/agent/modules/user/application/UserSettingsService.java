@@ -36,7 +36,7 @@ public class UserSettingsService {
     private static final Set<String> LLM_MODES = Set.of(LLM_MODE_VENDOR, LLM_MODE_CUSTOM);
 
     /** 第三方自定义支持的协议（对齐 LlmGateway.protocol()） */
-    private static final Set<String> LLM_PROTOCOLS = Set.of("openai", "anthropic", "gemini", "azure", "ollama");
+    private static final Set<String> LLM_PROTOCOLS = Set.of("openai", "openai-responses", "anthropic", "gemini", "azure", "ollama");
 
     /**
      * 常见厂家预设表：vendor → {provider, baseUrl, models}。

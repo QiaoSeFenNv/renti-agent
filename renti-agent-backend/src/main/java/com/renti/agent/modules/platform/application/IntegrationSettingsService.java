@@ -34,7 +34,7 @@ public class IntegrationSettingsService {
 
     private final AtomicReference<Map<String, Object>> cache = new AtomicReference<>();
 
-    /** LLM 配置：provider ∈ openai（OpenAI 兼容，含 DeepSeek/OpenCode 网关）| anthropic */
+    /** LLM 配置：provider ∈ openai（Chat Completions）| openai-responses（Responses API）| anthropic */
     public record LlmSettings(String provider, String apiKey, String baseUrl, String chatModel, double timeoutSeconds) {
     }
 
@@ -251,11 +251,11 @@ public class IntegrationSettingsService {
                 legacy.chatModel(), global, legacy.timeoutSeconds()));
     }
 
-    /** 协议归一化：对齐 LlmGateway 支持的 5 种，未知值回落 openai 兼容 */
+    /** 协议归一化：对齐 LlmGateway 支持的协议，未知值回落 openai 兼容 */
     private static String normalizeProvider(String raw) {
         var text = raw == null ? "" : raw.trim().toLowerCase();
         return switch (text) {
-            case "anthropic", "gemini", "azure", "ollama" -> text;
+            case "anthropic", "gemini", "azure", "ollama", "openai-responses" -> text;
             default -> "openai";
         };
     }

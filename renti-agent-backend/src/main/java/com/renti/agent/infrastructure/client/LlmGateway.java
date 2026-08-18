@@ -17,6 +17,7 @@ import org.springframework.stereotype.Component;
  * <p>provider 支持：
  * <ul>
  *   <li>openai —— OpenAI 兼容 /chat/completions（DeepSeek、通义、智谱、Kimi、豆包、硅基、各类中转网关）；</li>
+ *   <li>openai-responses —— OpenAI Responses API /v1/responses；</li>
  *   <li>anthropic —— Anthropic /v1/messages（x-api-key + anthropic-version，system 单独字段）；</li>
  *   <li>gemini —— Google Gemini generateContent（x-goog-api-key，模型名拼进路径）；</li>
  *   <li>azure —— Azure OpenAI deployments/{model}/chat/completions（api-key 头 + api-version 查询参）；</li>
@@ -39,7 +40,7 @@ public class LlmGateway {
         public String protocol() {
             var raw = provider == null ? "" : provider.trim().toLowerCase();
             return switch (raw) {
-                case "anthropic", "gemini", "azure", "ollama" -> raw;
+                case "anthropic", "gemini", "azure", "ollama", "openai-responses" -> raw;
                 default -> "openai";
             };
         }
@@ -65,6 +66,7 @@ public class LlmGateway {
                 case "gemini" -> chatGemini(endpoint, messages, temperature);
                 case "azure" -> chatAzure(endpoint, messages, temperature);
                 case "ollama" -> chatOllama(endpoint, messages, temperature);
+                case "openai-responses" -> chatOpenAiResponses(endpoint, messages, temperature);
                 default -> chatOpenAi(endpoint, messages, temperature);
             };
             log.info("LLM chat ok, provider={}, model={}, durationMs={}",
@@ -100,6 +102,40 @@ public class LlmGateway {
         var message = (Map<String, Object>) choices.getFirst().get("message");
         var content = message == null ? null : String.valueOf(message.get("content"));
         return content == null || "null".equals(content) ? "" : content;
+    }
+
+    /**
+     * OpenAI Responses API（/v1/responses）：将 messages 转换为 input 数组，
+     * 响应从 output[].content[].text 提取文本。与 /chat/completions 格式不同，
+     * 但 Authorization 鉴权方式相同。
+     */
+    @SuppressWarnings("unchecked")
+    private String chatOpenAiResponses(LlmEndpoint endpoint, List<DeepSeekClient.ChatMessage> messages, double temperature) {
+        var client = httpClientFactory.create(endpoint.baseUrl(), "", endpoint.timeoutSeconds());
+        Map<String, Object> response = client.post()
+                .uri("/v1/responses")
+                .header("Authorization", "Bearer " + endpoint.apiKey())
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(Map.of(
+                        "model", endpoint.model(),
+                        "input", messages,
+                        "temperature", temperature,
+                        "stream", false))
+                .retrieve()
+                .body(Map.class);
+        if (response == null) {
+            throw BusinessException.upstream("LLM 返回为空。");
+        }
+        var output = (List<Map<String, Object>>) (response.get("output") instanceof List<?> l ? l : List.of());
+        for (var item : output) {
+            var content = (List<Map<String, Object>>) (item.get("content") instanceof List<?> l ? l : List.of());
+            for (var part : content) {
+                if ("output_text".equals(part.get("type")) && part.get("text") instanceof String text) {
+                    return text;
+                }
+            }
+        }
+        throw BusinessException.upstream("LLM Responses API 返回为空。");
     }
 
     @SuppressWarnings("unchecked")

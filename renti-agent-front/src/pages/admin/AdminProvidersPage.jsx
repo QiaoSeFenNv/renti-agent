@@ -65,7 +65,8 @@ function PoolEditor({ rows, onChange, fields, empty }) {
 const LLM_FIELDS = [
   { key: 'name', label: '名称', type: 'text' },
   { key: 'provider', label: '协议', type: 'select', default: 'openai', options: [
-    { value: 'openai', label: 'openai（OpenAI 兼容）' },
+    { value: 'openai', label: 'OpenAI Chat Completions' },
+    { value: 'openai-responses', label: 'OpenAI Responses API' },
     { value: 'anthropic', label: 'anthropic' },
     { value: 'gemini', label: 'gemini（Google Gemini）' },
     { value: 'azure', label: 'azure（Azure OpenAI）' },
@@ -388,7 +389,8 @@ function AdminProvidersPage() {
                     fields={[
                       { key: 'name', label: '名称', type: 'text' },
                       { key: 'provider', label: '协议', type: 'select', default: 'openai', options: [
-                        { value: 'openai', label: 'openai（OpenAI 兼容）' },
+                        { value: 'openai', label: 'OpenAI Chat Completions' },
+                        { value: 'openai-responses', label: 'OpenAI Responses API' },
                         { value: 'anthropic', label: 'anthropic' },
                         { value: 'gemini', label: 'gemini（Google Gemini）' },
                         { value: 'azure', label: 'azure（Azure OpenAI）' },
