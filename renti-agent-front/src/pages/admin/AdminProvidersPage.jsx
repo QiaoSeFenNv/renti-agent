@@ -252,6 +252,15 @@ function AdminProvidersPage() {
     map: adminService.testMap,
     vision: adminService.testVision,
   }
+  // 测试命中检索链路阶段：llm→意图理解/摘要，rerank→排序，map→定位，
+  // embedding→召回（向量化是召回链路的一部分）。
+  // 未测试的阶段保持 idle（白色），搜索结果不计入阶段状态。
+  const STAGE_KEYS = {
+    llm: ['intent', 'summary'],
+    embedding: ['recall'],
+    rerank: ['rank'],
+    map: ['locate'],
+  }
   const handleTest = async () => {
     if (!testHandlers[tab]) return
     setTesting(tab)
@@ -260,8 +269,23 @@ function AdminProvidersPage() {
     try {
       const res = await testHandlers[tab]()
       setTestResult(res)
+      // 把本次测试结果对应到检索链路阶段并持久化（不做自动探活，避免浪费额度）
+      const keys = STAGE_KEYS[tab] ?? []
+      const rows = pick(res, 'results') ?? []
+      if (keys.length > 0 && rows.length > 0) {
+        const okCount = rows.filter((r) => r.ok).length
+        const stageUpdates = Object.fromEntries(keys.map((key) => [
+          key, okCount === rows.length ? 'ok' : okCount > 0 ? 'warn' : 'error',
+        ]))
+        adminService.updatePipelineStatus(stageUpdates).catch(() => {})
+      }
     } catch (e) {
       setTestErr(e)
+      // 整个测试请求失败：对应阶段标记为异常
+      const keys = STAGE_KEYS[tab] ?? []
+      if (keys.length > 0) {
+        adminService.updatePipelineStatus(Object.fromEntries(keys.map((key) => [key, 'error']))).catch(() => {})
+      }
     } finally {
       setTesting('')
     }

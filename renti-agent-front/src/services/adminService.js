@@ -6,6 +6,7 @@ export const adminService = {
   getOverview: () => apiClient.get('/api/admin/overview'),
   // 检索链路（阶段地图 + 实时健康）
   getPipelineStatus: () => apiClient.get('/api/admin/pipeline/status'),
+  updatePipelineStatus: (stages) => apiClient.post('/api/admin/pipeline/status', { stages }),
   getUsers: (params = {}) => apiClient.get('/api/admin/users', { params }),
   getUserDetail: (userId) => apiClient.get(`/api/admin/users/${userId}`),
   updateUserSettings: (userId, payload) =>

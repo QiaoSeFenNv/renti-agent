@@ -18,7 +18,7 @@ const FALLBACK_STAGES = [
 ]
 
 const STATUS_TONE = { ok: 'success', warn: 'warning', error: 'danger', idle: 'neutral' }
-const STATUS_TEXT = { ok: '正常', warn: '降级', error: '异常', idle: '待命' }
+const STATUS_TEXT = { ok: '正常', warn: '降级', error: '异常', idle: '未测试' }
 
 function StageNode({ stage, index, activeIndex }) {
   const tone = STATUS_TONE[stage.status] ?? 'neutral'
