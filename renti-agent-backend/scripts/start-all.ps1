@@ -16,8 +16,16 @@ if ($LASTEXITCODE -ne 0) {
 
 # 2. Spring Boot 后端 (8080)
 Write-Host "[2/4] 启动 Spring Boot 后端 (端口 8080)..."
-Start-Process -WindowStyle Minimized powershell -ArgumentList "-Command", `
-    "cd '$root\renti-agent-backend'; `$env:RENTI_CURL_HELPER_URL='http://127.0.0.1:8001'; & '$mvn' -s '$mvnSettings' spring-boot:run *>&1 | Tee-Object '$root\renti-agent-backend\backend.log'"
+Start-Process -WindowStyle Minimized powershell -ArgumentList "-Command", @"
+cd '$root\renti-agent-backend'
+`$env:RENTI_CURL_HELPER_URL='http://127.0.0.1:8001'
+`$env:LINUXDO_CLIENT_ID='Vda99BF486a1KI4NXVFcdshxPZ1pO19x'
+`$env:LINUXDO_CLIENT_SECRET='rsD5EIGBQaGX5drCRnlcMnIN67noXugz'
+`$env:LINUXDO_REDIRECT_URI='http://127.0.0.1:8080/api/auth/oauth/linuxdo/callback'
+`$env:FRONTEND_BASE_URL='http://127.0.0.1:5173'
+`$env:LINUXDO_PROXY_URL='http://127.0.0.1:7897'
+& '$mvn' -s '$mvnSettings' spring-boot:run *>&1 | Tee-Object '$root\renti-agent-backend\backend.log'
+"@
 
 # 3. Python Agent 服务 (8001)
 Write-Host "[3/4] 启动 Python Agent 服务 (端口 8001)..."

@@ -31,7 +31,8 @@ import org.springframework.transaction.annotation.Transactional;
 public class LinuxDoOAuthService {
 
     private static final String AUTHORIZE_URL = "https://connect.linux.do/oauth2/authorize";
-    private static final String TOKEN_URL_BASE = "https://connect.linux.do";
+    /** 换 token / 拉用户信息走 Cloudflare Worker 反向代理（腾讯云无法直连 connect.linux.do） */
+    private static final String TOKEN_URL_BASE = "https://doh.keyseek.online";
     private static final long STATE_TTL_MS = 10 * 60 * 1000L;
 
     private final UserRepository userRepository;
@@ -43,6 +44,7 @@ public class LinuxDoOAuthService {
     private final String clientSecret;
     private final String redirectUri;
     private final String frontendBaseUrl;
+    private final String proxyUrl;
 
     /** state → 签发时间（毫秒），一次性使用 */
     private final Map<String, Long> pendingStates = new ConcurrentHashMap<>();
@@ -53,13 +55,15 @@ public class LinuxDoOAuthService {
                                @Value("${LINUXDO_CLIENT_ID:}") String clientId,
                                @Value("${LINUXDO_CLIENT_SECRET:}") String clientSecret,
                                @Value("${LINUXDO_REDIRECT_URI:http://127.0.0.1:8080/api/auth/oauth/linuxdo/callback}") String redirectUri,
-                               @Value("${FRONTEND_BASE_URL:http://127.0.0.1:5173}") String frontendBaseUrl) {
+                               @Value("${FRONTEND_BASE_URL:http://127.0.0.1:5173}") String frontendBaseUrl,
+                               @Value("${LINUXDO_PROXY_URL:}") String proxyUrl) {
         this.userRepository = userRepository;
         this.passwordService = passwordService;
         this.sessionService = sessionService;
         this.httpClientFactory = httpClientFactory;
         this.clientId = clientId == null ? "" : clientId.strip();
         this.clientSecret = clientSecret == null ? "" : clientSecret.strip();
+        this.proxyUrl = proxyUrl == null ? "" : proxyUrl.strip();
         this.redirectUri = redirectUri;
         this.frontendBaseUrl = frontendBaseUrl;
     }
@@ -99,7 +103,7 @@ public class LinuxDoOAuthService {
             throw new IllegalStateException("state 校验失败，请重新发起登录。");
         }
 
-        var client = httpClientFactory.create(TOKEN_URL_BASE, "", 15.0);
+        var client = httpClientFactory.create(TOKEN_URL_BASE, proxyUrl, 15.0);
         var basic = Base64.getEncoder().encodeToString((clientId + ":" + clientSecret).getBytes(StandardCharsets.UTF_8));
         Map<String, Object> token = client.post()
                 .uri("/oauth2/token")
