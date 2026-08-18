@@ -6,11 +6,12 @@ import java.security.SecureRandom;
 import java.time.OffsetDateTime;
 import java.util.Base64;
 import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
 
+import com.fasterxml.jackson.core.type.TypeReference;
 import com.renti.agent.infrastructure.client.HttpClientFactory;
 import com.renti.agent.infrastructure.persistence.entity.UserEntity;
 import com.renti.agent.infrastructure.persistence.repository.UserRepository;
+import com.renti.agent.infrastructure.redis.RedisCacheService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.MediaType;
@@ -34,6 +35,8 @@ public class LinuxDoOAuthService {
     /** 换 token / 拉用户信息走 Cloudflare Worker 反向代理（腾讯云无法直连 connect.linux.do） */
     private static final String TOKEN_URL_BASE = "https://doh.keyseek.online";
     private static final long STATE_TTL_MS = 10 * 60 * 1000L;
+    /** OAuth state 在 Redis 中的 key 前缀 */
+    private static final String STATE_KEY_PREFIX = "oauth:state:";
 
     private final UserRepository userRepository;
     private final PasswordService passwordService;
@@ -45,13 +48,13 @@ public class LinuxDoOAuthService {
     private final String redirectUri;
     private final String frontendBaseUrl;
     private final String proxyUrl;
+    private final RedisCacheService redisCacheService;
 
-    /** state → 签发时间（毫秒），一次性使用 */
-    private final Map<String, Long> pendingStates = new ConcurrentHashMap<>();
     private final SecureRandom random = new SecureRandom();
 
     public LinuxDoOAuthService(UserRepository userRepository, PasswordService passwordService,
                                SessionService sessionService, HttpClientFactory httpClientFactory,
+                               RedisCacheService redisCacheService,
                                @Value("${LINUXDO_CLIENT_ID:}") String clientId,
                                @Value("${LINUXDO_CLIENT_SECRET:}") String clientSecret,
                                @Value("${LINUXDO_REDIRECT_URI:http://127.0.0.1:8080/api/auth/oauth/linuxdo/callback}") String redirectUri,
@@ -61,6 +64,7 @@ public class LinuxDoOAuthService {
         this.passwordService = passwordService;
         this.sessionService = sessionService;
         this.httpClientFactory = httpClientFactory;
+        this.redisCacheService = redisCacheService;
         this.clientId = clientId == null ? "" : clientId.strip();
         this.clientSecret = clientSecret == null ? "" : clientSecret.strip();
         this.proxyUrl = proxyUrl == null ? "" : proxyUrl.strip();
@@ -77,9 +81,8 @@ public class LinuxDoOAuthService {
         var bytes = new byte[24];
         random.nextBytes(bytes);
         var state = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
-        var now = System.currentTimeMillis();
-        pendingStates.entrySet().removeIf(entry -> now - entry.getValue() > STATE_TTL_MS);
-        pendingStates.put(state, now);
+        var now = String.valueOf(System.currentTimeMillis());
+        redisCacheService.put(STATE_KEY_PREFIX + state, now, 600);
         return AUTHORIZE_URL
                 + "?client_id=" + encode(clientId)
                 + "&response_type=code"
@@ -98,10 +101,11 @@ public class LinuxDoOAuthService {
         if (code == null || code.isBlank()) {
             throw new IllegalStateException("授权被取消或缺少 code。");
         }
-        var issuedAt = state == null ? null : pendingStates.remove(state);
-        if (issuedAt == null || System.currentTimeMillis() - issuedAt > STATE_TTL_MS) {
+        var issuedAtStr = state == null ? null : redisCacheService.get(STATE_KEY_PREFIX + state, new TypeReference<String>(){});
+        if (issuedAtStr == null) {
             throw new IllegalStateException("state 校验失败，请重新发起登录。");
         }
+        redisCacheService.evict(STATE_KEY_PREFIX + state);
 
         var client = httpClientFactory.create(TOKEN_URL_BASE, proxyUrl, 15.0);
         var basic = Base64.getEncoder().encodeToString((clientId + ":" + clientSecret).getBytes(StandardCharsets.UTF_8));
