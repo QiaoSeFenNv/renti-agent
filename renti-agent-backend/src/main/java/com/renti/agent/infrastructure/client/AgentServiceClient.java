@@ -33,9 +33,22 @@ public class AgentServiceClient {
             new ParameterizedTypeReference<>() {
             };
 
+    /** 共享 JDK HttpClient（SSE 流式调用复用连接池，避免每请求新建 TCP 连接）。 */
+    private final HttpClient httpClient;
+
     private final HttpClientFactory httpClientFactory;
     private final ObjectMapper objectMapper;
     private final com.renti.agent.modules.platform.application.IntegrationSettingsService integrationSettings;
+
+    public AgentServiceClient(HttpClientFactory httpClientFactory, ObjectMapper objectMapper,
+                              com.renti.agent.modules.platform.application.IntegrationSettingsService integrationSettings) {
+        this.httpClientFactory = httpClientFactory;
+        this.objectMapper = objectMapper;
+        this.integrationSettings = integrationSettings;
+        this.httpClient = HttpClient.newBuilder()
+                .connectTimeout(Duration.ofSeconds(10))
+                .build();
+    }
 
     /** 运行时 Agent 服务地址：DB 配置 */
     private String agentBaseUrl() {
@@ -114,9 +127,6 @@ public class AgentServiceClient {
                     .timeout(Duration.ofSeconds(120))
                     .header("Content-Type", MediaType.APPLICATION_JSON_VALUE)
                     .POST(HttpRequest.BodyPublishers.ofByteArray(body))
-                    .build();
-            var httpClient = HttpClient.newBuilder()
-                    .connectTimeout(Duration.ofSeconds(10))
                     .build();
             var response = httpClient.send(request, HttpResponse.BodyHandlers.ofLines());
             if (response.statusCode() != 200) {

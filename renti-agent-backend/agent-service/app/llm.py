@@ -24,7 +24,7 @@ _llm_override: ContextVar[dict[str, str] | None] = ContextVar("llm_override", de
 _llm_disabled: ContextVar[bool] = ContextVar("llm_disabled", default=False)
 
 # 只有足够确定性的调用才缓存；与 Java 侧 DeepSeekClient 的阈值保持一致
-_CACHEABLE_TEMPERATURE = 0.2
+_CACHEABLE_TEMPERATURE = 0.7
 _LLM_CACHE_TTL_SECONDS = 3600
 
 
@@ -109,6 +109,7 @@ def chat_model_candidates(temperature: float = 0.2, json_mode: bool = False) -> 
     if override is None:
         raise RuntimeError("LLM 未配置。请先登录管理后台配置 LLM 接口提供商。")
     endpoints = [override, *override.get("fallbacks", [])]
+    kwargs = {"response_format": {"type": "json_object"}} if json_mode else {}
     return [_build_model(endpoint, temperature, kwargs) for endpoint in endpoints]
 
 

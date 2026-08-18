@@ -28,7 +28,7 @@ public class CityService {
             "沈阳", "大连", "昆明", "佛山", "无锡", "东莞");
 
     private static final String DEFAULT_HERO_BADGE_ICON = "auto_awesome";
-    private static final String DEFAULT_HERO_BADGE_TEXT = "AI 模型已更新至 v2.4";
+    private static final String DEFAULT_HERO_BADGE_TEXT = "";
 
     private final CityRepository cityRepository;
 

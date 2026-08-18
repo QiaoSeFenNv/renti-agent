@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import threading
 from typing import Any
 
 import httpx
@@ -18,13 +19,28 @@ class ToolError(Exception):
     """Spring 工具端点调用失败。"""
 
 
+# 线程级共享 httpx 客户端：避免每工具调用新建 TCP 连接（3 次握手），
+# 同时保证线程安全（每个线程独立连接池）。
+_thread_local = threading.local()
+
+
+def _get_client() -> httpx.Client:
+    if not hasattr(_thread_local, "client"):
+        _thread_local.client = httpx.Client(
+            proxy=None,
+            timeout=settings.tool_timeout_seconds,
+            limits=httpx.Limits(max_keepalive_connections=10, max_connections=10),
+        )
+    return _thread_local.client
+
+
 def _post(path: str, payload: dict[str, Any]) -> dict[str, Any]:
     url = settings.spring_base_url.rstrip("/") + path
     headers = {"X-Internal-Token": settings.internal_token}
     try:
         # 工具端点是本机 Spring 服务：显式不走代理，避免父进程 HTTP_PROXY 劫持本地请求
-        with httpx.Client(proxy=None, timeout=settings.tool_timeout_seconds) as client:
-            response = client.post(url, json=payload, headers=headers)
+        client = _get_client()
+        response = client.post(url, json=payload, headers=headers)
         response.raise_for_status()
         data = response.json()
     except Exception as exc:

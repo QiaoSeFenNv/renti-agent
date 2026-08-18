@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import math
 
+from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache
 from typing import Any, TypedDict
 
@@ -169,12 +170,19 @@ def _retrieve_node(state: RentalSearchState) -> dict[str, Any]:
         "rentType": intent.get("rentType"),
         "limit": 40,
     }
-    sql_rows = tools.search_listings_sql(sql_params, trace)
 
     vector_text = str(state.get("query") or "") or " ".join(
         str(part) for part in [intent.get("locationKeyword"), intent.get("layout"), *list(intent.get("preferences") or [])] if part
     )
-    vector_hits = tools.search_listings_vector(vector_text, city, 20, trace) if vector_text else []
+
+    # 并行执行 SQL 与向量检索（两者完全独立）
+    sql_rows, vector_hits = [], []
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        sql_future = pool.submit(tools.search_listings_sql, sql_params, trace)
+        vector_future = pool.submit(tools.search_listings_vector, vector_text, city, 20, trace) if vector_text else None
+        sql_rows = sql_future.result()
+        if vector_future:
+            vector_hits = vector_future.result()
 
     candidates = _fuse_candidates(sql_rows, vector_hits)
     if not candidates:

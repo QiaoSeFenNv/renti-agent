@@ -32,7 +32,7 @@ public class DeepSeekClient {
      * 温度上限：只有足够确定性的调用才缓存。
      * 高温调用要的就是每次不一样（生成多样问法、创意描述），缓存会把它变成永远同一个答案。
      */
-    private static final double CACHEABLE_TEMPERATURE = 0.2;
+    private static final double CACHEABLE_TEMPERATURE = 0.7;
 
     /** 每分钟调用上限：防批量任务打爆网关配额；Redis 不可用时不限流 */
     private static final int CALLS_PER_MINUTE = 120;
@@ -96,13 +96,19 @@ public class DeepSeekClient {
             throw BusinessException.upstream("平台 LLM 调用过于频繁，请稍后再试。");
         }
 
+        /** 首端点快速失败超时：如果第一个端点连不上/立刻报错，不要等 30s 才降级。 */
+        var fastTimeout = 5.0;
+
         RuntimeException last = null;
-        for (var member : chain) {
+        for (int i = 0; i < chain.size(); i++) {
+            var member = chain.get(i);
             var model = useExplicit ? explicitModel.strip() : member.chatModel();
+            // 首端点用短超时快速失败，后续端点用正常超时
+            var timeout = i == 0 ? Math.min(fastTimeout, member.timeoutSeconds()) : member.timeoutSeconds();
             try {
                 var answer = llmGateway.chat(
                         new LlmGateway.LlmEndpoint(member.provider(), member.baseUrl(), member.apiKey(),
-                                model, member.timeoutSeconds()),
+                                model, timeout),
                         messages, temperature);
                 if (cacheKey != null && answer != null && !answer.isBlank()) {
                     redisCache.put(cacheKey, answer, redis.llmTtlSeconds());
@@ -110,7 +116,8 @@ public class DeepSeekClient {
                 return answer;
             } catch (RuntimeException exception) {
                 last = exception;
-                log.warn("LLM 端点 {}（{}）调用失败，尝试下一个：{}", member.name(), model, exception.getMessage());
+                var hint = i == 0 ? "（快速失败，尝试下一个）" : "（无更多端点可降级）";
+                log.warn("LLM 端点 {}（{}）调用失败{}：{}", member.name(), model, hint, exception.getMessage());
             }
         }
         throw last;

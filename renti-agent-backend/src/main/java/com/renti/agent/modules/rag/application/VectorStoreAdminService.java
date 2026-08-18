@@ -78,7 +78,8 @@ public class VectorStoreAdminService {
         var cfg = settings.userImport();
         var body = new LinkedHashMap<String, Object>();
         body.put("ok", false);
-        body.put("configured", cfg.configured());
+        // 状态页只检查 Qdrant 是否连通，不要求 Neo4j（Neo4j 在「图谱 Neo4j」页配置）
+        body.put("configured", qdrantClient.isConfigured(QdrantStore.USER_IMPORT));
         body.put("qdrantConfigured", qdrantClient.isConfigured(QdrantStore.USER_IMPORT));
         body.put("collection", cfg.qdrantCollection());
         body.put("collectionExists", false);

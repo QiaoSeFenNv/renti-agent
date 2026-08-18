@@ -9,8 +9,11 @@ spring:
     username: ${DATABASE_USERNAME:postgres}
     password: ${DATABASE_PASSWORD:}
     hikari:
-      maximum-pool-size: 10
+      maximum-pool-size: 30
+      minimum-idle: 5
       connection-timeout: 5000
+      max-lifetime: 1800000
+      idle-timeout: 600000
   jpa:
     hibernate:
       ddl-auto: update

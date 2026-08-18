@@ -27,10 +27,10 @@ cd '$root\renti-agent-backend'
 & '$mvn' -s '$mvnSettings' spring-boot:run *>&1 | Tee-Object '$root\renti-agent-backend\backend.log'
 "@
 
-# 3. Python Agent 服务 (8001)
-Write-Host "[3/4] 启动 Python Agent 服务 (端口 8001)..."
+# 3. Python Agent 服务 (8001) — 4 worker 进程，每 worker 独立进程、无共享状态
+Write-Host "[3/4] 启动 Python Agent 服务 (端口 8001, workers=4)..."
 Start-Process -WindowStyle Minimized powershell -ArgumentList "-Command", `
-    "cd '$root\renti-agent-backend\agent-service'; uv run uvicorn app.main:app --host 127.0.0.1 --port 8001 *>&1 | Tee-Object agent-service.log"
+    "cd '$root\renti-agent-backend\agent-service'; uv run uvicorn app.main:app --host 127.0.0.1 --port 8001 --workers 4 *>&1 | Tee-Object agent-service.log"
 
 # 4. 前端 (5173)
 Write-Host "[4/4] 启动前端 Vite (端口 5173)..."

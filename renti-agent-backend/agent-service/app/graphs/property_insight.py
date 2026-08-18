@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import UTC, datetime
 from typing import Any
 
@@ -330,11 +331,41 @@ def _insight_context(listing: dict[str, Any], listing_id: str, focus: str, user_
     }
     lon, lat = _listing_coords(listing)
     if lon is not None:
-        around = tools.around_poi(
-            trace, longitude=lon, latitude=lat, city=city,
-            keywords="商场|超市|餐饮|医院|公园", radius_m=1500, limit=12,
-        )
-        if around and isinstance(around.get("pois"), list):
+        similar_text = " ".join(str(part) for part in [listing.get("community"), listing.get("layout"), listing.get("businessArea")] if part)
+
+        # Stage 1: 并行执行所有独立工具调用（around_poi / saved_places / graph / vector）
+        around_result = None
+        places: list[dict[str, Any]] = []
+        related: list[dict[str, Any]] = []
+        vector_hits: list[dict[str, Any]] = []
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            fs: dict[str, Any] = {}
+            fs["around"] = pool.submit(
+                tools.around_poi, trace, longitude=lon, latitude=lat, city=city,
+                keywords="商场|超市|餐饮|医院|公园", radius_m=1500, limit=12,
+            )
+            if user_id > 0:
+                fs["places"] = pool.submit(tools.saved_places, user_id, trace)
+            if listing_id:
+                fs["graph"] = pool.submit(tools.search_listings_graph, [listing_id], city, trace)
+            if similar_text:
+                fs["vector"] = pool.submit(tools.search_listings_vector, similar_text, city, 5, trace)
+            for key, future in fs.items():
+                try:
+                    result = future.result()
+                    if key == "around":
+                        around_result = result
+                    elif key == "places":
+                        places = result or []
+                    elif key == "graph":
+                        related = result or []
+                    elif key == "vector":
+                        vector_hits = result or []
+                except Exception:
+                    pass  # 每个工具函数内部已处理异常并写 trace
+
+        # 处理 around_poi 结果
+        if around_result and isinstance(around_result.get("pois"), list):
             context["nearbyPois"] = [
                 {
                     "name": poi.get("name"),
@@ -343,45 +374,66 @@ def _insight_context(listing: dict[str, Any], listing_id: str, focus: str, user_
                     "longitude": poi.get("longitude"),
                     "latitude": poi.get("latitude"),
                 }
-                for poi in around["pois"][:12]
+                for poi in around_result["pois"][:12]
                 if isinstance(poi, dict)
             ]
-        if user_id > 0:
-            commutes = []
-            for place in tools.saved_places(user_id, trace)[:3]:
-                data = tools.commute(
-                    trace, origin_longitude=lon, origin_latitude=lat,
-                    destination_text=str(place.get("label") or ""),
-                    destination_longitude=_float_or_none(place.get("longitude")),
-                    destination_latitude=_float_or_none(place.get("latitude")),
-                    city=city, mode="transit",
-                )
-                if data:
-                    commutes.append({
-                        "anchor": place.get("label"),
-                        "address": place.get("address"),
-                        "transit": data.get("transit"),
-                        "driving": data.get("driving"),
-                    })
+
+        # Stage 2: 并行执行多个通勤查询（每个常用地点独立）
+        if user_id > 0 and places:
+            commutes: list[dict[str, Any]] = []
+            with ThreadPoolExecutor(max_workers=min(len(places), 3)) as pool:
+                commute_futures = [
+                    pool.submit(_run_commute, place, lon, lat, city, trace)
+                    for place in places[:3]
+                ]
+                for f in as_completed(commute_futures):
+                    try:
+                        data = f.result()
+                        if data:
+                            commutes.append(data)
+                    except Exception:
+                        pass
             if commutes:
                 context["anchorCommutes"] = commutes
-    if listing_id:
-        related = tools.search_listings_graph([listing_id], city, trace)
-        context["graphRelations"] = (related[0].get("relations") if related and isinstance(related[0].get("relations"), list) else [])[:8]
-    similar_text = " ".join(str(part) for part in [listing.get("community"), listing.get("layout"), listing.get("businessArea")] if part)
-    if similar_text:
-        hits = tools.search_listings_vector(similar_text, city, 5, trace)
-        context["similarListings"] = [
-            {
-                "listingId": hit.get("listingId"),
-                "score": hit.get("score"),
-                "title": (hit.get("payload") or {}).get("title") if isinstance(hit.get("payload"), dict) else hit.get("title"),
-                "rentPrice": (hit.get("payload") or {}).get("rentPrice") if isinstance(hit.get("payload"), dict) else hit.get("rentPrice"),
-            }
-            for hit in hits
-            if str(hit.get("listingId") or "") != listing_id
-        ][:4]
+
+        # 处理 graph 结果
+        if listing_id and related and isinstance(related[0].get("relations"), list):
+            context["graphRelations"] = related[0]["relations"][:8]
+
+        # 处理 vector 结果
+        if similar_text and vector_hits:
+            context["similarListings"] = [
+                {
+                    "listingId": hit.get("listingId"),
+                    "score": hit.get("score"),
+                    "title": (hit.get("payload") or {}).get("title") if isinstance(hit.get("payload"), dict) else hit.get("title"),
+                    "rentPrice": (hit.get("payload") or {}).get("rentPrice") if isinstance(hit.get("payload"), dict) else hit.get("rentPrice"),
+                }
+                for hit in vector_hits
+                if str(hit.get("listingId") or "") != listing_id
+            ][:4]
     return context
+
+
+def _run_commute(
+    place: dict[str, Any], lon: float, lat: float, city: str, trace: list[dict[str, str]],
+) -> dict[str, Any] | None:
+    """线程级辅助：单个通勤查询，供 ThreadPoolExecutor 调用。"""
+    data = tools.commute(
+        trace, origin_longitude=lon, origin_latitude=lat,
+        destination_text=str(place.get("label") or ""),
+        destination_longitude=_float_or_none(place.get("longitude")),
+        destination_latitude=_float_or_none(place.get("latitude")),
+        city=city, mode="transit",
+    )
+    if data:
+        return {
+            "anchor": place.get("label"),
+            "address": place.get("address"),
+            "transit": data.get("transit"),
+            "driving": data.get("driving"),
+        }
+    return None
 
 
 def _public_listing(listing: dict[str, Any]) -> dict[str, Any]:
