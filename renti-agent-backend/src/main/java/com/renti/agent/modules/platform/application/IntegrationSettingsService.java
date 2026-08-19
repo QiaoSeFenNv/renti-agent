@@ -34,10 +34,6 @@ public class IntegrationSettingsService {
 
     private final AtomicReference<Map<String, Object>> cache = new AtomicReference<>();
 
-    /** LLM 配置：provider ∈ openai（Chat Completions）| openai-responses（Responses API）| anthropic */
-    public record LlmSettings(String provider, String apiKey, String baseUrl, String chatModel, double timeoutSeconds) {
-    }
-
     /**
      * LLM 配置池成员：一个可用的上游端点，自带模型名与档位映射。
      * 调用方按 {@link #llmProviders()} 的顺序依次尝试，失败降级下一个。
@@ -176,16 +172,6 @@ public class IntegrationSettingsService {
         cache.set(null);
     }
 
-    public LlmSettings llm() {
-        var section = section("llm");
-        return new LlmSettings(
-                str(section, "provider", "openai"),
-                str(section, "deepseekApiKey", ""),
-                str(section, "deepseekBaseUrl", "https://api.deepseek.com"),
-                str(section, "deepseekChatModel", "deepseek-chat"),
-                num(section, "deepseekTimeoutSeconds", 30.0));
-    }
-
     /** 平台提供给用户选择的模型 ID 列表（llm.availableModels）；未配置返回空表 */
     public java.util.List<String> llmAvailableModels() {
         var section = section("llm");
@@ -195,18 +181,9 @@ public class IntegrationSettingsService {
         return java.util.List.of();
     }
 
-    /** 模型档位映射（llm.modelProfiles.{fast|balanced|deep}）；未配置回落主端点默认模型 */
-    public String llmModelForProfile(String profile) {
-        var chain = llmProviders();
-        if (!chain.isEmpty()) {
-            return chain.get(0).modelForProfile(profile);
-        }
-        return globalModelProfiles().getOrDefault(profile == null ? "" : profile, llm().chatModel());
-    }
-
     /**
-     * LLM 调用链：llm.providers 中「已启用且填写完整」的成员，按配置顺序返回。
-     * 池为空时回落到单端点旧配置（llm.deepseekXxx / env），保证既有部署零改动可用。
+     * LLM 配置池成员列表：llm.providers 中「已启用且填写完整」的成员，按配置顺序返回。
+     * 池为空时返回空列表，调用方据此判断 LLM 未配置。
      */
     @SuppressWarnings("unchecked")
     public List<LlmProvider> llmProviders() {
@@ -240,15 +217,7 @@ public class IntegrationSettingsService {
                         item.get("timeoutSeconds") instanceof Number number ? number.doubleValue() : 30.0));
             }
         }
-        if (!result.isEmpty()) {
-            return List.copyOf(result);
-        }
-        var legacy = llm();
-        if (legacy.apiKey().isBlank()) {
-            return List.of();
-        }
-        return List.of(new LlmProvider("默认端点", legacy.provider(), legacy.baseUrl(), legacy.apiKey(),
-                legacy.chatModel(), global, legacy.timeoutSeconds()));
+        return List.copyOf(result);
     }
 
     /** 协议归一化：对齐 LlmGateway 支持的协议，未知值回落 openai 兼容 */
