@@ -6,6 +6,7 @@ import com.renti.agent.common.annotation.CurrentAdmin;
 import com.renti.agent.modules.admin.application.AgentTraceService;
 import com.renti.agent.modules.auth.application.AdminPrincipal;
 import lombok.RequiredArgsConstructor;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -35,5 +36,10 @@ public class AdminAgentTraceController {
     @GetMapping("/{id}")
     public Map<String, Object> traceDetail(@CurrentAdmin AdminPrincipal admin, @PathVariable long id) {
         return agentTraceService.detailPayload(id);
+    }
+
+    @DeleteMapping
+    public Map<String, Object> clearAll(@CurrentAdmin AdminPrincipal admin) {
+        return agentTraceService.clearAllPayload();
     }
 }

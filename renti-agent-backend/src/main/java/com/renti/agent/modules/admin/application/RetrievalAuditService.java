@@ -75,6 +75,25 @@ public class RetrievalAuditService {
         }
     }
 
+    /**
+     * DELETE /api/admin/retrieval-audits：一键清空全部检索审计记录。
+     * 仅删除审计数据本身，不触发检索链路回放；返回删除条数。
+     */
+    @Transactional
+    public Map<String, Object> clearAllPayload() {
+        long count = retrievalAuditRepository.count();
+        if (count > 0) {
+            retrievalAuditRepository.deleteAllInBatch();
+            retrievalAuditRepository.flush();
+        }
+        log.info("Cleared all retrieval audits: {} rows", count);
+        var body = new LinkedHashMap<String, Object>();
+        body.put("ok", true);
+        body.put("deleted", count);
+        body.put("summary", "已清空全部 %d 条检索审计记录。".formatted(count));
+        return body;
+    }
+
     /** GET /api/admin/retrieval-audits 响应 */
     @Transactional(readOnly = true)
     public Map<String, Object> listPayload(Integer limit, Integer page, Long userId, String endpoint) {

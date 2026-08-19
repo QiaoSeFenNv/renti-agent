@@ -7,6 +7,7 @@ import com.renti.agent.modules.admin.application.RetrievalAuditService;
 import com.renti.agent.modules.auth.application.AdminPrincipal;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -43,5 +44,11 @@ public class AdminRetrievalAuditController {
     public Map<String, Object> replay(@CurrentAdmin AdminPrincipal admin, @PathVariable long id) {
         log.info("Admin {} replaying retrieval audit {}", admin.username(), id);
         return retrievalAuditService.replayPayload(id);
+    }
+
+    @DeleteMapping
+    public Map<String, Object> clearAll(@CurrentAdmin AdminPrincipal admin) {
+        log.info("Admin {} clearing all retrieval audits", admin.username());
+        return retrievalAuditService.clearAllPayload();
     }
 }

@@ -1,12 +1,14 @@
 import { useState } from 'react'
 
 import Badge from '../../components/ui/Badge.jsx'
+import Button from '../../components/ui/Button.jsx'
 import { EmptyState, LoadingBlock } from '../../components/ui/Feedback.jsx'
 import FilterBar, { FilterInput, FilterSelect } from '../../features/admin/components/FilterBar.jsx'
 import JsonBlock from '../../features/admin/components/JsonBlock.jsx'
-import { ErrorBar } from '../../features/admin/components/Notice.jsx'
+import { ErrorBar, SuccessBar } from '../../features/admin/components/Notice.jsx'
+import Modal from '../../components/ui/Modal.jsx'
 import Pagination from '../../features/admin/components/Pagination.jsx'
-import { useAsyncData } from '../../features/admin/hooks.js'
+import { useAsyncData, useFlash } from '../../features/admin/hooks.js'
 import { extractItems, formatTime, pick, read } from '../../features/admin/utils.js'
 import { adminService } from '../../services/adminService.js'
 
@@ -88,6 +90,10 @@ function AdminLogsPage() {
   const [queryInput, setQueryInput] = useState('')
   const [query, setQuery] = useState('')
   const [page, setPage] = useState(1)
+  const [flash, showFlash] = useFlash()
+  const [actionError, setActionError] = useState(null)
+  const [clearing, setClearing] = useState(false)
+  const [confirmClear, setConfirmClear] = useState(null) // null | 'kind' | 'all'
 
   const { loading, error, data, reload } = useAsyncData(
     () =>
@@ -101,6 +107,24 @@ function AdminLogsPage() {
     [kind, level, query, page],
   )
 
+  const handleClear = async () => {
+    setClearing(true)
+    setActionError(null)
+    try {
+      const scopeKind = confirmClear === 'kind' ? kind : undefined
+      const result = await adminService.clearLogs(scopeKind)
+      setConfirmClear(false)
+      showFlash(read(result, 'summary') ?? `已清空 ${read(result, 'deleted', 0)} 条`)
+      setPage(1)
+      reload()
+    } catch (err) {
+      setActionError(err)
+      setConfirmClear(false)
+    } finally {
+      setClearing(false)
+    }
+  }
+
   const logs = extractItems(data)
   const total = pick(data, 'total')
   const totalPages = pick(data, 'totalPages', 'total_pages')
@@ -108,10 +132,19 @@ function AdminLogsPage() {
 
   return (
     <div className="space-y-4 animate-fade-up">
-      <div>
-        <h1 className="font-display text-xl uppercase tracking-wide">系统日志</h1>
-        <p className="mt-1 text-sm text-crest/70">API / 应用 / LLM 调用日志查询</p>
+      <div className="flex items-end justify-between gap-3">
+        <div>
+          <h1 className="font-display text-xl uppercase tracking-wide">系统日志</h1>
+          <p className="mt-1 text-sm text-crest/70">API / 应用 / LLM 调用日志查询</p>
+        </div>
+        <Button variant="danger" size="sm" onClick={() => setConfirmClear('all')} disabled={loading}>
+          清空全部
+        </Button>
       </div>
+
+      <SuccessBar message={flash} />
+      {error && <ErrorBar error={error} onRetry={reload} />}
+      {actionError && <ErrorBar error={actionError} />}
 
       {/* kind Tab */}
       <div className="flex gap-1 rounded-full bg-black/30 p-1 ring-1 ring-inset ring-white/[0.06]" role="tablist" aria-label="日志类型">
@@ -170,8 +203,6 @@ function AdminLogsPage() {
         </button>
       </FilterBar>
 
-      {error && <ErrorBar error={error} onRetry={reload} />}
-
       <div className="overflow-hidden rounded-2xl bg-surface shadow-card ring-1 ring-white/[0.06]">
         {loading ? (
           <LoadingBlock text="正在加载日志…" className="py-12" />
@@ -195,6 +226,34 @@ function AdminLogsPage() {
           />
         )}
       </div>
+
+      <Modal
+        open={confirmClear !== null}
+        onClose={() => setConfirmClear(null)}
+        title="确认清空系统日志"
+        size="sm"
+        footer={(
+          <>
+            <Button variant="secondary" size="sm" onClick={() => setConfirmClear(null)}>
+              取消
+            </Button>
+            {confirmClear === 'all' && (
+              <Button variant="ghost" size="sm" onClick={() => setConfirmClear('kind')}>
+                仅清空当前类型
+              </Button>
+            )}
+            <Button variant="danger" size="sm" loading={clearing} onClick={handleClear}>
+              {confirmClear === 'kind' ? `清空 ${kind} 日志` : '清空全部日志'}
+            </Button>
+          </>
+        )}
+      >
+        <p className="text-sm leading-6 text-ink-600">
+          {confirmClear === 'kind'
+            ? `将永久删除当前类型（${kind}）的全部日志，此操作不可恢复。确认继续？`
+            : '将永久删除全部类型（api/app/llm）的系统日志，此操作不可恢复。如仅需清空当前类型，可点击“仅清空当前类型”。'}
+        </p>
+      </Modal>
     </div>
   )
 }

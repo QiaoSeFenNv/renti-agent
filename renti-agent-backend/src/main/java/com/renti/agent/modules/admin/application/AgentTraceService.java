@@ -94,6 +94,25 @@ public class AgentTraceService {
         }
     }
 
+    /**
+     * DELETE /api/admin/agent-traces：一键清空全部 Agent trace 记录。
+     * 返回删除条数。注意 trace 记录失败只打日志，此处直接全量删除。
+     */
+    @Transactional
+    public Map<String, Object> clearAllPayload() {
+        long count = agentTraceRepository.count();
+        if (count > 0) {
+            agentTraceRepository.deleteAllInBatch();
+            agentTraceRepository.flush();
+        }
+        log.info("Cleared all agent traces: {} rows", count);
+        var body = new LinkedHashMap<String, Object>();
+        body.put("ok", true);
+        body.put("deleted", count);
+        body.put("summary", "已清空全部 %d 条 Agent 追踪记录。".formatted(count));
+        return body;
+    }
+
     /** GET /api/admin/agent-traces 响应 */
     @Transactional(readOnly = true)
     public Map<String, Object> listPayload(Integer limit, Integer page, Long userId, String status, String mode) {

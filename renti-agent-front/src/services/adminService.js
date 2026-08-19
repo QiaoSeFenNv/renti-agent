@@ -23,13 +23,16 @@ export const adminService = {
 
   // 观测：日志 / trace / 交互 / 审计
   getLogs: (params) => apiClient.get('/api/admin/logs', { params }),
+  clearLogs: (kind) => apiClient.delete('/api/admin/logs', { params: kind ? { kind } : {} }),
   getAgentTraces: (params) => apiClient.get('/api/admin/agent-traces', { params }),
   getAgentTraceDetail: (traceId) => apiClient.get(`/api/admin/agent-traces/${traceId}`),
+  clearAgentTraces: () => apiClient.delete('/api/admin/agent-traces'),
   getUserInteractions: (params) => apiClient.get('/api/admin/user-interactions', { params }),
   getUserInteractionDetail: (id) => apiClient.get(`/api/admin/user-interactions/${id}`),
   getRetrievalAudits: (params) => apiClient.get('/api/admin/retrieval-audits', { params }),
   getRetrievalAuditDetail: (id) => apiClient.get(`/api/admin/retrieval-audits/${id}`),
   replayRetrievalAudit: (id) => apiClient.post(`/api/admin/retrieval-audits/${id}/replay`),
+  clearRetrievalAudits: () => apiClient.delete('/api/admin/retrieval-audits'),
 
   // 公告
   getNotifications: () => apiClient.get('/api/admin/notifications'),

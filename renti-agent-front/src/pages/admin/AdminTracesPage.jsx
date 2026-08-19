@@ -1,15 +1,17 @@
 import { useState } from 'react'
 
 import Badge from '../../components/ui/Badge.jsx'
+import Button from '../../components/ui/Button.jsx'
 import { LoadingBlock } from '../../components/ui/Feedback.jsx'
 import DataTable from '../../features/admin/components/DataTable.jsx'
 import Drawer from '../../features/admin/components/Drawer.jsx'
 import FilterBar, { FilterInput, FilterSelect } from '../../features/admin/components/FilterBar.jsx'
 import JsonBlock from '../../features/admin/components/JsonBlock.jsx'
 import StepTimeline from '../../features/admin/components/StepTimeline.jsx'
-import { ErrorBar } from '../../features/admin/components/Notice.jsx'
+import { ErrorBar, SuccessBar } from '../../features/admin/components/Notice.jsx'
+import Modal from '../../components/ui/Modal.jsx'
 import Pagination from '../../features/admin/components/Pagination.jsx'
-import { useAsyncData } from '../../features/admin/hooks.js'
+import { useAsyncData, useFlash } from '../../features/admin/hooks.js'
 import { extractItems, formatMs, formatTime, pick, read, truncate } from '../../features/admin/utils.js'
 import { adminService } from '../../services/adminService.js'
 
@@ -104,6 +106,10 @@ function AdminTracesPage() {
   const [userId, setUserId] = useState('')
   const [page, setPage] = useState(1)
   const [selectedId, setSelectedId] = useState(null)
+  const [flash, showFlash] = useFlash()
+  const [actionError, setActionError] = useState(null)
+  const [clearing, setClearing] = useState(false)
+  const [confirmClear, setConfirmClear] = useState(false)
 
   const { loading, error, data, reload } = useAsyncData(
     () =>
@@ -116,6 +122,23 @@ function AdminTracesPage() {
       }),
     [page, status, mode, userId],
   )
+
+  const handleClear = async () => {
+    setClearing(true)
+    setActionError(null)
+    try {
+      const result = await adminService.clearAgentTraces()
+      setConfirmClear(false)
+      showFlash(read(result, 'summary') ?? `已清空 ${read(result, 'deleted', 0)} 条`)
+      setPage(1)
+      reload()
+    } catch (err) {
+      setActionError(err)
+      setConfirmClear(false)
+    } finally {
+      setClearing(false)
+    }
+  }
 
   const traces = extractItems(data)
   const total = pick(data, 'total')
@@ -153,10 +176,19 @@ function AdminTracesPage() {
 
   return (
     <div className="space-y-4 animate-fade-up">
-      <div>
-        <h1 className="font-display text-xl uppercase tracking-wide">Agent 追踪</h1>
-        <p className="mt-1 text-sm text-crest/70">Agent 执行链路与步骤时间线</p>
+      <div className="flex items-end justify-between gap-3">
+        <div>
+          <h1 className="font-display text-xl uppercase tracking-wide">Agent 追踪</h1>
+          <p className="mt-1 text-sm text-crest/70">Agent 执行链路与步骤时间线</p>
+        </div>
+        <Button variant="danger" size="sm" onClick={() => setConfirmClear(true)} disabled={loading}>
+          清空全部
+        </Button>
       </div>
+
+      <SuccessBar message={flash} />
+      {error && <ErrorBar error={error} onRetry={reload} />}
+      {actionError && <ErrorBar error={actionError} />}
 
       <FilterBar
         onSubmit={() => {
@@ -206,8 +238,6 @@ function AdminTracesPage() {
         </button>
       </FilterBar>
 
-      {error && <ErrorBar error={error} onRetry={reload} />}
-
       <DataTable
         columns={columns}
         rows={traces}
@@ -230,6 +260,27 @@ function AdminTracesPage() {
       />
 
       {selectedId != null && <TraceDrawer traceId={selectedId} onClose={() => setSelectedId(null)} />}
+
+      <Modal
+        open={confirmClear}
+        onClose={() => setConfirmClear(false)}
+        title="确认清空 Agent 追踪"
+        size="sm"
+        footer={(
+          <>
+            <Button variant="secondary" size="sm" onClick={() => setConfirmClear(false)}>
+              取消
+            </Button>
+            <Button variant="danger" size="sm" loading={clearing} onClick={handleClear}>
+              确认清空
+            </Button>
+          </>
+        )}
+      >
+        <p className="text-sm leading-6 text-ink-600">
+          将永久删除全部 Agent 追踪记录，此操作不可恢复。确认继续？
+        </p>
+      </Modal>
     </div>
   )
 }

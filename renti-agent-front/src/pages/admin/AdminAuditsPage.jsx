@@ -8,9 +8,10 @@ import Drawer from '../../features/admin/components/Drawer.jsx'
 import FilterBar, { FilterInput, FilterSelect } from '../../features/admin/components/FilterBar.jsx'
 import JsonBlock from '../../features/admin/components/JsonBlock.jsx'
 import StepTimeline from '../../features/admin/components/StepTimeline.jsx'
-import { ErrorBar } from '../../features/admin/components/Notice.jsx'
+import { ErrorBar, SuccessBar } from '../../features/admin/components/Notice.jsx'
+import Modal from '../../components/ui/Modal.jsx'
 import Pagination from '../../features/admin/components/Pagination.jsx'
-import { useAsyncData } from '../../features/admin/hooks.js'
+import { useAsyncData, useFlash } from '../../features/admin/hooks.js'
 import { extractItems, formatMs, formatTime, pick, read, truncate } from '../../features/admin/utils.js'
 import { adminService } from '../../services/adminService.js'
 
@@ -168,6 +169,10 @@ function AdminAuditsPage() {
   const [userId, setUserId] = useState('')
   const [page, setPage] = useState(1)
   const [selectedId, setSelectedId] = useState(null)
+  const [flash, showFlash] = useFlash()
+  const [actionError, setActionError] = useState(null)
+  const [clearing, setClearing] = useState(false)
+  const [confirmClear, setConfirmClear] = useState(false)
 
   const { loading, error, data, reload } = useAsyncData(
     () =>
@@ -179,6 +184,23 @@ function AdminAuditsPage() {
       }),
     [page, endpoint, userId],
   )
+
+  const handleClear = async () => {
+    setClearing(true)
+    setActionError(null)
+    try {
+      const result = await adminService.clearRetrievalAudits()
+      setConfirmClear(false)
+      showFlash(read(result, 'summary') ?? `已清空 ${read(result, 'deleted', 0)} 条`)
+      setPage(1)
+      reload()
+    } catch (err) {
+      setActionError(err)
+      setConfirmClear(false)
+    } finally {
+      setClearing(false)
+    }
+  }
 
   const audits = extractItems(data)
   const total = pick(data, 'total')
@@ -213,10 +235,19 @@ function AdminAuditsPage() {
 
   return (
     <div className="space-y-4 animate-fade-up">
-      <div>
-        <h1 className="font-display text-xl uppercase tracking-wide">检索审计</h1>
-        <p className="mt-1 text-sm text-crest/70">召回明细、命中列表与回放对比</p>
+      <div className="flex items-end justify-between gap-3">
+        <div>
+          <h1 className="font-display text-xl uppercase tracking-wide">检索审计</h1>
+          <p className="mt-1 text-sm text-crest/70">召回明细、命中列表与回放对比</p>
+        </div>
+        <Button variant="danger" size="sm" onClick={() => setConfirmClear(true)} disabled={loading}>
+          清空全部
+        </Button>
       </div>
+
+      <SuccessBar message={flash} />
+      {error && <ErrorBar error={error} onRetry={reload} />}
+      {actionError && <ErrorBar error={actionError} />}
 
       <FilterBar
         onSubmit={() => {
@@ -254,8 +285,6 @@ function AdminAuditsPage() {
         </button>
       </FilterBar>
 
-      {error && <ErrorBar error={error} onRetry={reload} />}
-
       <DataTable
         columns={columns}
         rows={audits}
@@ -278,6 +307,27 @@ function AdminAuditsPage() {
       />
 
       {selectedId != null && <AuditDrawer auditId={selectedId} onClose={() => setSelectedId(null)} />}
+
+      <Modal
+        open={confirmClear}
+        onClose={() => setConfirmClear(false)}
+        title="确认清空检索审计"
+        size="sm"
+        footer={(
+          <>
+            <Button variant="secondary" size="sm" onClick={() => setConfirmClear(false)}>
+              取消
+            </Button>
+            <Button variant="danger" size="sm" loading={clearing} onClick={handleClear}>
+              确认清空
+            </Button>
+          </>
+        )}
+      >
+        <p className="text-sm leading-6 text-ink-600">
+          将永久删除全部检索审计记录，此操作不可恢复。确认继续？
+        </p>
+      </Modal>
     </div>
   )
 }

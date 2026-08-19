@@ -6,6 +6,7 @@ import com.renti.agent.common.annotation.CurrentAdmin;
 import com.renti.agent.modules.admin.application.SystemLogQueryService;
 import com.renti.agent.modules.auth.application.AdminPrincipal;
 import lombok.RequiredArgsConstructor;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -29,5 +30,11 @@ public class AdminLogController {
                                     @RequestParam(required = false) Integer limit,
                                     @RequestParam(required = false) Integer page) {
         return systemLogQueryService.logsPayload(kind, query, level, limit, page);
+    }
+
+    @DeleteMapping("/logs")
+    public Map<String, Object> clearLogs(@CurrentAdmin AdminPrincipal admin,
+                                         @RequestParam(required = false) String kind) {
+        return systemLogQueryService.clearAllPayload(kind);
     }
 }

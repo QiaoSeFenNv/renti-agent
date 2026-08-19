@@ -35,6 +35,35 @@ public class SystemLogQueryService {
     private final SystemLogRepository systemLogRepository;
     private final ObjectMapper objectMapper;
 
+    /**
+     * DELETE /api/admin/logs：一键清空系统日志。
+     * 指定 kind（api/llm/app）时仅清空该类型，否则清空全部三类。
+     * 返回删除条数。
+     */
+    @Transactional
+    public Map<String, Object> clearAllPayload(String kind) {
+        long count;
+        String scope;
+        var selectedKind = LOG_KINDS.contains(str(kind)) ? str(kind) : null;
+        if (selectedKind != null) {
+            count = systemLogRepository.deleteByKind(selectedKind);
+            scope = selectedKind;
+        } else {
+            count = systemLogRepository.count();
+            if (count > 0) {
+                systemLogRepository.deleteAllInBatch();
+                systemLogRepository.flush();
+            }
+            scope = "all";
+        }
+        var body = new LinkedHashMap<String, Object>();
+        body.put("ok", true);
+        body.put("deleted", count);
+        body.put("kind", scope);
+        body.put("summary", "已清空 %s 日志 %d 条。".formatted(scope.equals("all") ? "全部" : scope, count));
+        return body;
+    }
+
     /** GET /api/admin/logs?kind=&query=&level=&limit=&page= */
     @Transactional(readOnly = true)
     public Map<String, Object> logsPayload(String kind, String query, String level, Integer limit, Integer page) {
