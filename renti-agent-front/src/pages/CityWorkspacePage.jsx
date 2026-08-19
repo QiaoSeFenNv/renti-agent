@@ -237,6 +237,11 @@ function CityWorkspacePage() {
 
     const currentCity = stateRef.current.city || '上海'
 
+    // 本轮 effect 的取消标志：cleanup 置 true 后，迟到的异步响应直接丢弃，
+    // 不再向地图画线、不向 ref 写入——避免 StrictMode 双调用或快速切换房源时
+    // 上一轮 commute 响应回来后画出幽灵线，与新一轮路线重叠成「虚线+实线」
+    let cancelled = false
+
     const makeLabel = (route, prefix = '') => {
       if (!route) return ''
       const parts = []
@@ -274,8 +279,13 @@ function CityWorkspacePage() {
           mode: 'transit',
         })
         .then((data) => {
+          // effect 已被清理（StrictMode 重挂载 / 切换房源）→ 丢弃迟到的响应，
+          // 既不画新线也不改 ref，否则会和下一轮的占位线/路线重叠出两条线
+          if (cancelled) return
           const transit = data?.transit
           const tPath = transit?.path
+          const driving = data?.driving
+          const dPath = driving?.path
 
           // 公交虚线：清晰可见，黑色底标签白字
           if (data?.ok && tPath && tPath.length > 1) {
@@ -302,6 +312,32 @@ function CityWorkspacePage() {
             placeholder.remove()
             const idx = connectLinesRef.current.indexOf(placeholder)
             if (idx >= 0) connectLinesRef.current.splice(idx, 1)
+          } else if (data?.ok && dPath && dPath.length > 1) {
+            // 后端在公交查询失败时会回退为驾车路径：把它同样画成虚线，
+            // 避免占位直线一直留着、与驾车回退路径叠加出两条线
+            connectLinesRef.current.push(engine.addPolyline({
+              path: dPath,
+              color,
+              weight: 4,
+              opacity: 0.9,
+              dashed: true,
+            }))
+            const dMid = dPath[Math.floor(dPath.length / 2)]
+            if (dMid) {
+              const label = makeLabel(driving, '驾车 ')
+              if (label) {
+                connectLinesRef.current.push(engine.addMarker({
+                  lnglat: dMid,
+                  anchor: 'bottom',
+                  zIndex: 240,
+                  html: `<span class="whitespace-nowrap rounded-full px-2.5 py-1 text-[12px] font-bold ring-2 shadow-lg backdrop-blur" style="background:#111827;color:#fff">${label}</span>`,
+                }))
+              }
+            }
+            // 替换占位直线
+            placeholder.remove()
+            const idx = connectLinesRef.current.indexOf(placeholder)
+            if (idx >= 0) connectLinesRef.current.splice(idx, 1)
           }
         })
         .catch(() => {
@@ -315,6 +351,7 @@ function CityWorkspacePage() {
     })
 
     return () => {
+      cancelled = true
       connectLinesRef.current.forEach((item) => item.remove())
       connectLinesRef.current = []
     }
