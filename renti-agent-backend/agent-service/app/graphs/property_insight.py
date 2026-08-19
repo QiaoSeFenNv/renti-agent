@@ -13,6 +13,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import UTC, datetime
 from typing import Any
 
+import anyio
 from langchain_core.messages import HumanMessage, SystemMessage
 from langgraph.graph import END, START, StateGraph
 from typing_extensions import TypedDict
@@ -250,12 +251,12 @@ async def run_property_insight_stream(payload: dict[str, Any]):
     trace: list[dict[str, str]] = []
 
     if not listing and listing_id:
-        listing = tools.listing_detail(listing_id, trace) or {}
+        listing = await anyio.to_thread.run_sync(tools.listing_detail, listing_id, trace) or {}
     if not listing:
         yield json.dumps({"type": "error", "code": "not_found", "summary": "房源不存在或没有可分析的房源数据。"}, ensure_ascii=False) + "\n"
         return
 
-    context = _insight_context(listing, listing_id, focus, user_id, trace)
+    context = await anyio.to_thread.run_sync(_insight_context, listing, listing_id, focus, user_id, trace)
     mode, status, model, provider = "rules", "fallback", "", "local"
     full_text = ""
 

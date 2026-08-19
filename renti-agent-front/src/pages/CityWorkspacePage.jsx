@@ -611,7 +611,8 @@ function CityWorkspacePage() {
           : await agentService.rentalSearch(payload)
         if (seq !== seqRef.current) return
         lastSearchRef.current = { queryText: q, source, center, label }
-        setSearch({ status: 'ready', error: '', result: normalizeImportResult(data), engine: 'agent' })
+        const result = isImportMode ? normalizeImportResult(data) : data
+        setSearch({ status: 'ready', error: '', result, engine: 'agent' })
         const next = new URLSearchParams()
         if (q) next.set('q', q)
         next.set('mode', current.mode)

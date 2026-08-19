@@ -51,17 +51,64 @@ async def import_enrich(request: Request) -> dict[str, Any]:
 async def rental_search(request: Request) -> dict[str, Any]:
     payload = await _json_body(request)
     try:
-        return run_rental_search(payload)
+        return await anyio.to_thread.run_sync(run_rental_search, payload)
     except Exception as exc:
         logger.exception("rental-search failed")
         return _agent_error(exc)
+
+
+@app.get("/debug/geocode")
+def debug_geocode():
+    """【本地诊断用，勿上生产】分离 parse_intent / geocode / tools.geocode 各段耗时。"""
+    import time
+    from langchain_core.messages import SystemMessage, HumanMessage
+    from app.llm import set_llm_override, invoke_json
+
+    result: dict[str, Any] = {}
+
+    llm_cfg = {"provider": "anthropic", "apiKey": "sk-LUfLmO8kbjf3I5hEN0lWvL2aq4hsAqo3GGAKEEDpbdaLJ12Q",
+               "baseUrl": "http://101.34.204.65:28890/v1", "model": "deepseek-v4-flash"}
+    set_llm_override(llm_cfg)
+    t0 = time.perf_counter()
+    try:
+        parsed = invoke_json(
+            [SystemMessage(content="你是意图解析器，输出JSON。"),
+             HumanMessage(content='{"defaultCity":"上海","text":"武定路"}')],
+            temperature=0.0,
+        )
+        result["parse_intent"] = f"{time.perf_counter() - t0:.1f}s: {parsed.get('locationKeyword')}"
+    except Exception as exc:
+        result["parse_intent"] = f"{time.perf_counter() - t0:.1f}s: FAILED {type(exc).__name__}: {str(exc)[:120]}"
+
+    t1 = time.perf_counter()
+    try:
+        import httpx
+        c = httpx.Client(proxy=None, timeout=45.0, limits=httpx.Limits(max_keepalive_connections=10, max_connections=10))
+        r = c.post("http://127.0.0.1:8080/internal/agent-tools/geocode",
+                   json={"locationText": "武定路", "city": "上海"},
+                   headers={"X-Internal-Token": "renti-internal-dev-token"}, timeout=45.0)
+        body = r.json()
+        result["geocode_direct"] = f"{time.perf_counter() - t1:.1f}s: ok={body.get('ok')}" if body.get("ok") else f"{time.perf_counter() - t1:.1f}s: FAILED {body}"
+    except Exception as exc:
+        result["geocode_direct"] = f"{time.perf_counter() - t1:.1f}s: TIMEOUT {type(exc).__name__}: {str(exc)[:120]}"
+
+    t2 = time.perf_counter()
+    try:
+        from app import tools
+        trace: list[dict[str, str]] = []
+        geo = tools.geocode("武定路", "上海", trace)
+        result["geocode_via_tools"] = f"{time.perf_counter() - t2:.1f}s: {geo if geo else trace}"
+    except Exception as exc:
+        result["geocode_via_tools"] = f"{time.perf_counter() - t2:.1f}s: TIMEOUT {type(exc).__name__}: {str(exc)[:120]}"
+
+    return result
 
 
 @app.post("/agent/property-insight")
 async def property_insight(request: Request) -> dict[str, Any]:
     payload = await _json_body(request)
     try:
-        return run_property_insight(payload)
+        return await anyio.to_thread.run_sync(run_property_insight, payload)
     except Exception as exc:
         logger.exception("property-insight failed")
         return _agent_error(exc)
@@ -88,7 +135,7 @@ async def property_insight_stream(request: Request):
 async def property_chat(request: Request) -> dict[str, Any]:
     payload = await _json_body(request)
     try:
-        return run_property_chat(payload)
+        return await anyio.to_thread.run_sync(run_property_chat, payload)
     except Exception as exc:
         logger.exception("property-chat failed")
         return _agent_error(exc)

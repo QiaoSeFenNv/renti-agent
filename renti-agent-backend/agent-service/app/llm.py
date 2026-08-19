@@ -75,21 +75,39 @@ def get_override_model() -> str:
     return "unknown"
 
 
+def _strip_messages_suffix(base_url: str) -> str:
+    """剥离 baseUrl 尾部 /v1、/v1/messages 等路径，供 ChatAnthropic 追加 /v1/messages 时得到正确 URL。
+
+    例：`http://host:28890/v1` → `http://host:28890`（否则 ChatAnthropic 拼出 /v1/v1/messages 404）。
+    """
+    url = (base_url or "").strip().rstrip("/")
+    for suffix in ("/v1/messages", "/v1/chat/completions", "/messages", "/v1"):
+        if url.endswith(suffix):
+            url = url[: -len(suffix)].rstrip("/")
+            break
+    return url
+
+
 def _build_model(endpoint: dict[str, Any], temperature: float, kwargs: dict[str, Any]):
-    """按单个端点构造 LangChain 模型（anthropic 走 ChatAnthropic，其余按 OpenAI 兼容）。"""
+    """按单个端点构造 LangChain 模型。provider 决定协议：anthropic → Messages API，其余 → OpenAI 兼容。
+
+    ChatAnthropic 会自动追加 /v1/messages 到 baseUrl 尾部。若配置的 baseUrl 已自带 /v1
+    （如 new-api 的统一入口 http://host:28890/v1），会拼出 /v1/v1/messages 404。
+    因此 anthropic 分支统一剥离尾部 /v1，让 ChatAnthropic 追加后得到正确的 /v1/messages。
+    """
     if endpoint.get("provider") == "anthropic":
-        # json_mode 由提示词约束，extract_json_object 容错解析
         from langchain_anthropic import ChatAnthropic
 
         return ChatAnthropic(
             api_key=endpoint["apiKey"],
-            base_url=endpoint.get("baseUrl") or None,
+            base_url=_strip_messages_suffix(str(endpoint.get("baseUrl") or "")) or None,
             model=endpoint.get("model") or "claude-sonnet-4-5",
             temperature=temperature,
             timeout=settings.llm_timeout_seconds,
             max_retries=1,
             max_tokens=4096,
         )
+    # ChatOpenAI 不需要 strip：它会自动追加 /chat/completions，而 new-api 的 OpenAI 入口本身就是 /v1/chat/completions。
     return ChatOpenAI(
         base_url=endpoint.get("baseUrl") or "https://api.deepseek.com",
         api_key=endpoint["apiKey"],
