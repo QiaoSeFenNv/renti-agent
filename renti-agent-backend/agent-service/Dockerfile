@@ -34,7 +34,10 @@ RUN pip install --no-cache-dir \
       "pydantic>=2.9" \
       "langchain>=0.3" \
       "langchain-openai>=0.2" \
+      "langchain-anthropic>=0.3" \
       "langgraph>=0.2" \
+      "langgraph-checkpoint-postgres>=2.0" \
+      "psycopg[binary]>=3.2" \
       "python-dotenv>=1.0" \
       "curl_cffi>=0.7"
 
