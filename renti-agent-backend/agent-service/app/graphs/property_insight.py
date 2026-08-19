@@ -1,13 +1,14 @@
 """房源详情洞察（LangGraph StateGraph 版）。
 
-fetch_context → llm_analyze →（失败条件边）→ rule_fallback。
-context 除 graph/vector 补充外，接入高德真实数据：周边商业 POI（around-poi）
-与到用户常用地点（家/公司）的公交通勤（commute），让环境/通勤评分有真实依据。
+fetch_context → llm_analyze → END。
+LLM 未配置或调用失败时抛出错误，前端直接展示。
+不移除 context 收集（高德 POI/通勤仍用于 LLM 输入）。
 """
 
 from __future__ import annotations
 
 import json
+import logging
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import UTC, datetime
@@ -21,12 +22,14 @@ from typing_extensions import TypedDict
 from app import tools
 from app.llm import extract_json_object, get_chat_model, invoke_json, llm_configured, message_text
 
+logger = logging.getLogger(__name__)
+
 AGENT_NAME = "PropertyInsightAgent"
 AGENT_VERSION = "property-insight-v3-langgraph"
 
 
 # ---------------------------------------------------------------------------
-# property-insight（StateGraph：fetch_context → llm_analyze → [rule_fallback]）
+# property-insight（StateGraph：fetch_context → llm_analyze → END）
 # ---------------------------------------------------------------------------
 
 
@@ -54,8 +57,9 @@ def _fetch_context_node(state: InsightState) -> dict[str, Any]:
 def _llm_analyze_node(state: InsightState) -> dict[str, Any]:
     trace = state.get("trace") or []
     if not llm_configured():
-        trace.insert(0, {"tool": "property_insight_agent", "status": "not_configured", "summary": "DeepSeek 未配置，使用规则计算。"})
-        return {"insight": None, "mode": "rules", "status": "fallback"}
+        trace.insert(0, {"tool": "property_insight_agent", "status": "not_configured",
+                         "summary": "LLM 未配置，无法生成房源分析。"})
+        raise RuntimeError("LLM 未配置。请先登录管理后台配置 LLM 接口提供商。")
     try:
         parsed = invoke_json(
             [
@@ -68,17 +72,9 @@ def _llm_analyze_node(state: InsightState) -> dict[str, Any]:
         trace.insert(0, {"tool": "property_insight_agent", "status": "success", "summary": "LLM 已生成房源结构化分析。"})
         return {"insight": insight, "mode": "llm", "status": "success"}
     except Exception as exc:
-        trace.insert(0, {"tool": "property_insight_agent", "status": "fallback",
-                         "summary": f"LLM 分析失败，使用规则计算：{exc.__class__.__name__}: {str(exc)[:120]}"})
-        return {"insight": None, "mode": "rules", "status": "fallback"}
-
-
-def _rule_fallback_node(state: InsightState) -> dict[str, Any]:
-    return {"insight": _rule_insight(state.get("listing") or {})}
-
-
-def _route_after_analyze(state: InsightState) -> str:
-    return END if state.get("insight") else "rule_fallback"
+        trace.insert(0, {"tool": "property_insight_agent", "status": "error",
+                         "summary": f"LLM 分析失败：{exc.__class__.__name__}: {str(exc)[:120]}"})
+        raise
 
 
 _insight_graph = None
@@ -90,11 +86,9 @@ def _get_insight_graph():
         builder = StateGraph(InsightState)
         builder.add_node("fetch_context", _fetch_context_node)
         builder.add_node("llm_analyze", _llm_analyze_node)
-        builder.add_node("rule_fallback", _rule_fallback_node)
         builder.add_edge(START, "fetch_context")
         builder.add_edge("fetch_context", "llm_analyze")
-        builder.add_conditional_edges("llm_analyze", _route_after_analyze, {"rule_fallback": "rule_fallback", END: END})
-        builder.add_edge("rule_fallback", END)
+        builder.add_edge("llm_analyze", END)
         _insight_graph = builder.compile()
     return _insight_graph
 
@@ -123,13 +117,14 @@ def run_property_insight(payload: dict[str, Any]) -> dict[str, Any]:
         "user_id": user_id,
         "trace": trace,
     })
-    insight = result_state.get("insight") or _rule_insight(listing)
-    mode = str(result_state.get("mode") or "rules")
-    status = str(result_state.get("status") or "fallback")
-    model, provider = "", "local"
-    if mode == "llm":
-        from app.llm import get_override_model
-        model, provider = get_override_model(), "deepseek"
+    insight = result_state.get("insight") or {}
+    if not insight:
+        return {"ok": False, "code": "llm_analysis_failed", "summary": "LLM 分析失败，无法生成房源洞察。", "toolTrace": trace}
+
+    mode = "llm"
+    status = str(result_state.get("status") or "success")
+    from app.llm import get_override_model
+    model, provider = get_override_model(), "deepseek"
 
     computed_at = datetime.now(UTC).isoformat()
     warnings = _string_list(insight.get("warnings"))[:8]
@@ -159,7 +154,7 @@ def run_property_insight(payload: dict[str, Any]) -> dict[str, Any]:
         },
         "analysisMeta": {
             "status": _clean(insight.get("status"), default="ready", limit=20),
-            "source": "llm" if mode == "llm" else "local_fallback",
+            "source": "llm",
             "computedAt": computed_at,
             "warnings": warnings,
             "model": model,
@@ -229,7 +224,7 @@ def _build_detail_patch(
         },
         "analysisMeta": {
             "status": _clean(insight.get("status"), default="ready", limit=20),
-            "source": "llm" if mode == "llm" else "local_fallback",
+            "source": "llm",
             "computedAt": computed_at,
             "warnings": warnings,
             "model": model,
@@ -256,41 +251,49 @@ async def run_property_insight_stream(payload: dict[str, Any]):
         yield json.dumps({"type": "error", "code": "not_found", "summary": "房源不存在或没有可分析的房源数据。"}, ensure_ascii=False) + "\n"
         return
 
+    if not llm_configured():
+        trace.insert(0, {"tool": "property_insight_agent", "status": "not_configured",
+                         "summary": "LLM 未配置，无法生成房源分析。"})
+        yield json.dumps({"type": "error", "code": "llm_not_configured",
+                          "summary": "LLM 未配置。请先登录管理后台配置 LLM 接口提供商。"}, ensure_ascii=False) + "\n"
+        return
+
     context = await anyio.to_thread.run_sync(_insight_context, listing, listing_id, focus, user_id, trace)
-    mode, status, model, provider = "rules", "fallback", "", "local"
     full_text = ""
 
-    if llm_configured():
-        try:
-            model = get_chat_model(temperature=0.2)
-            messages = [
-                SystemMessage(content=_insight_system_prompt()),
-                HumanMessage(content=json.dumps({"focus": focus, "context": context}, ensure_ascii=False)),
-            ]
-            async for chunk in model.astream(messages):
-                text = message_text(chunk)
-                if text:
-                    full_text += text
-                    yield json.dumps({"type": "content", "delta": text}, ensure_ascii=False) + "\n"
-            mode, status, provider = "llm", "success", "deepseek"
-        except Exception as exc:
-            trace.insert(0, {"tool": "property_insight_agent", "status": "fallback",
-                             "summary": f"LLM 分析失败，使用规则计算：{exc.__class__.__name__}: {str(exc)[:120]}"})
-            yield json.dumps({"type": "thinking", "action": "LLM 分析失败，改用规则评分"}, ensure_ascii=False) + "\n"
-    else:
-        trace.insert(0, {"tool": "property_insight_agent", "status": "not_configured", "summary": "DeepSeek 未配置，使用规则计算。"})
+    try:
+        model = get_chat_model(temperature=0.2)
+        messages = [
+            SystemMessage(content=_insight_system_prompt()),
+            HumanMessage(content=json.dumps({"focus": focus, "context": context}, ensure_ascii=False)),
+        ]
+        async for chunk in model.astream(messages):
+            text = message_text(chunk)
+            if text:
+                full_text += text
+                yield json.dumps({"type": "content", "delta": text}, ensure_ascii=False) + "\n"
+        mode, provider = "llm", "deepseek"
+    except Exception as exc:
+        trace.insert(0, {"tool": "property_insight_agent", "status": "error",
+                         "summary": f"LLM 分析失败：{exc.__class__.__name__}: {str(exc)[:120]}"})
+        yield json.dumps({"type": "error", "code": "llm_analysis_failed",
+                          "summary": f"LLM 分析失败：{str(exc)[:200]}"}, ensure_ascii=False) + "\n"
+        return
 
-    if mode == "llm":
-        try:
-            insight = _normalize_insight(extract_json_object(full_text), listing)
-        except Exception:
-            insight = _rule_insight(listing)
-            mode, status = "rules", "fallback"
-    else:
-        insight = _rule_insight(listing)
-    if mode == "llm":
-        from app.llm import get_override_model
-        model = get_override_model()
+    try:
+        insight = extract_json_object(full_text)
+        if not isinstance(insight, dict):
+            raise ValueError("LLM 未返回有效 JSON 对象")
+        insight = _normalize_insight(insight, listing)
+    except Exception as exc:
+        trace.insert(0, {"tool": "property_insight_agent", "status": "error",
+                         "summary": f"LLM 输出解析失败：{exc.__class__.__name__}: {str(exc)[:120]}"})
+        yield json.dumps({"type": "error", "code": "llm_parse_failed",
+                          "summary": f"LLM 输出解析失败：{str(exc)[:200]}"}, ensure_ascii=False) + "\n"
+        return
+
+    from app.llm import get_override_model
+    model = get_override_model()
 
     detail_patch = _build_detail_patch(insight, context, mode, model)
     warnings = _string_list(insight.get("warnings"))[:8]
@@ -312,7 +315,7 @@ async def run_property_insight_stream(payload: dict[str, Any]):
             "name": AGENT_NAME,
             "version": AGENT_VERSION,
             "mode": mode,
-            "status": status,
+            "status": "success",
             "provider": provider,
             "model": model,
             "usage": {},
@@ -362,8 +365,8 @@ def _insight_context(listing: dict[str, Any], listing_id: str, focus: str, user_
                         related = result or []
                     elif key == "vector":
                         vector_hits = result or []
-                except Exception:
-                    pass  # 每个工具函数内部已处理异常并写 trace
+                except Exception as exc:
+                    raise RuntimeError(f"房源洞察工具调用失败（{key}）：{exc.__class__.__name__}: {str(exc)[:200]}") from exc
 
         # 处理 around_poi 结果
         if around_result and isinstance(around_result.get("pois"), list):
@@ -392,8 +395,8 @@ def _insight_context(listing: dict[str, Any], listing_id: str, focus: str, user_
                         data = f.result()
                         if data:
                             commutes.append(data)
-                    except Exception:
-                        pass
+                    except Exception as exc:
+                        logger.warning("通勤查询失败：%s: %s", type(exc).__name__, str(exc)[:160])
             if commutes:
                 context["anchorCommutes"] = commutes
 
@@ -478,164 +481,26 @@ def _insight_system_prompt() -> str:
 
 
 def _normalize_insight(value: dict[str, Any], listing: dict[str, Any]) -> dict[str, Any]:
-    fallback = _rule_insight(listing)
+    """校验并规整 LLM 输出结构，缺失字段用空字符串/空列表/默认值兜底。"""
     return {
-        "status": _clean(value.get("status"), default=fallback["status"], limit=20),
-        "summary": _clean(value.get("summary"), default=fallback["summary"], limit=500),
-        "insight": _clean(value.get("insight"), default=fallback["insight"], limit=1000),
-        "score": _bounded_int(value.get("score"), default=int(fallback["score"]), minimum=0, maximum=100),
-        "scoreSummary": _clean(value.get("scoreSummary"), default=fallback["scoreSummary"], limit=500),
-        "scoreFactors": _factor_rows(value.get("scoreFactors")) or fallback["scoreFactors"],
-        "scoreEvidence": _string_list(value.get("scoreEvidence"))[:6] or fallback["scoreEvidence"],
-        "environmentScore": _bounded_int(value.get("environmentScore"), default=int(fallback["environmentScore"]), minimum=0, maximum=100),
-        "environmentSummary": _clean(value.get("environmentSummary"), default=fallback["environmentSummary"], limit=500),
-        "environmentFactors": _string_list(value.get("environmentFactors"))[:6] or fallback["environmentFactors"],
-        "commuteScore": _bounded_int(value.get("commuteScore"), default=int(fallback["commuteScore"]), minimum=0, maximum=100),
-        "commuteSummary": _clean(value.get("commuteSummary"), default=fallback["commuteSummary"], limit=500),
-        "commuteFactors": _string_list(value.get("commuteFactors"))[:6] or fallback["commuteFactors"],
-        "commuteRouteNote": _clean(value.get("commuteRouteNote"), default=fallback["commuteRouteNote"], limit=500),
-        "pros": _string_list(value.get("pros"))[:6] or fallback["pros"],
-        "cons": _string_list(value.get("cons"))[:6] or fallback["cons"],
+        "status": _clean(value.get("status"), default="ready", limit=20),
+        "summary": _clean(value.get("summary"), default="房源分析已生成。", limit=500),
+        "insight": _clean(value.get("insight"), default="", limit=1000),
+        "score": _bounded_int(value.get("score"), default=60, minimum=0, maximum=100),
+        "scoreSummary": _clean(value.get("scoreSummary"), default="", limit=500),
+        "scoreFactors": _factor_rows(value.get("scoreFactors")),
+        "scoreEvidence": _string_list(value.get("scoreEvidence"))[:6],
+        "environmentScore": _bounded_int(value.get("environmentScore"), default=60, minimum=0, maximum=100),
+        "environmentSummary": _clean(value.get("environmentSummary"), default="", limit=500),
+        "environmentFactors": _string_list(value.get("environmentFactors"))[:6],
+        "commuteScore": _bounded_int(value.get("commuteScore"), default=60, minimum=0, maximum=100),
+        "commuteSummary": _clean(value.get("commuteSummary"), default="", limit=500),
+        "commuteFactors": _string_list(value.get("commuteFactors"))[:6],
+        "commuteRouteNote": _clean(value.get("commuteRouteNote"), default="", limit=500),
+        "pros": _string_list(value.get("pros"))[:6],
+        "cons": _string_list(value.get("cons"))[:6],
         "warnings": _string_list(value.get("warnings"))[:8],
     }
-
-
-def _rule_insight(listing: dict[str, Any]) -> dict[str, Any]:
-    """LLM 不可用时的规则评分（公式对齐旧 property_insight_agent 规则模式）。"""
-    title = str(listing.get("title") or listing.get("community") or "当前房源")
-    environment_score = _environment_score(listing)
-    commute_score = _commute_score(listing)
-    value_score = _value_score(listing, environment_score, commute_score)
-    metro = str(listing.get("nearestMetro") or "附近地铁待核验")
-    metro_distance = _optional_int(listing.get("metroDistanceM"))
-
-    pros = [f"{title} 已接入房源详情分析。"]
-    if listing.get("layout"):
-        pros.append(f"户型 {listing.get('layout')}，面积约 {listing.get('areaSqm') or '待补'}㎡。")
-    if metro_distance:
-        pros.append(f"最近轨交 {metro}，约 {metro_distance} 米。")
-    if listing.get("tags"):
-        pros.append("标签：" + "、".join(_string_list(listing.get("tags"))[:3]) + "。")
-
-    cons = _string_list(listing.get("riskTags"))[:4]
-    if not listing.get("sourceUrl"):
-        cons.append("缺少来源链接，签约前需要人工核验。")
-    if not cons:
-        cons.append("价格、图片、可租状态仍需以来源平台为准。")
-
-    commute_minutes = _optional_int(listing.get("commuteMinutes"))
-    return {
-        "status": "partial",
-        "summary": f"{title} 的分析已按规则生成，建议重点核验来源、通勤和合同细节。",
-        "insight": " ".join(pros[:4]),
-        "score": value_score,
-        "scoreSummary": f"综合评分 {value_score} 分：居住环境 {environment_score} 分，通勤效率 {commute_score} 分；租金和面积按采集字段客观折算。",
-        "scoreFactors": [
-            {"label": "居住环境", "value": f"{environment_score} 分，参考配套标签、地铁距离和基础字段。"},
-            {"label": "通勤效率", "value": f"{commute_score} 分，参考地铁距离和通勤分钟数。"},
-            {"label": "租金面积", "value": f"{listing.get('rentPrice') or '租金待补'} 元/月 / {listing.get('areaSqm') or '面积待补'}㎡。"},
-            {"label": "户型", "value": str(listing.get("layout") or "户型待补")},
-        ],
-        "scoreEvidence": [],
-        "environmentScore": environment_score,
-        "environmentSummary": f"环境评分 {environment_score} 分。标签 {len(_string_list(listing.get('tags')))} 个，最近轨交参考为 {metro}。",
-        "environmentFactors": [
-            f"房源标签：{('、'.join(_string_list(listing.get('tags'))[:4])) or '待补'}。",
-            f"面积/户型：{listing.get('areaSqm') or '待补'}㎡ / {listing.get('layout') or '待补'}。",
-        ],
-        "commuteScore": commute_score,
-        "commuteSummary": (
-            f"通勤评分 {commute_score} 分。距地铁约 {metro_distance} 米" + (f"，通勤约 {commute_minutes} 分钟。" if commute_minutes else "。")
-            if metro_distance
-            else f"通勤评分 {commute_score} 分。地铁距离数据待补全。"
-        ),
-        "commuteFactors": [
-            f"最近地铁：{metro}，约 {metro_distance or '待补'} 米。",
-            f"通勤分钟数：{commute_minutes or '待补'}。",
-        ],
-        "commuteRouteNote": "地图展示为直线距离；路线距离和时长以后端地图路线服务为准。",
-        "pros": pros[:5],
-        "cons": cons[:5],
-        "warnings": [],
-    }
-
-
-def _environment_score(listing: dict[str, Any]) -> int:
-    score = 54
-    tags = _string_list(listing.get("tags"))
-    if tags:
-        score += min(18, len(tags) * 3)
-    metro_distance = _optional_int(listing.get("metroDistanceM"))
-    if metro_distance and metro_distance <= 1000:
-        score += 10
-    area = _optional_int(listing.get("areaSqm"))
-    if area and area >= 35:
-        score += 4
-    if listing.get("layout"):
-        score += 4
-    risk_tags = _string_list(listing.get("riskTags"))
-    if risk_tags:
-        score -= min(12, len(risk_tags) * 4)
-    return max(20, min(95, score))
-
-
-def _commute_score(listing: dict[str, Any]) -> int:
-    score = 62
-    duration = _optional_int(listing.get("commuteMinutes"))
-    metro_distance = _optional_int(listing.get("metroDistanceM"))
-    if duration:
-        if duration <= 25:
-            score += 20
-        elif duration <= 45:
-            score += 8
-        elif duration >= 75:
-            score -= 18
-        else:
-            score -= 6
-    if metro_distance:
-        if metro_distance <= 800:
-            score += 10
-        elif metro_distance >= 1800:
-            score -= 8
-    return max(20, min(96, score))
-
-
-def _value_score(listing: dict[str, Any], environment_score: int, commute_score: int) -> int:
-    base = round(environment_score * 0.42 + commute_score * 0.34 + 55 * 0.24)
-    price = _optional_int(listing.get("rentPrice"))
-    area = _optional_int(listing.get("areaSqm"))
-    if price and area:
-        unit_price = price / max(area, 1)
-        if unit_price <= 120:
-            base += 10
-        elif unit_price <= 180:
-            base += 4
-        elif unit_price >= 260:
-            base -= 12
-    elif price:
-        if price <= 4500:
-            base += 5
-        elif price >= 9000:
-            base -= 8
-    if listing.get("layout"):
-        base += 3
-    return max(20, min(96, base))
-
-
-def _factor_rows(value: Any) -> list[dict[str, str]]:
-    rows: list[dict[str, str]] = []
-    if isinstance(value, list):
-        for item in value:
-            if isinstance(item, dict):
-                label = _clean(item.get("label") or item.get("name"), limit=80)
-                text = _clean(item.get("value") or item.get("summary"), limit=180)
-                if label and text:
-                    rows.append({"label": label, "value": text})
-            else:
-                text = _clean(item, limit=180)
-                if text:
-                    rows.append({"label": "评分依据", "value": text})
-    return rows[:6]
 
 
 # ---------------------------------------------------------------------------

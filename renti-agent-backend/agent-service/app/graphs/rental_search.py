@@ -44,7 +44,7 @@ class RentalSearchState(TypedDict, total=False):
     referencePoints: list[dict[str, Any]]
     # 中间产物
     intent: dict[str, Any]
-    mode: str  # llm | rules
+    mode: str  # 当前始终 "llm"
     center: dict[str, Any] | None
     candidates: list[dict[str, Any]]
     recommendations: list[dict[str, Any]]
@@ -66,28 +66,27 @@ def _parse_intent_node(state: RentalSearchState) -> dict[str, Any]:
     city = str(state.get("city") or DEFAULT_CITY)
 
     intent: dict[str, Any] | None = None
-    mode = "rules"
+    mode = "llm"
     anchors = list(state.get("anchors") or [])
-    if llm_configured() and query:
-        try:
-            parsed = invoke_json(
-                [SystemMessage(content=_intent_system_prompt()), HumanMessage(content=_intent_user_prompt(query, city, anchors))],
-                temperature=0.0,
-            )
-            intent = _normalize_intent(parsed, query, city)
-            mode = "llm"
-            trace.append({"tool": "parse_intent", "status": "ok", "summary": f"LLM 已解析结构化需求：地点={intent['locationKeyword'] or '未识别'}，预算={intent['budgetMax']}。"})
-        except Exception as exc:
-            warnings.append("LLM 意图解析失败，已回退规则解析。")
-            trace.append({"tool": "parse_intent", "status": "error", "summary": f"LLM 解析失败：{exc.__class__.__name__}: {str(exc)[:120]}"})
+    if not llm_configured():
+        trace.append({"tool": "parse_intent", "status": "not_configured", "summary": "LLM 未配置，无法解析搜索意图。"})
+        raise RuntimeError("LLM 未配置。请先登录管理后台配置 LLM 接口提供商。")
+    if not query:
+        intent = _normalize_intent({}, "", city)
+        trace.append({"tool": "parse_intent", "status": "ok", "summary": "无查询文本，使用默认参数。"})
+        return {"intent": intent, "mode": mode, "toolTrace": trace, "warnings": warnings}
 
-    if intent is None:
-        rules = tools.parse_requirement(query, city, trace) or {}
-        intent = _normalize_intent(rules, query, city)
-        intent["locationKeyword"] = intent["locationKeyword"] or _local_location_keyword(query)
-        mode = "rules"
-        if not rules:
-            warnings.append("规则解析工具不可用，已按原始文本兜底。")
+    try:
+        parsed = invoke_json(
+            [SystemMessage(content=_intent_system_prompt()), HumanMessage(content=_intent_user_prompt(query, city, anchors))],
+            temperature=0.0,
+        )
+        intent = _normalize_intent(parsed, query, city)
+        trace.append({"tool": "parse_intent", "status": "ok", "summary": f"LLM 已解析结构化需求：地点={intent['locationKeyword'] or '未识别'}，预算={intent['budgetMax']}。"})
+    except Exception as exc:
+        warnings.append("LLM 意图解析失败。")
+        trace.append({"tool": "parse_intent", "status": "error", "summary": f"LLM 解析失败：{exc.__class__.__name__}: {str(exc)[:120]}"})
+        raise
 
     return {"intent": intent, "mode": mode, "toolTrace": trace, "warnings": warnings}
 
@@ -465,7 +464,7 @@ def _summarize_node(state: RentalSearchState) -> dict[str, Any]:
                 summary = text[:300]
                 trace.append({"tool": "summarize", "status": "ok", "summary": "LLM 已生成自然语言总结。"})
         except Exception as exc:
-            trace.append({"tool": "summarize", "status": "error", "summary": f"LLM 总结失败，使用模板文案：{exc.__class__.__name__}"})
+            raise RuntimeError(f"LLM 总结失败：{exc.__class__.__name__}: {str(exc)[:200]}") from exc
     return {"summary": summary, "toolTrace": trace}
 
 
@@ -556,23 +555,6 @@ def _normalize_intent(value: dict[str, Any], query: str, city: str) -> dict[str,
     }
 
 
-def _local_location_keyword(query: str) -> str:
-    """规则模式下的轻量地点提取兜底（parse-requirement 工具不返回地点）。"""
-    import re
-
-    match = re.search(r"(.+?)(?:附近|周边|旁边|边上|周围)", query)
-    if not match:
-        return ""
-    value = match.group(1)
-    for marker in ("我想找", "想找", "帮我找", "帮我在", "找", "在", "靠近", "位于"):
-        index = value.rfind(marker)
-        if index >= 0:
-            value = value[index + len(marker):]
-            break
-    value = re.sub(r"\d{3,6}\s*(?:元/月|元|块)?\s*(?:以内|以下|内)", " ", value)
-    return " ".join(value.split()).strip(" ，,。.;；的")[:80]
-
-
 # ---------------------------------------------------------------------------
 # 图构建与入口
 # ---------------------------------------------------------------------------
@@ -641,8 +623,8 @@ def run_rental_search(payload: dict[str, Any]) -> dict[str, Any]:
     if user_id > 0:
         try:
             initial["anchors"] = tools.saved_places(user_id, initial["toolTrace"])
-        except Exception:
-            initial["anchors"] = []
+        except Exception as exc:
+            raise RuntimeError(f"获取用户常用地点失败：{exc.__class__.__name__}: {str(exc)[:200]}") from exc
     if isinstance(payload.get("referencePoints"), list):
         initial["referencePoints"] = [p for p in payload["referencePoints"] if isinstance(p, dict)][:6]
     final = compiled_graph().invoke(initial)
@@ -652,7 +634,7 @@ def run_rental_search(payload: dict[str, Any]) -> dict[str, Any]:
     recommendations = list(final.get("recommendations") or [])
     trace = list(final.get("toolTrace") or [])
     warnings = list(final.get("warnings") or [])
-    mode = str(final.get("mode") or "rules")
+    mode = str(final.get("mode") or "llm")
 
     if route == "retrieval_failed":
         return {

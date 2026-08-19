@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import queue
 import re
 import threading
@@ -37,6 +38,8 @@ from typing_extensions import TypedDict
 from app import search, tools
 from app.config import settings
 from app.llm import chat_model_candidates, extract_json_object, get_chat_model, llm_configured, message_text
+
+logger = logging.getLogger(__name__)
 
 AGENT_NAME = "PropertyChatAgent"
 AGENT_VERSION = "property-chat-v3-langgraph"
@@ -84,8 +87,8 @@ def _get_checkpointer() -> tuple[Any, str]:
             saver = PostgresSaver(conn)
             saver.setup()
             _checkpointer, _checkpointer_kind = saver, "postgres"
-        except Exception:
-            _checkpointer, _checkpointer_kind = MemorySaver(), "memory"
+        except Exception as exc:
+            raise RuntimeError(f"PostgresSaver 初始化失败，对话记忆不可用：{exc.__class__.__name__}: {str(exc)[:200]}") from exc
     return _checkpointer, _checkpointer_kind
 
 
@@ -348,9 +351,8 @@ def _summarize(previous: str, old_messages: list[BaseMessage]) -> str:
             ]
         )
         return message_text(response).strip()[:800] or previous
-    except Exception:
-        merged = (previous + " " + " / ".join(lines))[:800]
-        return merged
+    except Exception as exc:
+        raise RuntimeError(f"LLM 对话摘要生成失败：{exc.__class__.__name__}: {str(exc)[:200]}") from exc
 
 
 def _system_prompt(state: ChatState) -> str:
@@ -446,10 +448,9 @@ async def run_property_chat_stream(payload: dict[str, Any]):
     if not listing and listing_id:
         listing = tools.listing_detail(listing_id, trace, user_id) or {}
     if not llm_configured():
-        trace.append({"tool": "property_chat_agent", "status": "not_configured", "summary": "DeepSeek 未配置，使用本地回答。"})
-        fallback = _fallback_chat_answer(question, listing, trace)
-        yield json.dumps({"type": "content", "delta": fallback.get("content", ""), "done": True}, ensure_ascii=False) + "\n"
-        yield json.dumps({"type": "final", **fallback}, ensure_ascii=False) + "\n"
+        trace.append({"tool": "property_chat_agent", "status": "not_configured", "summary": "LLM 未配置，无法生成回答。"})
+        yield json.dumps({"type": "error", "code": "llm_not_configured",
+                          "summary": "LLM 未配置。请先登录管理后台配置 LLM 接口提供商。"}, ensure_ascii=False) + "\n"
         return
 
     graph = _get_graph()
@@ -460,8 +461,8 @@ async def run_property_chat_stream(payload: dict[str, Any]):
     try:
         snapshot = graph.get_state(config)
         has_memory = bool((snapshot.values or {}).get("messages"))
-    except Exception:
-        has_memory = False
+    except Exception as exc:
+        raise RuntimeError(f"读取对话记忆失败：{exc.__class__.__name__}: {str(exc)[:200]}") from exc
     if not has_memory:
         for item in history[-10:]:
             role = str((item or {}).get("role") or "")
@@ -543,18 +544,17 @@ async def run_property_chat_stream(payload: dict[str, Any]):
                 if delta:
                     yield json.dumps({"type": "content", "delta": delta}, ensure_ascii=False) + "\n"
     except Exception as exc:
-        trace.append({"tool": "property_chat_agent", "status": "fallback",
-                      "summary": f"LangGraph 问答失败，已用本地回答兜底：{exc.__class__.__name__}: {str(exc)[:120]}"})
-        fallback = _fallback_chat_answer(question, listing, trace)
-        yield json.dumps({"type": "content", "delta": fallback.get("content", ""), "done": True}, ensure_ascii=False) + "\n"
-        yield json.dumps({"type": "final", **fallback}, ensure_ascii=False) + "\n"
+        trace.append({"tool": "property_chat_agent", "status": "error",
+                      "summary": f"LangGraph 问答失败：{exc.__class__.__name__}: {str(exc)[:120]}"})
+        yield json.dumps({"type": "error", "code": "chat_agent_error",
+                          "summary": f"问答处理失败：{str(exc)[:200]}"}, ensure_ascii=False) + "\n"
         return
 
     try:
         result = graph.get_state(config)
         final = (result.values or {}).get("messages") or []
-    except Exception:
-        final = []
+    except Exception as exc:
+        raise RuntimeError(f"读取问答结果失败：{exc.__class__.__name__}: {str(exc)[:200]}") from exc
 
     content = message_text(final[-1]).strip() if final else ""
     answer, citations = content, []
@@ -563,13 +563,12 @@ async def run_property_chat_stream(payload: dict[str, Any]):
         parsed = extract_json_object(content)
         answer = str(parsed.get("answer") or parsed.get("content") or content).strip()
         citations = _citation_rows(parsed.get("citations"))
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.warning("LLM 输出 JSON 解析失败，使用原始文本：%s", exc)
     answer = _strip_markdown(answer)
     if not answer:
-        fallback = _fallback_chat_answer(question, listing, trace)
-        yield json.dumps({"type": "content", "delta": fallback.get("content", ""), "done": True}, ensure_ascii=False) + "\n"
-        yield json.dumps({"type": "final", **fallback}, ensure_ascii=False) + "\n"
+        trace.append({"tool": "property_chat_agent", "status": "error", "summary": "LLM 回答为空。"})
+        yield json.dumps({"type": "error", "code": "empty_answer", "summary": "LLM 返回了空回答，请重试或配置有效的 LLM 接口。"}, ensure_ascii=False) + "\n"
         return
     if not citations:
         citations = _default_citations(listing)
@@ -611,8 +610,8 @@ def run_property_chat(payload: dict[str, Any]) -> dict[str, Any]:
     if not listing and listing_id:
         listing = tools.listing_detail(listing_id, trace, user_id) or {}
     if not llm_configured():
-        trace.append({"tool": "property_chat_agent", "status": "not_configured", "summary": "DeepSeek 未配置，使用本地回答。"})
-        return _fallback_chat_answer(question, listing, trace)
+        trace.append({"tool": "property_chat_agent", "status": "not_configured", "summary": "LLM 未配置，无法生成回答。"})
+        return {"ok": False, "code": "llm_not_configured", "summary": "LLM 未配置。请先登录管理后台配置 LLM 接口提供商。"}
 
     graph = _get_graph()
     _, checkpointer_kind = _get_checkpointer()
@@ -622,8 +621,8 @@ def run_property_chat(payload: dict[str, Any]) -> dict[str, Any]:
     try:
         snapshot = graph.get_state(config)
         has_memory = bool((snapshot.values or {}).get("messages"))
-    except Exception:
-        has_memory = False
+    except Exception as exc:
+        raise RuntimeError(f"读取对话记忆失败：{exc.__class__.__name__}: {str(exc)[:200]}") from exc
     if not has_memory:
         for item in history[-10:]:
             role = str((item or {}).get("role") or "")
@@ -653,9 +652,9 @@ def run_property_chat(payload: dict[str, Any]) -> dict[str, Any]:
     try:
         result = graph.invoke(state_input, config=config)
     except Exception as exc:
-        trace.append({"tool": "property_chat_agent", "status": "fallback",
-                      "summary": f"LangGraph 问答失败，使用本地回答：{exc.__class__.__name__}: {str(exc)[:120]}"})
-        return _fallback_chat_answer(question, listing, trace)
+        trace.append({"tool": "property_chat_agent", "status": "error",
+                      "summary": f"LangGraph 问答失败：{exc.__class__.__name__}: {str(exc)[:120]}"})
+        return {"ok": False, "code": "chat_agent_error", "summary": f"问答处理失败：{str(exc)[:200]}"}
 
     final = result.get("messages") or []
     content = message_text(final[-1]).strip() if final else ""
@@ -665,12 +664,12 @@ def run_property_chat(payload: dict[str, Any]) -> dict[str, Any]:
         parsed = extract_json_object(content)
         answer = str(parsed.get("answer") or parsed.get("content") or content).strip()
         citations = _citation_rows(parsed.get("citations"))
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.warning("LLM 输出 JSON 解析失败，使用原始文本：%s", exc)
     answer = _strip_markdown(answer)
     if not answer:
-        trace.append({"tool": "property_chat_agent", "status": "fallback", "summary": "LLM 回答为空，使用本地回答。"})
-        return _fallback_chat_answer(question, listing, trace)
+        trace.append({"tool": "property_chat_agent", "status": "error", "summary": "LLM 回答为空。"})
+        return {"ok": False, "code": "empty_answer", "summary": "LLM 返回了空回答，请重试或配置有效的 LLM 接口。"}
     if not citations:
         citations = _default_citations(listing)
     render = _normalize_chat_render(parsed, answer, citations)
@@ -684,7 +683,7 @@ def run_property_chat(payload: dict[str, Any]) -> dict[str, Any]:
 
 
 # ---------------------------------------------------------------------------
-# 降级与输出规整
+# 输出规整
 # ---------------------------------------------------------------------------
 
 
@@ -695,7 +694,7 @@ def _clean_stream_delta(text: str) -> str:
         parsed = extract_json_object(value)
         value = str(parsed.get("answer") or parsed.get("content") or value).strip()
     except Exception:
-        pass
+        pass  # 非 JSON 格式的流式文本，直接使用原始增量
     return _strip_markdown(value)
 
 
@@ -705,32 +704,6 @@ def _strip_markdown(text: str) -> str:
     value = re.sub(r"\*\*([^*]+)\*\*", lambda m: m.group(1), value)
     value = re.sub(r"(?<!\*)\*([^*\n]+)\*(?!\*)", lambda m: m.group(1), value)
     return value.replace("`", "").strip()
-
-
-def _fallback_chat_answer(question: str, listing: dict[str, Any], trace: list[dict[str, str]]) -> dict[str, Any]:
-    normalized = question.lower()
-    title = str(listing.get("title") or listing.get("community") or "当前房源")
-    price = listing.get("rentPrice") or "价格待补充"
-    metro = str(listing.get("nearestMetro") or "待补全")
-    metro_distance = listing.get("metroDistanceM")
-
-    if re.search(r"通勤|距离|地铁|交通|commute|metro", normalized):
-        answer = (
-            f"{title} 最近轨交为 {metro}" + (f"，约 {metro_distance} 米。" if metro_distance else "，距离数据待补全。")
-            + "路线距离和时长以后端地图路线服务为准。"
-        )
-    elif re.search(r"价格|租金|预算|贵|便宜|price|rent", normalized):
-        answer = f"当前记录中的租金为 {price} 元/月，来源 {listing.get('source') or '采集数据'}，建议核验最新价格、押金和付款周期。"
-    elif re.search(r"风险|缺点|注意|坑|合同|押金|吵|噪|risk", normalized):
-        risks = [str(x) for x in (listing.get("riskTags") or []) if str(x)]
-        answer = f"需要重点关注：{'；'.join(risks[:5]) if risks else '来源真实性、可租状态、押金付款周期、图片是否实拍'}。请以来源平台和线下看房为准。"
-    else:
-        answer = (
-            f"基于当前房源信息，建议先核验：租金 {price} 是否仍有效、户型 {listing.get('layout') or '待补'} 是否符合需求、"
-            "来源链接和可租状态是否真实。你也可以继续问我通勤、价格或风险。"
-        )
-    trace.insert(0, {"tool": "property_chat_agent", "status": "local_fallback", "summary": "使用本地规则基于房源上下文回答。"})
-    return {"ok": True, "content": answer, "citations": _default_citations(listing), "toolTrace": trace}
 
 
 def _default_citations(listing: dict[str, Any]) -> list[dict[str, str]]:

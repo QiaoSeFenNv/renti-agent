@@ -90,8 +90,9 @@ def enrich(payload: dict[str, Any]) -> dict[str, Any]:
             if isinstance(parsed, dict) and parsed.get("summary"):
                 summary = str(parsed["summary"])
                 enriched["_warnings"] = [str(w) for w in (parsed.get("warnings") or [])][:3]
-        except Exception as exc:  # LLM 整理失败不阻塞补全
-            logger.warning("导入补全 LLM 整理失败（回落工具结果）：%s", exc)
+        except Exception as exc:
+            logger.warning("导入补全 LLM 整理失败：%s", exc)
+            raise RuntimeError(f"LLM 导入补全整理失败：{exc.__class__.__name__}: {str(exc)[:200]}") from exc
 
     body: dict[str, Any] = {"ok": True, "enriched": enriched, "trace": trace, "summary": summary}
     return body
