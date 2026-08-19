@@ -1,1 +1,0 @@
-SELECT count(DISTINCT city) FROM listings WHERE city IN ('成都','广州');

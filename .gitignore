@@ -66,3 +66,8 @@ renti-agent-front/review.js
 
 # 空文件，防止误提交
 save_import.json
+
+# 外部文档与测试脚本（仅运行代码，不上库）
+renti-agent-backend/docs/
+renti-agent-backend/scripts/
+renti-agent-backend/agent-service/tmp_test_*
