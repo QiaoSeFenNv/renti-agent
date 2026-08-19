@@ -119,16 +119,11 @@ public class IntegrationSettingsService {
         }
     }
 
-    /** RAG（Jina/Qdrant/检索策略）配置 */
+    /** RAG（嵌入池/Qdrant/检索策略）配置 */
     public record RagSettings(
             String qdrantUrl, String qdrantApiKey, String qdrantCollection,
-            String jinaUrl, String jinaApiKey, String jinaModel,
-            String embeddingProvider, int localEmbeddingDimensions,
-            String embeddingBaseUrl, String embeddingModel, String embeddingApiKey,
             int candidatePoolMultiplier, boolean mqeEnabled, int mqeQueryCount, boolean hydeEnabled,
             boolean llmRerankEnabled, int llmRerankTopN, String queryExpansionProvider,
-            String rerankUrl, String rerankApiKey, String rerankModel,
-            String embeddingChainOrder,
             List<?> embeddingProviders, List<?> rerankProviders,
             String proxyUrl, double timeoutSeconds) {
     }
@@ -352,14 +347,6 @@ public class IntegrationSettingsService {
                 str(section, "qdrantUrl", ""),
                 str(section, "qdrantApiKey", ""),
                 str(section, "qdrantCollection", "renti_listings_v2"),
-                str(section, "jinaUrl", "https://api.jina.ai/v1/embeddings"),
-                str(section, "jinaApiKey", ""),
-                str(section, "jinaModel", "jina-embeddings-v3"),
-                str(section, "embeddingProvider", "auto"),
-                (int) num(section, "localEmbeddingDimensions", 384),
-                str(section, "embeddingBaseUrl", ""),
-                str(section, "embeddingModel", ""),
-                str(section, "embeddingApiKey", ""),
                 (int) num(section, "candidatePoolMultiplier", 4),
                 bool(section, "mqeEnabled", false),
                 (int) num(section, "mqeQueryCount", 3),
@@ -367,10 +354,6 @@ public class IntegrationSettingsService {
                 bool(section, "llmRerankEnabled", false),
                 (int) num(section, "llmRerankTopN", 12),
                 str(section, "queryExpansionProvider", "llm"),
-                str(section, "rerankUrl", ""),
-                str(section, "rerankApiKey", ""),
-                str(section, "rerankModel", "jina-reranker-m0"),
-                str(section, "embeddingChainOrder", "jina,openai"),
                 list(section, "embeddingProviders"),
                 list(section, "rerankProviders"),
                 str(section, "proxyUrl", ""),

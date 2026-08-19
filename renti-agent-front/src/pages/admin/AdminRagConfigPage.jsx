@@ -1,6 +1,5 @@
 import { useState } from 'react'
 
-import Badge from '../../components/ui/Badge.jsx'
 import Button from '../../components/ui/Button.jsx'
 import { Card, CardBody, CardHeader } from '../../components/ui/Card.jsx'
 import { SelectField, TextField } from '../../components/ui/Input.jsx'
@@ -11,16 +10,10 @@ import { useAsyncData, useFlash } from '../../features/admin/hooks.js'
 import { read } from '../../features/admin/utils.js'
 import { adminService } from '../../services/adminService.js'
 
-const SECRET_FIELDS = [
-  { key: 'jinaApiKey', clearKey: 'clearJinaApiKey', configuredKey: 'jinaApiKeyConfigured', label: 'Jina API Key' },
-  { key: 'embeddingApiKey', clearKey: 'clearEmbeddingApiKey', configuredKey: 'embeddingApiKeyConfigured', label: '通用嵌入 API Key' },
-  { key: 'deepseekApiKey', clearKey: 'clearDeepseekApiKey', configuredKey: 'deepseekApiKeyConfigured', label: 'DeepSeek API Key' },
-  { key: 'rerankApiKey', clearKey: 'clearRerankApiKey', configuredKey: 'rerankApiKeyConfigured', label: '重排序 API Key' },
-]
-
 /**
- * RAG 配置：向量化工具（嵌入 Provider + 各服务密钥）+ 检索策略 + 重排序。
+ * RAG 配置：向量化工具（嵌入池）+ 检索策略 + 重排序。
  * Qdrant 连接字段在「向量库」页维护，本页只保留检索侧配置。
+ * 嵌入只认 embeddingProviders 池，不再支持 legacy 平铺字段。
  */
 function AdminRagConfigPage() {
   const { loading, error, data, reload } = useAsyncData(() => adminService.getRagConfig(), [])
@@ -34,14 +27,6 @@ function AdminRagConfigPage() {
   // 首次数据到达后初始化 draft
   if (!loading && !error && data && draft === null) {
     setDraft({
-      embeddingProvider: read(config, 'embeddingProvider', 'auto'),
-      localEmbeddingDimensions: read(config, 'localEmbeddingDimensions', 384),
-      jinaUrl: read(config, 'jinaUrl', 'https://api.jina.ai/v1'),
-      jinaModel: read(config, 'jinaModel', 'jina-embeddings-v3'),
-      embeddingBaseUrl: read(config, 'embeddingBaseUrl', ''),
-      embeddingModel: read(config, 'embeddingModel', ''),
-      deepseekBaseUrl: read(config, 'deepseekBaseUrl', ''),
-      deepseekEmbeddingModel: read(config, 'deepseekEmbeddingModel', ''),
       mqeEnabled: Boolean(read(config, 'mqeEnabled')),
       mqeQueryCount: read(config, 'mqeQueryCount', 3),
       hydeEnabled: Boolean(read(config, 'hydeEnabled')),
@@ -49,19 +34,8 @@ function AdminRagConfigPage() {
       queryExpansionProvider: read(config, 'queryExpansionProvider', 'llm'),
       llmRerankEnabled: Boolean(read(config, 'llmRerankEnabled')),
       llmRerankTopN: read(config, 'llmRerankTopN', 12),
-      rerankUrl: read(config, 'rerankUrl', ''),
-      rerankModel: read(config, 'rerankModel', 'jina-reranker-m0'),
-      embeddingChainOrder: read(config, 'embeddingChainOrder', 'jina,openai'),
       embeddingProviders: read(config, 'embeddingProviders') ?? [],
       rerankProviders: read(config, 'rerankProviders') ?? [],
-      jinaApiKey: read(config, 'jinaApiKey', ''),
-      clearJinaApiKey: false,
-      embeddingApiKey: read(config, 'embeddingApiKey', ''),
-      clearEmbeddingApiKey: false,
-      deepseekApiKey: read(config, 'deepseekApiKey', ''),
-      clearDeepseekApiKey: false,
-      rerankApiKey: read(config, 'rerankApiKey', ''),
-      clearRerankApiKey: false,
     })
   }
 
@@ -91,18 +65,13 @@ function AdminRagConfigPage() {
     try {
       await adminService.updateRagConfig({
         ...payload,
-        localEmbeddingDimensions: Number(draft.localEmbeddingDimensions) || 384,
         mqeQueryCount: Number(draft.mqeQueryCount) || 3,
         candidatePoolMultiplier: Number(draft.candidatePoolMultiplier) || 4,
         llmRerankTopN: Number(draft.llmRerankTopN) || 12,
       })
       showFlash(msg)
-      SECRET_FIELDS.forEach(({ key, clearKey }) => {
-        setField(key, '')
-        setField(clearKey, false)
-      })
       reload()
-      setDraft(null) // 重新从配置初始化，回显已保存的密钥值
+      setDraft(null) // 重新从配置初始化
     } catch (err) {
       setSaveError(err)
     } finally {
@@ -113,15 +82,6 @@ function AdminRagConfigPage() {
   /** 只保存「向量化工具」模块自己的字段 */
   const handleSaveEmbedding = () => doSave({
     embeddingProviders: draft.embeddingProviders,
-    jinaUrl: draft.jinaUrl,
-    jinaModel: draft.jinaModel,
-    jinaApiKey: draft.jinaApiKey,
-    clearJinaApiKey: draft.clearJinaApiKey,
-    embeddingBaseUrl: draft.embeddingBaseUrl,
-    embeddingModel: draft.embeddingModel,
-    embeddingApiKey: draft.embeddingApiKey,
-    clearEmbeddingApiKey: draft.clearEmbeddingApiKey,
-    embeddingChainOrder: draft.embeddingChainOrder,
   }, '向量化配置已保存')
 
   /** 只保存「检索与重排序」模块自己的字段 */
@@ -156,7 +116,7 @@ function AdminRagConfigPage() {
           <Card>
             <CardHeader
               title="向量化工具"
-              description={`链式降级：Jina → OpenAI 兼容 · 当前生效：${read(config, 'effectiveEmbeddingProvider') ?? '—'}`}
+              description={`嵌入渠道池 · 当前生效：${read(config, 'effectiveEmbeddingProvider') ?? '—'}`}
               actions={<Button size="sm" loading={saving} onClick={handleSaveEmbedding}>保存配置</Button>}
             />
             <CardBody className="space-y-5">

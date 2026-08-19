@@ -89,7 +89,7 @@ public class ListingIndexService {
         status.put("embeddingConfigured", ragConfigService.embeddingConfigured(rag));
         status.put("embeddingAvailable", ragConfigService.embeddingAvailable(rag));
         status.put("collection", text(rag.get("qdrantCollection"), qdrantClient.collectionName()));
-        status.put("embeddingProvider", text(rag.get("embeddingProvider"), "auto"));
+        status.put("embeddingProvider", ragConfigService.effectiveEmbeddingProvider(rag));
         status.put("effectiveEmbeddingProvider", ragConfigService.effectiveEmbeddingProvider(rag));
         status.put("collections", List.of());
         status.put("collectionExists", false);

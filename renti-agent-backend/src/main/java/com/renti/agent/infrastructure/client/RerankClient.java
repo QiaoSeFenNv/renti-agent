@@ -26,17 +26,14 @@ public class RerankClient {
     private final IntegrationSettingsService settings;
     private final CurlHelperRelay relay;
 
-    /** 是否已配置重排序服务 */
+    /** 是否已配置重排序服务（仅依赖 rerankProviders 池） */
     public boolean configured() {
         var rag = settings.rag();
-        if (rag.rerankProviders() != null && !rag.rerankProviders().isEmpty()) {
-            return true;
-        }
-        return !rag.rerankUrl().isBlank() && !rag.rerankApiKey().isBlank() && !rag.rerankModel().isBlank();
+        return rag.rerankProviders() != null && !rag.rerankProviders().isEmpty();
     }
 
     /**
-     * 调用重排序接口（可扩展：按 rerankProviders 顺序依次尝试，任一成功即返回）。
+     * 调用重排序接口（按 rerankProviders 顺序依次尝试，任一成功即返回）。
      *
      * @return {results:[{index,relevance_score,document}]} 或空 map（未配置 / 失败）
      */
@@ -48,10 +45,7 @@ public class RerankClient {
         var rag = settings.rag();
         var providers = rag.rerankProviders();
         if (providers == null || providers.isEmpty()) {
-            if (rag.rerankUrl().isBlank() || rag.rerankApiKey().isBlank() || rag.rerankModel().isBlank()) {
-                return Map.of();
-            }
-            return callRerank(rag.rerankUrl(), rag.rerankApiKey(), rag.rerankModel(), query, documents, topN);
+            return Map.of();
         }
         for (var raw : providers) {
             if (!(raw instanceof Map<?, ?>)) {

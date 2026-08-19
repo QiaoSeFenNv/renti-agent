@@ -20,15 +20,12 @@ public class SystemIntegrationsConfigService {
 
     /** 敏感字段：PUT 时空值不覆盖，回显时替换为 xxxConfigured 布尔 */
     private static final Set<String> SECRET_KEYS = Set.of(
-            "qdrantApiKey", "deepseekApiKey", "embeddingApiKey", "jinaApiKey", "apiKey", "secretKey");
+            "qdrantApiKey", "deepseekApiKey", "apiKey", "secretKey");
     private static final List<String> RAG_SECRETS = List.of(
-            "qdrantApiKey", "deepseekApiKey", "embeddingApiKey", "jinaApiKey");
-    private static final Set<String> EMBEDDING_PROVIDERS = Set.of("auto", "local_hash", "deepseek", "openai", "jina");
+            "qdrantApiKey", "deepseekApiKey");
 
     public static final String DEFAULT_QDRANT_COLLECTION = "renti_listings_v2";
     public static final String DEFAULT_DEEPSEEK_BASE_URL = "https://api.deepseek.com";
-    public static final String DEFAULT_JINA_URL = "https://api.jina.ai/v1";
-    public static final String DEFAULT_JINA_MODEL = "jina-embeddings-v3";
 
     private final IntegrationSettingsService integrationSettingsService;
 
@@ -111,17 +108,8 @@ public class SystemIntegrationsConfigService {
         ragOut.put("qdrantApiKey", text(rag.get("qdrantApiKey"), ""));
         ragOut.put("qdrantCollection", text(rag.get("qdrantCollection"), DEFAULT_QDRANT_COLLECTION));
         ragOut.put("proxyUrl", text(rag.get("proxyUrl"), ""));
-        ragOut.put("embeddingProvider", choice(rag.get("embeddingProvider"), EMBEDDING_PROVIDERS, "auto"));
         ragOut.put("deepseekBaseUrl", text(rag.get("deepseekBaseUrl"), DEFAULT_DEEPSEEK_BASE_URL));
-        ragOut.put("deepseekEmbeddingModel", text(rag.get("deepseekEmbeddingModel"), ""));
         ragOut.put("deepseekApiKey", text(rag.get("deepseekApiKey"), ""));
-        ragOut.put("embeddingBaseUrl", text(rag.get("embeddingBaseUrl"), ""));
-        ragOut.put("embeddingModel", text(rag.get("embeddingModel"), ""));
-        ragOut.put("embeddingApiKey", text(rag.get("embeddingApiKey"), ""));
-        ragOut.put("jinaUrl", text(rag.get("jinaUrl"), DEFAULT_JINA_URL));
-        ragOut.put("jinaModel", text(rag.get("jinaModel"), DEFAULT_JINA_MODEL));
-        ragOut.put("jinaApiKey", text(rag.get("jinaApiKey"), ""));
-        ragOut.put("localEmbeddingDimensions", boundedInt(rag.get("localEmbeddingDimensions"), 384, 32, 4096));
         ragOut.put("mqeEnabled", bool(rag.get("mqeEnabled"), false));
         ragOut.put("mqeQueryCount", boundedInt(rag.get("mqeQueryCount"), 3, 1, 8));
         ragOut.put("hydeEnabled", bool(rag.get("hydeEnabled"), false));
@@ -129,10 +117,6 @@ public class SystemIntegrationsConfigService {
         ragOut.put("queryExpansionProvider", choice(rag.get("queryExpansionProvider"), Set.of("llm"), "llm"));
         ragOut.put("llmRerankEnabled", bool(rag.get("llmRerankEnabled"), false));
         ragOut.put("llmRerankTopN", boundedInt(rag.get("llmRerankTopN"), 12, 3, 30));
-        ragOut.put("rerankUrl", text(rag.get("rerankUrl"), ""));
-        ragOut.put("rerankApiKey", text(rag.get("rerankApiKey"), ""));
-        ragOut.put("rerankModel", text(rag.get("rerankModel"), "jina-reranker-m0"));
-        ragOut.put("embeddingChainOrder", text(rag.get("embeddingChainOrder"), "jina,openai"));
         if (rag.get("embeddingProviders") instanceof List<?> eps) ragOut.put("embeddingProviders", eps);
         if (rag.get("rerankProviders") instanceof List<?> rps) ragOut.put("rerankProviders", rps);
         ragOut.put("timeoutSeconds", boundedDouble(rag.get("timeoutSeconds"), 15.0, 1.0, 120.0));

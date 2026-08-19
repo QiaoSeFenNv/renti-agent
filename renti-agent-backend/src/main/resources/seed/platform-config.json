@@ -19,14 +19,10 @@
       "deepseekTimeoutSeconds": 30.0
     },
     "rag": {
-      "embeddingProvider": "auto",
-      "jinaUrl": "https://api.jina.ai/v1/embeddings",
-      "jinaApiKey": "",
-      "jinaModel": "jina-embeddings-v3",
       "qdrantUrl": "",
       "qdrantApiKey": "",
       "qdrantCollection": "renti_listings_v2_jina",
-      "localEmbeddingDimensions": 384,
+      "embeddingProviders": [],
       "candidatePoolMultiplier": 4,
       "mqeEnabled": false,
       "mqeQueryCount": 3,

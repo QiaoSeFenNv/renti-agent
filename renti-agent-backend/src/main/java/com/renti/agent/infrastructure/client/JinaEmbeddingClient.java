@@ -1,13 +1,9 @@
 package com.renti.agent.infrastructure.client;
 
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.regex.Pattern;
 
 import com.renti.agent.modules.platform.application.IntegrationSettingsService;
 import lombok.RequiredArgsConstructor;
@@ -16,18 +12,15 @@ import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
 
 /**
- * Jina embedding 客户端（OpenAI 兼容 /embeddings 协议 + Jina task 参数）。
+ * 嵌入客户端（OpenAI 兼容 /embeddings 协议 + Jina task 参数）。
  *
- * <p>embeddingProvider=local_hash、Jina 未配置或远程调用失败时，降级到
- * 与旧 embeddings.py LocalHashEmbeddingClient 完全一致的本地 hash 向量。</p>
+ * <p>按 embeddingProviders 列表顺序依次尝试，任一成功即返回。列表为空时抛错提示未配置。
+ * 全部远程渠道失败时也抛错。</p>
  */
 @Slf4j
 @Component
 @RequiredArgsConstructor
 public class JinaEmbeddingClient {
-
-    private static final Pattern ASCII_TOKEN = Pattern.compile("[a-z0-9_]+");
-    private static final Pattern CJK_TOKEN = Pattern.compile("[\\u4e00-\\u9fff]{1,4}");
 
     private final HttpClientFactory httpClientFactory;
     private final IntegrationSettingsService settings;
@@ -53,8 +46,7 @@ public class JinaEmbeddingClient {
         if (!config.enabled() || !config.upstreamCache()) {
             return embedSingle(text, "retrieval.query");
         }
-        var rag = settings.rag();
-        var model = rag.jinaModel().isBlank() ? rag.embeddingModel() : rag.jinaModel();
+        var model = firstEmbeddingModel(settings.rag().embeddingProviders());
         var cacheKey = "emb:" + model + ":"
                 + com.renti.agent.infrastructure.redis.RedisCacheService.digest(text);
         var hit = redisCache.get(cacheKey, VECTOR_TYPE);
@@ -81,9 +73,8 @@ public class JinaEmbeddingClient {
     /**
      * 严格批量嵌入（全量重建专用）：按 embeddingProviders 列表顺序尝试，任一成功即返回。
      *
-     * <p>与 {@link #embedMany} 同一条路径——列表里第一个可用的 openai 兼容链（如 router.tumuer.me）
-     * 直接生效，不再硬编码 jina-first。列表为空时回落旧字段按 embeddingChainOrder 依次尝试。
-     * 全部失败抛错。</p>
+     * <p>与 {@link #embedMany} 同一条路径——列表里第一个可用的 openai 兼容链直接生效。
+     * 列表为空时直接抛错。全部失败抛错。</p>
      */
     public List<List<Double>> embedDocumentsStrict(List<String> texts) {
         return embedMany(new ArrayList<>(texts), "retrieval.passage");
@@ -108,25 +99,7 @@ public class JinaEmbeddingClient {
         var rag = settings.rag();
         var providers = rag.embeddingProviders();
         if (providers == null || providers.isEmpty()) {
-            // 兼容旧字段：jina / openai 按 embeddingChainOrder 依次尝试
-            var jinaConfigured = !rag.jinaApiKey().isBlank() && !rag.jinaUrl().isBlank() && !rag.jinaModel().isBlank();
-            var oaiConfigured = !rag.embeddingApiKey().isBlank() && !rag.embeddingBaseUrl().isBlank() && !rag.embeddingModel().isBlank();
-            Exception legacy = null;
-            for (var provider : chainOrder(rag.embeddingChainOrder())) {
-                try {
-                    if ("jina".equals(provider) && jinaConfigured) {
-                        return remoteEmbedding(clean, task, rag.jinaUrl(), rag.jinaApiKey(), rag.jinaModel(), true);
-                    }
-                    if ("openai".equals(provider) && oaiConfigured) {
-                        return remoteEmbedding(clean, task, rag.embeddingBaseUrl(), rag.embeddingApiKey(), rag.embeddingModel(), false);
-                    }
-                } catch (Exception exception) {
-                    legacy = exception;
-                    log.warn("{} embedding failed: {}", provider, exception.getMessage());
-                }
-            }
-            throw new IllegalStateException("嵌入失败：所有向量化渠道均不可用。"
-                    + (legacy == null ? "" : "：" + legacy.getMessage()));
+            throw new IllegalStateException("嵌入失败：未配置 embeddingProviders。请在「接口提供商 → 嵌入」页添加至少一个渠道。");
         }
         // 可扩展列表：按顺序依次尝试，任一成功即返回
         Exception last = null;
@@ -153,20 +126,15 @@ public class JinaEmbeddingClient {
                 + (last == null ? "" : "：" + last.getMessage()));
     }
 
-    /** 解析链式顺序，保证 jina / openai 都出现且不重复 */
-    private static List<String> chainOrder(String order) {
-        var result = new ArrayList<String>();
-        if (order != null) {
-            for (var part : order.split(",")) {
-                var p = part.strip().toLowerCase();
-                if (!p.isEmpty() && !result.contains(p)) {
-                    result.add(p);
-                }
+    /** 池中第一个渠道的模型名（embedQuery 缓存 key 用；未配置时返回 unknown，缓存自然失配） */
+    private static String firstEmbeddingModel(List<?> providers) {
+        if (providers != null && !providers.isEmpty()) {
+            var first = providers.get(0);
+            if (first instanceof Map<?, ?> m && m.get("model") instanceof String s && !s.isBlank()) {
+                return s;
             }
         }
-        if (!result.contains("jina")) result.add("jina");
-        if (!result.contains("openai")) result.add("openai");
-        return result;
+        return "unknown";
     }
 
     @SuppressWarnings("unchecked")
@@ -218,74 +186,6 @@ public class JinaEmbeddingClient {
             result.add(vec);
         }
         return result;
-    }
-
-    /**
-     * 本地 hash 向量：精确移植旧 embeddings.py LocalHashEmbeddingClient。
-     * 分词 = ASCII 词 + 中文 1-4 字连续段 + 中文 bigram；每 token 取 sha256，
-     * 前 4 字节大端取模定位维度，第 5 字节奇偶定符号；最后 L2 归一化并保留 8 位小数。
-     */
-    public static List<Double> localHashEmbedding(String text, int dimensions) {
-        int dims = Math.max(32, Math.min(dimensions <= 0 ? 384 : dimensions, 4096));
-        var tokens = tokens(text);
-        if (tokens.isEmpty()) {
-            throw new IllegalArgumentException("embedding text is empty");
-        }
-        var vector = new double[dims];
-        for (var token : tokens) {
-            byte[] digest = sha256(token);
-            long index = ((long) (digest[0] & 0xFF) << 24
-                    | (long) (digest[1] & 0xFF) << 16
-                    | (long) (digest[2] & 0xFF) << 8
-                    | (digest[3] & 0xFF)) % dims;
-            double sign = (digest[4] & 0xFF) % 2 == 0 ? 1.0 : -1.0;
-            vector[(int) index] += sign;
-        }
-        double sum = 0.0;
-        for (var value : vector) {
-            sum += value * value;
-        }
-        double norm = Math.sqrt(sum);
-        if (norm == 0.0) {
-            norm = 1.0;
-        }
-        var result = new ArrayList<Double>(dims);
-        for (var value : vector) {
-            result.add(Math.round(value / norm * 1e8) / 1e8);
-        }
-        return result;
-    }
-
-    /** 对齐旧 _tokens：ascii 词 + 中文 1-4 字段 + 中文字符 bigram */
-    static List<String> tokens(String text) {
-        var clean = (text == null ? "" : text).toLowerCase();
-        var result = new ArrayList<String>();
-        var asciiMatcher = ASCII_TOKEN.matcher(clean);
-        while (asciiMatcher.find()) {
-            result.add(asciiMatcher.group());
-        }
-        var cjkMatcher = CJK_TOKEN.matcher(clean);
-        while (cjkMatcher.find()) {
-            result.add(cjkMatcher.group());
-        }
-        var chars = new ArrayList<Character>();
-        for (var item : clean.toCharArray()) {
-            if (item >= '一' && item <= '鿿') {
-                chars.add(item);
-            }
-        }
-        for (int index = 0; index < chars.size() - 1; index++) {
-            result.add("" + chars.get(index) + chars.get(index + 1));
-        }
-        return result;
-    }
-
-    private static byte[] sha256(String value) {
-        try {
-            return MessageDigest.getInstance("SHA-256").digest(value.getBytes(StandardCharsets.UTF_8));
-        } catch (NoSuchAlgorithmException exception) {
-            throw new IllegalStateException("SHA-256 unavailable", exception);
-        }
     }
 
     /** 对齐旧 _embeddings_url：base 已含 /v1 则追加 /embeddings，否则追加 /v1/embeddings（兼容 router.tumuer.me 这类 OpenAI 兼容网关） */
