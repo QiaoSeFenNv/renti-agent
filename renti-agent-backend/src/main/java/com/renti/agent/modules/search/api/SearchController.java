@@ -115,7 +115,7 @@ public class SearchController {
         return result;
     }
 
-    /** 通勤路线查询：mode ∈ driving / transit，返回路径坐标 + 距离 + 时长 */
+    /** 通勤路线查询：mode ∈ driving / transit / both，返回路径坐标 + 距离 + 时长 */
     @PostMapping("/api/search/commute")
     public Map<String, Object> commute(
             @CurrentUser UserPrincipal user,
@@ -143,8 +143,8 @@ public class SearchController {
                 body.put("transitUnavailable", firstNonEmpty(transit.message(), transit.status()));
             }
         }
-        // driving / both：驾车路线
-        if ("driving".equals(mode) || ("transit".equals(mode) && body.get("transit") == null)) {
+        // driving / both：驾车路线（both 总是同时返回驾车；transit 仅在公交缺失时回退驾车）
+        if ("driving".equals(mode) || "both".equals(mode) || ("transit".equals(mode) && body.get("transit") == null)) {
             var driving = mapProvider.distance(originLon, originLat, destLon, destLat, "1");
             if (driving.isSuccess()) {
                 body.put("driving", driving.dataMap());

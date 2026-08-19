@@ -214,7 +214,7 @@ function CityWorkspacePage() {
     }
   }, [mapReady, engineRef, anchors])
 
-  /** 选中房源 → 从每个锚点画公交真实路线（虚线） */
+  /** 选中房源 → 从每个锚点画公交（虚线）+ 自驾（实线）两条真实路线 */
   useEffect(() => {
     const engine = engineRef.current
     if (!mapReady || !engine) return undefined
@@ -239,7 +239,7 @@ function CityWorkspacePage() {
 
     // 本轮 effect 的取消标志：cleanup 置 true 后，迟到的异步响应直接丢弃，
     // 不再向地图画线、不向 ref 写入——避免 StrictMode 双调用或快速切换房源时
-    // 上一轮 commute 响应回来后画出幽灵线，与新一轮路线重叠成「虚线+实线」
+    // 上一轮 commute 响应回来后画出幽灵线，与新一轮一虚一实两条线重叠成三条
     let cancelled = false
 
     const makeLabel = (route, prefix = '') => {
@@ -251,7 +251,7 @@ function CityWorkspacePage() {
       return `${prefix}${parts.filter(Boolean).join(' · ')}`
     }
 
-    /** 为某个锚点请求公交路线 */
+    /** 为某个锚点请求公交 + 自驾两条路线 */
     const fetchRoute = (place, color) => {
       const anchorLng = Number(place.longitude)
       const anchorLat = Number(place.latitude)
@@ -276,7 +276,7 @@ function CityWorkspacePage() {
           destinationLongitude: listingLng,
           destinationLatitude: listingLat,
           city: currentCity,
-          mode: 'transit',
+          mode: 'both',
         })
         .then((data) => {
           // effect 已被清理（StrictMode 重挂载 / 切换房源）→ 丢弃迟到的响应，
@@ -287,7 +287,30 @@ function CityWorkspacePage() {
           const driving = data?.driving
           const dPath = driving?.path
 
-          // 公交虚线：清晰可见，黑色底标签白字
+          // 自驾实线：更深更粗，最醒目（先画，作为公交虚线的底）
+          if (data?.ok && dPath && dPath.length > 1) {
+            connectLinesRef.current.push(engine.addPolyline({
+              path: dPath,
+              color,
+              weight: 5,
+              opacity: 1,
+              dashed: false,
+            }))
+            const dMid = dPath[Math.floor(dPath.length * 0.72)]
+            if (dMid) {
+              const label = makeLabel(driving, '自驾 ')
+              if (label) {
+                connectLinesRef.current.push(engine.addMarker({
+                  lnglat: dMid,
+                  anchor: 'bottom',
+                  zIndex: 240,
+                  html: `<span class="whitespace-nowrap rounded-full px-2.5 py-1 text-[12px] font-bold text-white ring-2 shadow-lg" style="background:${color}">${label}</span>`,
+                }))
+              }
+            }
+          }
+
+          // 公交虚线：浅一点但保持可见，标签偏锚点侧
           if (data?.ok && tPath && tPath.length > 1) {
             connectLinesRef.current.push(engine.addPolyline({
               path: tPath,
@@ -296,7 +319,7 @@ function CityWorkspacePage() {
               opacity: 0.9,
               dashed: true,
             }))
-            const tMid = tPath[Math.floor(tPath.length / 2)]
+            const tMid = tPath[Math.floor(tPath.length * 0.28)]
             if (tMid) {
               const label = makeLabel(transit, '公交 ')
               if (label) {
@@ -308,33 +331,12 @@ function CityWorkspacePage() {
                 }))
               }
             }
-            // 替换占位直线
-            placeholder.remove()
-            const idx = connectLinesRef.current.indexOf(placeholder)
-            if (idx >= 0) connectLinesRef.current.splice(idx, 1)
-          } else if (data?.ok && dPath && dPath.length > 1) {
-            // 后端在公交查询失败时会回退为驾车路径：把它同样画成虚线，
-            // 避免占位直线一直留着、与驾车回退路径叠加出两条线
-            connectLinesRef.current.push(engine.addPolyline({
-              path: dPath,
-              color,
-              weight: 4,
-              opacity: 0.9,
-              dashed: true,
-            }))
-            const dMid = dPath[Math.floor(dPath.length / 2)]
-            if (dMid) {
-              const label = makeLabel(driving, '驾车 ')
-              if (label) {
-                connectLinesRef.current.push(engine.addMarker({
-                  lnglat: dMid,
-                  anchor: 'bottom',
-                  zIndex: 240,
-                  html: `<span class="whitespace-nowrap rounded-full px-2.5 py-1 text-[12px] font-bold ring-2 shadow-lg backdrop-blur" style="background:#111827;color:#fff">${label}</span>`,
-                }))
-              }
-            }
-            // 替换占位直线
+          }
+
+          // 至少画出一条真实路线即替换占位直线
+          const hasTransit = data?.ok && tPath && tPath.length > 1
+          const hasDriving = data?.ok && dPath && dPath.length > 1
+          if (hasTransit || hasDriving) {
             placeholder.remove()
             const idx = connectLinesRef.current.indexOf(placeholder)
             if (idx >= 0) connectLinesRef.current.splice(idx, 1)
