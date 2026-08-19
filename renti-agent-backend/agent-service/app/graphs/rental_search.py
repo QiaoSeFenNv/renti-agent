@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import math
+import time
 
 from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache
@@ -48,7 +49,7 @@ class RentalSearchState(TypedDict, total=False):
     center: dict[str, Any] | None
     candidates: list[dict[str, Any]]
     recommendations: list[dict[str, Any]]
-    toolTrace: list[dict[str, str]]
+    toolTrace: list[dict[str, Any]]
     warnings: list[str]
     summary: str
     route: str  # ok | needs_clarification | retrieval_failed
@@ -76,22 +77,24 @@ def _parse_intent_node(state: RentalSearchState) -> dict[str, Any]:
         trace.append({"tool": "parse_intent", "status": "ok", "summary": "无查询文本，使用默认参数。"})
         return {"intent": intent, "mode": mode, "toolTrace": trace, "warnings": warnings}
 
+    _start = time.perf_counter()
     try:
         parsed = invoke_json(
             [SystemMessage(content=_intent_system_prompt()), HumanMessage(content=_intent_user_prompt(query, city, anchors))],
             temperature=0.0,
         )
         intent = _normalize_intent(parsed, query, city)
-        trace.append({"tool": "parse_intent", "status": "ok", "summary": f"LLM 已解析结构化需求：地点={intent['locationKeyword'] or '未识别'}，预算={intent['budgetMax']}。"})
+        trace.append({"tool": "parse_intent", "status": "ok", "summary": f"LLM 已解析结构化需求：地点={intent['locationKeyword'] or '未识别'}，预算={intent['budgetMax']}。", "durationMs": round((time.perf_counter() - _start) * 1000)})
     except Exception as exc:
         warnings.append("LLM 意图解析失败。")
-        trace.append({"tool": "parse_intent", "status": "error", "summary": f"LLM 解析失败：{exc.__class__.__name__}: {str(exc)[:120]}"})
+        trace.append({"tool": "parse_intent", "status": "error", "summary": f"LLM 解析失败：{exc.__class__.__name__}: {str(exc)[:120]}", "durationMs": round((time.perf_counter() - _start) * 1000)})
         raise
 
     return {"intent": intent, "mode": mode, "toolTrace": trace, "warnings": warnings}
 
 
 def _resolve_center_node(state: RentalSearchState) -> dict[str, Any]:
+    _start = time.perf_counter()
     trace = list(state.get("toolTrace") or [])
     warnings = list(state.get("warnings") or [])
     intent = dict(state.get("intent") or {})
@@ -107,7 +110,7 @@ def _resolve_center_node(state: RentalSearchState) -> dict[str, Any]:
             "coordinateSystem": "GCJ02",
             "source": "request",
         }
-        trace.append({"tool": "resolve_center", "status": "ok", "summary": f"使用请求携带的中心点：{center['label']}。"})
+        trace.append({"tool": "resolve_center", "status": "ok", "summary": f"使用请求携带的中心点：{center['label']}。", "durationMs": round((time.perf_counter() - _start) * 1000)})
         return {"center": center, "route": "ok", "toolTrace": trace, "warnings": warnings}
 
     keyword = str(intent.get("locationKeyword") or "")
@@ -127,7 +130,7 @@ def _resolve_center_node(state: RentalSearchState) -> dict[str, Any]:
                     }
                 except (TypeError, ValueError):
                     break
-                trace.append({"tool": "resolve_center", "status": "ok", "summary": f"命中用户常用地点“{label}”，直接使用其坐标。"})
+                trace.append({"tool": "resolve_center", "status": "ok", "summary": f"命中用户常用地点“{label}”，直接使用其坐标。", "durationMs": round((time.perf_counter() - _start) * 1000)})
                 return {"center": center, "route": "ok", "toolTrace": trace, "warnings": warnings}
     if keyword:
         geo = tools.geocode(keyword, city, trace)
@@ -146,11 +149,12 @@ def _resolve_center_node(state: RentalSearchState) -> dict[str, Any]:
 
     # 无中心点也无地点关键词：按城市全域检索
     warnings.append(f"未识别到具体地点，已按 {city} 全城条件检索。")
-    trace.append({"tool": "resolve_center", "status": "ok", "summary": f"无地点关键词，按 {city} 全城检索。"})
+    trace.append({"tool": "resolve_center", "status": "ok", "summary": f"无地点关键词，按 {city} 全城检索。", "durationMs": round((time.perf_counter() - _start) * 1000)})
     return {"center": None, "route": "ok", "toolTrace": trace, "warnings": warnings}
 
 
 def _retrieve_node(state: RentalSearchState) -> dict[str, Any]:
+    _start = time.perf_counter()
     trace = list(state.get("toolTrace") or [])
     warnings = list(state.get("warnings") or [])
     intent = dict(state.get("intent") or {})
@@ -231,6 +235,7 @@ def _fuse_candidates(sql_rows: list[dict[str, Any]], vector_hits: list[dict[str,
 
 
 def _enrich_graph_node(state: RentalSearchState) -> dict[str, Any]:
+    _start = time.perf_counter()
     trace = list(state.get("toolTrace") or [])
     candidates = list(state.get("candidates") or [])
     city = str((state.get("intent") or {}).get("city") or state.get("city") or DEFAULT_CITY)
@@ -250,6 +255,7 @@ def _enrich_graph_node(state: RentalSearchState) -> dict[str, Any]:
 
 
 def _rank_node(state: RentalSearchState) -> dict[str, Any]:
+    _start = time.perf_counter()
     trace = list(state.get("toolTrace") or [])
     intent = dict(state.get("intent") or {})
     center = state.get("center")
@@ -266,7 +272,7 @@ def _rank_node(state: RentalSearchState) -> dict[str, Any]:
     sort = str(intent.get("sort") or user_settings.get("defaultSort") or "score_desc")
     recommendations = _sorted_recommendations(recommendations, sort)[:limit]
     _attach_reference_distances(recommendations, state)
-    trace.append({"tool": "rank", "status": "ok", "summary": f"启发式评分完成，产出 {len(recommendations)} 条推荐（sort={sort}）。"})
+    trace.append({"tool": "rank", "status": "ok", "summary": f"启发式评分完成，产出 {len(recommendations)} 条推荐（sort={sort}）。", "durationMs": round((time.perf_counter() - _start) * 1000)})
     return {"recommendations": recommendations, "toolTrace": trace}
 
 
@@ -426,6 +432,7 @@ def _sorted_recommendations(rows: list[dict[str, Any]], sort: str) -> list[dict[
 
 
 def _summarize_node(state: RentalSearchState) -> dict[str, Any]:
+    _start = time.perf_counter()
     trace = list(state.get("toolTrace") or [])
     intent = dict(state.get("intent") or {})
     recommendations = list(state.get("recommendations") or [])
@@ -462,7 +469,7 @@ def _summarize_node(state: RentalSearchState) -> dict[str, Any]:
             text = message_text(response).strip()
             if text:
                 summary = text[:300]
-                trace.append({"tool": "summarize", "status": "ok", "summary": "LLM 已生成自然语言总结。"})
+                trace.append({"tool": "summarize", "status": "ok", "summary": "LLM 已生成自然语言总结。", "durationMs": round((time.perf_counter() - _start) * 1000)})
         except Exception as exc:
             raise RuntimeError(f"LLM 总结失败：{exc.__class__.__name__}: {str(exc)[:200]}") from exc
     return {"summary": summary, "toolTrace": trace}
@@ -604,6 +611,7 @@ def run_rental_search(payload: dict[str, Any]) -> dict[str, Any]:
 
     set_llm_override(payload.get("llm"))
     set_llm_disabled(bool(payload.get("llmDisabled")))
+    _started = time.perf_counter()
     center = payload.get("center") if isinstance(payload.get("center"), dict) else None
     requested_radius = _optional_int(payload.get("radiusMeters"))
     # radiusMeters<=0 为显式“全城不限半径”；未传时按默认半径
@@ -637,6 +645,7 @@ def run_rental_search(payload: dict[str, Any]) -> dict[str, Any]:
     mode = str(final.get("mode") or "llm")
 
     if route == "retrieval_failed":
+        trace.insert(0, {"tool": "python_agent", "status": "error", "summary": "检索工具不可用，本次链路中止。", "durationMs": round((time.perf_counter() - _started) * 1000)})
         return {
             "ok": False,
             "code": "retrieval_failed",
@@ -647,6 +656,7 @@ def run_rental_search(payload: dict[str, Any]) -> dict[str, Any]:
         }
 
     resolved_center = final.get("center") if isinstance(final.get("center"), dict) else None
+    trace.insert(0, {"tool": "python_agent", "status": "ok", "summary": f"Python 侧 {AGENT_NAME} 完整链路执行完成。", "durationMs": round((time.perf_counter() - _started) * 1000)})
     return {
         "ok": True,
         "intent": "needs_clarification" if route == "needs_clarification" else "rent_search_nearby",

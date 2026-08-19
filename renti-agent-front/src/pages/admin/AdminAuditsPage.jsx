@@ -7,6 +7,7 @@ import DataTable from '../../features/admin/components/DataTable.jsx'
 import Drawer from '../../features/admin/components/Drawer.jsx'
 import FilterBar, { FilterInput, FilterSelect } from '../../features/admin/components/FilterBar.jsx'
 import JsonBlock from '../../features/admin/components/JsonBlock.jsx'
+import StepTimeline from '../../features/admin/components/StepTimeline.jsx'
 import { ErrorBar } from '../../features/admin/components/Notice.jsx'
 import Pagination from '../../features/admin/components/Pagination.jsx'
 import { useAsyncData } from '../../features/admin/hooks.js'
@@ -120,7 +121,7 @@ function AuditDrawer({ auditId, onClose }) {
 
           <section>
             <h4 className="mb-2 text-xs font-semibold uppercase tracking-wide text-ink-400">Tool Trace</h4>
-            <JsonBlock value={read(audit, 'toolTrace')} maxHeight="max-h-64" />
+            <StepTimeline steps={read(audit, 'toolTrace')} />
           </section>
 
           {replayError && <ErrorBar error={replayError} />}

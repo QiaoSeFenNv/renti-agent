@@ -19,6 +19,7 @@ import logging
 import queue
 import re
 import threading
+import time
 from typing import Annotated, Any
 
 from langchain_core.messages import (
@@ -62,7 +63,7 @@ class ChatState(TypedDict, total=False):
     user_id: int
     favorites_context: list[dict[str, Any]]
     tool_rounds: int
-    trace: list[dict[str, str]]
+    trace: list[dict[str, Any]]
     web_search_enabled: bool
     data_scope: str
 
@@ -196,8 +197,9 @@ def _execute_tool(name: str, args: dict[str, Any], state: ChatState) -> str:
         return dump({"hits": hits[:5]})
     if name == "web_search":
         query = str(args.get("query") or "").strip()
+        started = time.perf_counter()
         results = search.web_search(query)
-        trace.append({"tool": "web_search", "status": "ok" if results else "empty", "summary": query[:60]})
+        trace.append({"tool": "web_search", "status": "ok" if results else "empty", "summary": query[:60], "durationMs": round((time.perf_counter() - started) * 1000)})
         # 直接给格式化文本而非 JSON：带来源的可读文本更利于模型标注出处
         return search.format_for_llm(results)
     if name == "related_listings":
@@ -251,7 +253,7 @@ def _execute_tool(name: str, args: dict[str, Any], state: ChatState) -> str:
     return dump({"error": f"unknown tool {name}"})
 
 
-def _match_saved_place(destination: str, user_id: int, trace: list[dict[str, str]]) -> dict[str, Any] | None:
+def _match_saved_place(destination: str, user_id: int, trace: list[dict[str, Any]]) -> dict[str, Any] | None:
     if not destination or user_id <= 0:
         return None
     for place in tools.saved_places(user_id, trace):
@@ -440,7 +442,8 @@ async def run_property_chat_stream(payload: dict[str, Any]):
     thread_id = str(payload.get("threadId") or "") or f"user-{user_id}-listing-{listing_id}"
     history = payload.get("history") if isinstance(payload.get("history"), list) else []
     favorite_ids = [str(x) for x in payload.get("favoriteListingIds") or [] if str(x)][:5]
-    trace: list[dict[str, str]] = []
+    trace: list[dict[str, Any]] = []
+    _started = time.perf_counter()
 
     if not question:
         yield json.dumps({"type": "error", "code": "message_required", "summary": "请输入要询问的问题。"}, ensure_ascii=False) + "\n"
@@ -545,7 +548,8 @@ async def run_property_chat_stream(payload: dict[str, Any]):
                     yield json.dumps({"type": "content", "delta": delta}, ensure_ascii=False) + "\n"
     except Exception as exc:
         trace.append({"tool": "property_chat_agent", "status": "error",
-                      "summary": f"LangGraph 问答失败：{exc.__class__.__name__}: {str(exc)[:120]}"})
+                      "summary": f"LangGraph 问答失败：{exc.__class__.__name__}: {str(exc)[:120]}",
+                      "durationMs": round((time.perf_counter() - _started) * 1000)})
         yield json.dumps({"type": "error", "code": "chat_agent_error",
                           "summary": f"问答处理失败：{str(exc)[:200]}"}, ensure_ascii=False) + "\n"
         return
@@ -567,7 +571,7 @@ async def run_property_chat_stream(payload: dict[str, Any]):
         logger.warning("LLM 输出 JSON 解析失败，使用原始文本：%s", exc)
     answer = _strip_markdown(answer)
     if not answer:
-        trace.append({"tool": "property_chat_agent", "status": "error", "summary": "LLM 回答为空。"})
+        trace.append({"tool": "property_chat_agent", "status": "error", "summary": "LLM 回答为空。", "durationMs": round((time.perf_counter() - _started) * 1000)})
         yield json.dumps({"type": "error", "code": "empty_answer", "summary": "LLM 返回了空回答，请重试或配置有效的 LLM 接口。"}, ensure_ascii=False) + "\n"
         return
     if not citations:
@@ -577,6 +581,7 @@ async def run_property_chat_stream(payload: dict[str, Any]):
         "tool": "property_chat_agent",
         "status": "success",
         "summary": f"LangGraph 已生成回答（记忆：{checkpointer_kind}，thread={thread_id}）。",
+        "durationMs": round((time.perf_counter() - _started) * 1000),
     })
 
     yield json.dumps({"type": "content", "delta": "", "done": True}, ensure_ascii=False) + "\n"
@@ -603,7 +608,8 @@ def run_property_chat(payload: dict[str, Any]) -> dict[str, Any]:
     thread_id = str(payload.get("threadId") or "") or f"user-{user_id}-listing-{listing_id}"
     history = payload.get("history") if isinstance(payload.get("history"), list) else []
     favorite_ids = [str(x) for x in payload.get("favoriteListingIds") or [] if str(x)][:5]
-    trace: list[dict[str, str]] = []
+    trace: list[dict[str, Any]] = []
+    _started = time.perf_counter()
 
     if not question:
         return {"ok": False, "code": "message_required", "summary": "请输入要询问的问题。"}
@@ -653,7 +659,8 @@ def run_property_chat(payload: dict[str, Any]) -> dict[str, Any]:
         result = graph.invoke(state_input, config=config)
     except Exception as exc:
         trace.append({"tool": "property_chat_agent", "status": "error",
-                      "summary": f"LangGraph 问答失败：{exc.__class__.__name__}: {str(exc)[:120]}"})
+                      "summary": f"LangGraph 问答失败：{exc.__class__.__name__}: {str(exc)[:120]}",
+                      "durationMs": round((time.perf_counter() - _started) * 1000)})
         return {"ok": False, "code": "chat_agent_error", "summary": f"问答处理失败：{str(exc)[:200]}"}
 
     final = result.get("messages") or []
@@ -668,7 +675,7 @@ def run_property_chat(payload: dict[str, Any]) -> dict[str, Any]:
         logger.warning("LLM 输出 JSON 解析失败，使用原始文本：%s", exc)
     answer = _strip_markdown(answer)
     if not answer:
-        trace.append({"tool": "property_chat_agent", "status": "error", "summary": "LLM 回答为空。"})
+        trace.append({"tool": "property_chat_agent", "status": "error", "summary": "LLM 回答为空。", "durationMs": round((time.perf_counter() - _started) * 1000)})
         return {"ok": False, "code": "empty_answer", "summary": "LLM 返回了空回答，请重试或配置有效的 LLM 接口。"}
     if not citations:
         citations = _default_citations(listing)
@@ -677,6 +684,7 @@ def run_property_chat(payload: dict[str, Any]) -> dict[str, Any]:
         "tool": "property_chat_agent",
         "status": "success",
         "summary": f"LangGraph 已生成回答（记忆：{checkpointer_kind}，thread={thread_id}）。",
+        "durationMs": round((time.perf_counter() - _started) * 1000),
     })
     return {"ok": True, "content": answer, "citations": citations, "render": render, "toolTrace": trace,
             "agent": {"name": AGENT_NAME, "version": AGENT_VERSION, "threadId": thread_id, "memory": checkpointer_kind}}

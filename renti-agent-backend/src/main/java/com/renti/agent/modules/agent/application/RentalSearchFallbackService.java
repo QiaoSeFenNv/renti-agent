@@ -62,6 +62,7 @@ public class RentalSearchFallbackService {
     }
 
     private Map<String, Object> localFallback(Long userId, Map<String, Object> request) {
+        long started = System.currentTimeMillis();
         var query = AgentPayloads.text(request.get("query"));
         var city = AgentPayloads.text(request.get("city"), "上海");
         var settings = AgentPayloads.mapValue(request.get("settings"));
@@ -119,7 +120,8 @@ public class RentalSearchFallbackService {
         result.put("toolTrace", List.of(Map.of(
                 "tool", "rules_fallback",
                 "status", "ok",
-                "summary", "已用本地规则链路（向量召回 + 城市房源）拼装推荐 " + recommendations.size() + " 条。")));
+                "summary", "已用本地规则链路（向量召回 + 城市房源）拼装推荐 " + recommendations.size() + " 条。",
+                "durationMs", System.currentTimeMillis() - started)));
         result.put("summary", recommendations.isEmpty()
                 ? "AI 服务暂不可用，且未找到匹配房源，请稍后重试或调整条件。"
                 : "AI 服务暂不可用，已按规则链路推荐 " + city + " 的 " + recommendations.size() + " 套房源。");

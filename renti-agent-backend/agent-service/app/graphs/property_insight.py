@@ -42,7 +42,7 @@ class InsightState(TypedDict, total=False):
     insight: dict[str, Any] | None
     mode: str
     status: str
-    trace: list[dict[str, str]]
+    trace: list[dict[str, Any]]
 
 
 def _fetch_context_node(state: InsightState) -> dict[str, Any]:
@@ -56,9 +56,11 @@ def _fetch_context_node(state: InsightState) -> dict[str, Any]:
 
 def _llm_analyze_node(state: InsightState) -> dict[str, Any]:
     trace = state.get("trace") or []
+    _started = time.perf_counter()
     if not llm_configured():
         trace.insert(0, {"tool": "property_insight_agent", "status": "not_configured",
-                         "summary": "LLM 未配置，无法生成房源分析。"})
+                         "summary": "LLM 未配置，无法生成房源分析。",
+                         "durationMs": round((time.perf_counter() - _started) * 1000)})
         raise RuntimeError("LLM 未配置。请先登录管理后台配置 LLM 接口提供商。")
     try:
         parsed = invoke_json(
@@ -69,11 +71,14 @@ def _llm_analyze_node(state: InsightState) -> dict[str, Any]:
             temperature=0.2,
         )
         insight = _normalize_insight(parsed, state.get("listing") or {})
-        trace.insert(0, {"tool": "property_insight_agent", "status": "success", "summary": "LLM 已生成房源结构化分析。"})
+        trace.insert(0, {"tool": "property_insight_agent", "status": "success",
+                         "summary": "LLM 已生成房源结构化分析。",
+                         "durationMs": round((time.perf_counter() - _started) * 1000)})
         return {"insight": insight, "mode": "llm", "status": "success"}
     except Exception as exc:
         trace.insert(0, {"tool": "property_insight_agent", "status": "error",
-                         "summary": f"LLM 分析失败：{exc.__class__.__name__}: {str(exc)[:120]}"})
+                         "summary": f"LLM 分析失败：{exc.__class__.__name__}: {str(exc)[:120]}",
+                         "durationMs": round((time.perf_counter() - _started) * 1000)})
         raise
 
 
@@ -103,7 +108,8 @@ def run_property_insight(payload: dict[str, Any]) -> dict[str, Any]:
     listing_id = str(payload.get("listingId") or listing.get("listingId") or listing.get("id") or "")
     focus = str(payload.get("focus") or "balanced")
     user_id = int(payload.get("userId") or 0)
-    trace: list[dict[str, str]] = []
+    trace: list[dict[str, Any]] = []
+    _started = time.perf_counter()
 
     if not listing and listing_id:
         listing = tools.listing_detail(listing_id, trace) or {}
@@ -243,7 +249,8 @@ async def run_property_insight_stream(payload: dict[str, Any]):
     listing_id = str(payload.get("listingId") or listing.get("listingId") or listing.get("id") or "")
     focus = str(payload.get("focus") or "balanced")
     user_id = int(payload.get("userId") or 0)
-    trace: list[dict[str, str]] = []
+    trace: list[dict[str, Any]] = []
+    _started = time.perf_counter()
 
     if not listing and listing_id:
         listing = await anyio.to_thread.run_sync(tools.listing_detail, listing_id, trace) or {}
@@ -253,7 +260,8 @@ async def run_property_insight_stream(payload: dict[str, Any]):
 
     if not llm_configured():
         trace.insert(0, {"tool": "property_insight_agent", "status": "not_configured",
-                         "summary": "LLM 未配置，无法生成房源分析。"})
+                         "summary": "LLM 未配置，无法生成房源分析。",
+                         "durationMs": round((time.perf_counter() - _started) * 1000)})
         yield json.dumps({"type": "error", "code": "llm_not_configured",
                           "summary": "LLM 未配置。请先登录管理后台配置 LLM 接口提供商。"}, ensure_ascii=False) + "\n"
         return
@@ -275,7 +283,8 @@ async def run_property_insight_stream(payload: dict[str, Any]):
         mode, provider = "llm", "deepseek"
     except Exception as exc:
         trace.insert(0, {"tool": "property_insight_agent", "status": "error",
-                         "summary": f"LLM 分析失败：{exc.__class__.__name__}: {str(exc)[:120]}"})
+                         "summary": f"LLM 分析失败：{exc.__class__.__name__}: {str(exc)[:120]}",
+                         "durationMs": round((time.perf_counter() - _started) * 1000)})
         yield json.dumps({"type": "error", "code": "llm_analysis_failed",
                           "summary": f"LLM 分析失败：{str(exc)[:200]}"}, ensure_ascii=False) + "\n"
         return
@@ -287,7 +296,8 @@ async def run_property_insight_stream(payload: dict[str, Any]):
         insight = _normalize_insight(insight, listing)
     except Exception as exc:
         trace.insert(0, {"tool": "property_insight_agent", "status": "error",
-                         "summary": f"LLM 输出解析失败：{exc.__class__.__name__}: {str(exc)[:120]}"})
+                         "summary": f"LLM 输出解析失败：{exc.__class__.__name__}: {str(exc)[:120]}",
+                         "durationMs": round((time.perf_counter() - _started) * 1000)})
         yield json.dumps({"type": "error", "code": "llm_parse_failed",
                           "summary": f"LLM 输出解析失败：{str(exc)[:200]}"}, ensure_ascii=False) + "\n"
         return
@@ -297,6 +307,9 @@ async def run_property_insight_stream(payload: dict[str, Any]):
 
     detail_patch = _build_detail_patch(insight, context, mode, model)
     warnings = _string_list(insight.get("warnings"))[:8]
+    trace.insert(0, {"tool": "property_insight_agent", "status": "success",
+                     "summary": "LLM 已生成房源结构化分析。",
+                     "durationMs": round((time.perf_counter() - _started) * 1000)})
     result = {
         "ok": True,
         "listingId": listing_id,
@@ -326,7 +339,7 @@ async def run_property_insight_stream(payload: dict[str, Any]):
     yield json.dumps({"type": "final", **result}, ensure_ascii=False) + "\n"
 
 
-def _insight_context(listing: dict[str, Any], listing_id: str, focus: str, user_id: int, trace: list[dict[str, str]]) -> dict[str, Any]:
+def _insight_context(listing: dict[str, Any], listing_id: str, focus: str, user_id: int, trace: list[dict[str, Any]]) -> dict[str, Any]:
     city = str(listing.get("city") or "上海")
     context: dict[str, Any] = {
         "listingId": listing_id,
@@ -420,7 +433,7 @@ def _insight_context(listing: dict[str, Any], listing_id: str, focus: str, user_
 
 
 def _run_commute(
-    place: dict[str, Any], lon: float, lat: float, city: str, trace: list[dict[str, str]],
+    place: dict[str, Any], lon: float, lat: float, city: str, trace: list[dict[str, Any]],
 ) -> dict[str, Any] | None:
     """线程级辅助：单个通勤查询，供 ThreadPoolExecutor 调用。"""
     data = tools.commute(
@@ -506,6 +519,23 @@ def _normalize_insight(value: dict[str, Any], listing: dict[str, Any]) -> dict[s
 # ---------------------------------------------------------------------------
 # 小工具
 # ---------------------------------------------------------------------------
+
+
+def _factor_rows(value: Any) -> list[dict[str, str]]:
+    """将 LLM 返回的评分依据列表规整为 [{label, value}]，最多 6 条。"""
+    rows: list[dict[str, str]] = []
+    if isinstance(value, list):
+        for item in value:
+            if isinstance(item, dict):
+                label = _clean(item.get("label") or item.get("name"), limit=80)
+                text = _clean(item.get("value") or item.get("summary"), limit=180)
+                if label and text:
+                    rows.append({"label": label, "value": text})
+            else:
+                text = _clean(item, limit=180)
+                if text:
+                    rows.append({"label": "评分依据", "value": text})
+    return rows[:6]
 
 
 def _clean(value: Any, default: str = "", limit: int = 200) -> str:

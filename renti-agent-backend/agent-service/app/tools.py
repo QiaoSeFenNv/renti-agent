@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import threading
+import time
 from typing import Any
 
 import httpx
@@ -50,41 +51,47 @@ def _post(path: str, payload: dict[str, Any]) -> dict[str, Any]:
     return data
 
 
-def _trace(trace: list[dict[str, str]], tool: str, status: str, summary: str) -> None:
-    trace.append({"tool": tool, "status": status, "summary": str(summary or "")[:240]})
+def _trace(trace: list[dict[str, Any]], tool: str, status: str, summary: str, duration_ms: int | None = None) -> None:
+    entry: dict[str, Any] = {"tool": tool, "status": status, "summary": str(summary or "")[:240]}
+    if duration_ms is not None:
+        entry["durationMs"] = duration_ms
+    trace.append(entry)
 
 
-def parse_requirement(text: str, city: str, trace: list[dict[str, str]]) -> dict[str, Any] | None:
+def parse_requirement(text: str, city: str, trace: list[dict[str, Any]]) -> dict[str, Any] | None:
+    _start = time.perf_counter()
     try:
         data = _post("/internal/agent-tools/parse-requirement", {"text": text, "city": city})
-        _trace(trace, "parse_requirement", "ok", f"规则解析完成：budgetMax={data.get('budgetMax')}, layout={data.get('layout')}")
+        _trace(trace, "parse_requirement", "ok", f"规则解析完成：budgetMax={data.get('budgetMax')}, layout={data.get('layout')}", round((time.perf_counter() - _start) * 1000))
         return data
     except ToolError as exc:
-        _trace(trace, "parse_requirement", "error", f"规则解析失败：{exc}")
+        _trace(trace, "parse_requirement", "error", f"规则解析失败：{exc}", round((time.perf_counter() - _start) * 1000))
         return None
 
 
-def geocode(location_text: str, city: str, trace: list[dict[str, str]]) -> dict[str, Any] | None:
+def geocode(location_text: str, city: str, trace: list[dict[str, Any]]) -> dict[str, Any] | None:
+    _start = time.perf_counter()
     try:
         data = _post("/internal/agent-tools/geocode", {"locationText": location_text, "city": city})
     except ToolError as exc:
-        _trace(trace, "geocode", "error", f"地理编码失败：{exc}")
+        _trace(trace, "geocode", "error", f"地理编码失败：{exc}", round((time.perf_counter() - _start) * 1000))
         return None
     if not data.get("ok"):
-        _trace(trace, "geocode", "error", f"地理编码未命中：{data.get('code') or 'geocode_failed'}")
+        _trace(trace, "geocode", "error", f"地理编码未命中：{data.get('code') or 'geocode_failed'}", round((time.perf_counter() - _start) * 1000))
         return None
-    _trace(trace, "geocode", "ok", f"已解析“{location_text}”→({data.get('longitude')},{data.get('latitude')})")
+    _trace(trace, "geocode", "ok", f"已解析“{location_text}”→({data.get('longitude')},{data.get('latitude')})", round((time.perf_counter() - _start) * 1000))
     return data
 
 
-def search_listings_sql(params: dict[str, Any], trace: list[dict[str, str]]) -> list[dict[str, Any]]:
+def search_listings_sql(params: dict[str, Any], trace: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    _start = time.perf_counter()
     try:
         data = _post("/internal/agent-tools/search-listings-sql", params)
         listings = data.get("listings") if isinstance(data.get("listings"), list) else []
-        _trace(trace, "search_listings_sql", "ok", f"SQL 检索命中 {len(listings)} 条（total={data.get('total')}）。")
+        _trace(trace, "search_listings_sql", "ok", f"SQL 检索命中 {len(listings)} 条（total={data.get('total')}）。", round((time.perf_counter() - _start) * 1000))
         return [row for row in listings if isinstance(row, dict)]
     except ToolError as exc:
-        _trace(trace, "search_listings_sql", "error", f"SQL 检索失败：{exc}")
+        _trace(trace, "search_listings_sql", "error", f"SQL 检索失败：{exc}", round((time.perf_counter() - _start) * 1000))
         return []
 
 
@@ -92,70 +99,74 @@ def search_listings_vector(
     text: str,
     city: str,
     limit: int,
-    trace: list[dict[str, str]],
+    trace: list[dict[str, Any]],
     data_scope: str = "all",
     user_id: int = 0,
 ) -> list[dict[str, Any]]:
+    _start = time.perf_counter()
     try:
         data = _post("/internal/agent-tools/search-listings-vector", {
             "text": text, "city": city, "limit": limit,
             "dataScope": data_scope, "userId": user_id,
         })
         hits = data.get("hits") if isinstance(data.get("hits"), list) else []
-        _trace(trace, "search_listings_vector", "ok", f"向量检索命中 {len(hits)} 条（范围：{data_scope}）。")
+        _trace(trace, "search_listings_vector", "ok", f"向量检索命中 {len(hits)} 条（范围：{data_scope}）。", round((time.perf_counter() - _start) * 1000))
         return [row for row in hits if isinstance(row, dict)]
     except ToolError as exc:
-        _trace(trace, "search_listings_vector", "error", f"向量检索失败：{exc}")
+        _trace(trace, "search_listings_vector", "error", f"向量检索失败：{exc}", round((time.perf_counter() - _start) * 1000))
         return []
 
 
 def search_listings_graph(
     listing_ids: list[str],
     city: str,
-    trace: list[dict[str, str]],
+    trace: list[dict[str, Any]],
     data_scope: str = "all",
     user_id: int = 0,
 ) -> list[dict[str, Any]]:
+    _start = time.perf_counter()
     try:
         data = _post("/internal/agent-tools/search-listings-graph", {
             "listingIds": listing_ids, "city": city,
             "dataScope": data_scope, "userId": user_id,
         })
         related = data.get("related") if isinstance(data.get("related"), list) else []
-        _trace(trace, "search_listings_graph", "ok", f"图谱补充 {len(related)} 条关系上下文。")
+        _trace(trace, "search_listings_graph", "ok", f"图谱补充 {len(related)} 条关系上下文。", round((time.perf_counter() - _start) * 1000))
         return [row for row in related if isinstance(row, dict)]
     except ToolError as exc:
-        _trace(trace, "search_listings_graph", "error", f"图谱查询失败（已跳过）：{exc}")
+        _trace(trace, "search_listings_graph", "error", f"图谱查询失败（已跳过）：{exc}", round((time.perf_counter() - _start) * 1000))
         return []
 
 
-def listing_detail(listing_id: str, trace: list[dict[str, str]], user_id: int = 0) -> dict[str, Any] | None:
+def listing_detail(listing_id: str, trace: list[dict[str, Any]], user_id: int = 0) -> dict[str, Any] | None:
+    _start = time.perf_counter()
     try:
         data = _post("/internal/agent-tools/listing-detail", {"listingId": listing_id, "userId": user_id})
     except ToolError as exc:
-        _trace(trace, "listing_detail", "error", f"房源详情读取失败：{exc}")
+        _trace(trace, "listing_detail", "error", f"房源详情读取失败：{exc}", round((time.perf_counter() - _start) * 1000))
         return None
     if not data.get("ok"):
-        _trace(trace, "listing_detail", "error", f"房源不存在：{listing_id}")
+        _trace(trace, "listing_detail", "error", f"房源不存在：{listing_id}", round((time.perf_counter() - _start) * 1000))
         return None
-    _trace(trace, "listing_detail", "ok", f"已读取房源详情：{listing_id}")
+    _trace(trace, "listing_detail", "ok", f"已读取房源详情：{listing_id}", round((time.perf_counter() - _start) * 1000))
     return data.get("listing") if isinstance(data.get("listing"), dict) else None
 
 
-def listing_details(listing_ids: list[str], trace: list[dict[str, str]], user_id: int = 0) -> list[dict[str, Any]]:
+def listing_details(listing_ids: list[str], trace: list[dict[str, Any]], user_id: int = 0) -> list[dict[str, Any]]:
     """批量读取房源详情（≤10 套，用于收藏对比）。"""
+    _start = time.perf_counter()
     try:
         data = _post("/internal/agent-tools/listing-details", {"listingIds": listing_ids, "userId": user_id})
         listings = data.get("listings") if isinstance(data.get("listings"), list) else []
-        _trace(trace, "listing_details", "ok", f"批量读取 {len(listings)} 套房源详情。")
+        _trace(trace, "listing_details", "ok", f"批量读取 {len(listings)} 套房源详情。", round((time.perf_counter() - _start) * 1000))
         return [row for row in listings if isinstance(row, dict)]
     except ToolError as exc:
-        _trace(trace, "listing_details", "error", f"批量房源详情读取失败：{exc}")
+        _trace(trace, "listing_details", "error", f"批量房源详情读取失败：{exc}", round((time.perf_counter() - _start) * 1000))
         return []
 
 
 def around_poi(
-    trace: list[dict[str, str]],
+    trace: list[dict[str, Any]],
     *,
     longitude: float | None = None,
     latitude: float | None = None,
@@ -171,21 +182,22 @@ def around_poi(
         payload.update({"longitude": longitude, "latitude": latitude})
     else:
         payload["locationText"] = location_text
+    _start = time.perf_counter()
     try:
         data = _post("/internal/agent-tools/around-poi", payload)
     except ToolError as exc:
-        _trace(trace, "around_poi", "error", f"周边查询失败：{exc}")
+        _trace(trace, "around_poi", "error", f"周边查询失败：{exc}", round((time.perf_counter() - _start) * 1000))
         return None
     if not data.get("ok"):
-        _trace(trace, "around_poi", "error", f"周边查询未命中：{data.get('summary') or data.get('code')}")
+        _trace(trace, "around_poi", "error", f"周边查询未命中：{data.get('summary') or data.get('code')}", round((time.perf_counter() - _start) * 1000))
         return None
     pois = data.get("pois") if isinstance(data.get("pois"), list) else []
-    _trace(trace, "around_poi", "ok", f"周边查询命中 {len(pois)} 个 POI（关键词：{keywords or '默认'}）。")
+    _trace(trace, "around_poi", "ok", f"周边查询命中 {len(pois)} 个 POI（关键词：{keywords or '默认'}）。", round((time.perf_counter() - _start) * 1000))
     return data
 
 
 def commute(
-    trace: list[dict[str, str]],
+    trace: list[dict[str, Any]],
     *,
     origin_longitude: float,
     origin_latitude: float,
@@ -205,38 +217,41 @@ def commute(
     if destination_longitude is not None and destination_latitude is not None:
         payload.update({"destinationLongitude": destination_longitude, "destinationLatitude": destination_latitude})
     payload["destinationText"] = destination_text
+    _start = time.perf_counter()
     try:
         data = _post("/internal/agent-tools/commute", payload)
     except ToolError as exc:
-        _trace(trace, "commute", "error", f"通勤查询失败：{exc}")
+        _trace(trace, "commute", "error", f"通勤查询失败：{exc}", round((time.perf_counter() - _start) * 1000))
         return None
     if not data.get("ok"):
-        _trace(trace, "commute", "error", f"通勤查询未命中：{data.get('summary') or data.get('code')}")
+        _trace(trace, "commute", "error", f"通勤查询未命中：{data.get('summary') or data.get('code')}", round((time.perf_counter() - _start) * 1000))
         return None
     dest = data.get("destination") if isinstance(data.get("destination"), dict) else {}
-    _trace(trace, "commute", "ok", f"通勤查询完成：→ {dest.get('label') or destination_text}")
+    _trace(trace, "commute", "ok", f"通勤查询完成：→ {dest.get('label') or destination_text}", round((time.perf_counter() - _start) * 1000))
     return data
 
 
-def saved_places(user_id: int, trace: list[dict[str, str]]) -> list[dict[str, Any]]:
+def saved_places(user_id: int, trace: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """用户常用地点（家/公司等锚点）。"""
+    _start = time.perf_counter()
     try:
         data = _post("/internal/agent-tools/saved-places", {"userId": user_id})
         places = data.get("places") if isinstance(data.get("places"), list) else []
-        _trace(trace, "saved_places", "ok", f"读取常用地点 {len(places)} 个。")
+        _trace(trace, "saved_places", "ok", f"读取常用地点 {len(places)} 个。", round((time.perf_counter() - _start) * 1000))
         return [row for row in places if isinstance(row, dict)]
     except ToolError as exc:
-        _trace(trace, "saved_places", "error", f"常用地点读取失败：{exc}")
+        _trace(trace, "saved_places", "error", f"常用地点读取失败：{exc}", round((time.perf_counter() - _start) * 1000))
         return []
 
 
-def favorites(user_id: int, trace: list[dict[str, str]]) -> list[dict[str, Any]]:
+def favorites(user_id: int, trace: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """用户收藏房源列表（含收藏时快照）。"""
+    _start = time.perf_counter()
     try:
         data = _post("/internal/agent-tools/favorites", {"userId": user_id})
         rows = data.get("favorites") if isinstance(data.get("favorites"), list) else []
-        _trace(trace, "favorites", "ok", f"读取收藏 {len(rows)} 条。")
+        _trace(trace, "favorites", "ok", f"读取收藏 {len(rows)} 条。", round((time.perf_counter() - _start) * 1000))
         return [row for row in rows if isinstance(row, dict)]
     except ToolError as exc:
-        _trace(trace, "favorites", "error", f"收藏读取失败：{exc}")
+        _trace(trace, "favorites", "error", f"收藏读取失败：{exc}", round((time.perf_counter() - _start) * 1000))
         return []

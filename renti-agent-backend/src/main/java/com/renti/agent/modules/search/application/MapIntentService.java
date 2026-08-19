@@ -68,13 +68,15 @@ public class MapIntentService {
 
         var toolTrace = new ArrayList<Map<String, Object>>();
         var warnings = new ArrayList<String>();
+        long started = System.currentTimeMillis();
 
+        long parseStarted = System.currentTimeMillis();
         var requirement = requirementParseService.parseRequirementText(queryText, null);
         requirement.put("city", city);
         requirement.put("sort", sort);
-        toolTrace.add(trace("parse_intent", "ok", parseSummary(requirement)));
+        toolTrace.add(trace("parse_intent", "ok", parseSummary(requirement), parseStarted));
 
-        var center = resolveCenter(source, queryText, city, toolTrace, warnings);
+        var center = resolveCenter(source, queryText, city, toolTrace, warnings, started);
         var locationText = center == null ? extractLocationKeyword(queryText) : str(center.remove("locationText"));
         if (center != null) {
             requirement.put("targetPlace", requirementParseService.selectedPlaceFrom(Map.of(
@@ -115,21 +117,22 @@ public class MapIntentService {
             if (cityWide) {
                 pool.addAll(withDistance);
                 toolTrace.add(trace("search_listings", "ok",
-                        "以「" + str(center.get("label")) + "」为中心不限半径，全城召回 " + pool.size() + " 套。"));
+                        "以「" + str(center.get("label")) + "」为中心不限半径，全城召回 " + pool.size() + " 套。", started));
             } else {
                 pool.addAll(withDistance.stream().filter(row -> Boolean.TRUE.equals(row.get("withinRadius"))).toList());
                 toolTrace.add(trace("search_listings", "ok",
                         "以「" + str(center.get("label")) + "」为中心 " + radius + " 米召回 " + pool.size()
-                                + " 套（全城在架 " + cityListings.size() + " 套）。"));
+                                + " 套（全城在架 " + cityListings.size() + " 套）。", started));
             }
         } else {
             for (var listing : cityListings) {
                 pool.add(new LinkedHashMap<>(listing));
             }
-            toolTrace.add(trace("search_listings", "ok", city + "全城在架房源 " + pool.size() + " 套参与匹配。"));
+            toolTrace.add(trace("search_listings", "ok", city + "全城在架房源 " + pool.size() + " 套参与匹配。", started));
         }
 
         var ranked = recommendationService.rankListings(requirement, pool, MAX_RECOMMENDATIONS);
+        long rankStarted = System.currentTimeMillis();
         var recommendations = new ArrayList<Map<String, Object>>();
         for (var item : ranked) {
             var card = new LinkedHashMap<>(item.listing());
@@ -144,7 +147,7 @@ public class MapIntentService {
                     intOr(left.get("rentPrice"), Integer.MAX_VALUE), intOr(right.get("rentPrice"), Integer.MAX_VALUE)));
         }
         toolTrace.add(trace("rank_listings", "ok",
-                "启发式评分完成（预算/通勤/户型/地铁/偏好），返回前 " + recommendations.size() + " 套。"));
+                "启发式评分完成（预算/通勤/户型/地铁/偏好），返回前 " + recommendations.size() + " 套。", rankStarted));
 
         var result = baseResult(queryText, searchSource, parsed, center, cityWide ? 0 : radius, toolTrace, warnings);
         result.put("intent", "rent_search_nearby");
@@ -167,7 +170,8 @@ public class MapIntentService {
 
         var toolTrace = new ArrayList<Map<String, Object>>();
         var warnings = new ArrayList<String>();
-        var center = resolveCenter(source, queryText, city, toolTrace, warnings);
+        long started = System.currentTimeMillis();
+        var center = resolveCenter(source, queryText, city, toolTrace, warnings, started);
         if (center != null) {
             center.remove("locationText");
         }
@@ -184,15 +188,16 @@ public class MapIntentService {
         }
 
         var pois = new ArrayList<Map<String, Object>>();
+        long aroundStarted = System.currentTimeMillis();
         var around = amapClient.searchAround(
                 doubleOr(center.get("longitude"), 0), doubleOr(center.get("latitude"), 0), radius, "", 12);
         if (around.isSuccess()) {
             pois.addAll(around.dataList());
-            toolTrace.add(trace("search_around", "ok", "周边 " + radius + " 米内找到 " + pois.size() + " 个地标。"));
+            toolTrace.add(trace("search_around", "ok", "周边 " + radius + " 米内找到 " + pois.size() + " 个地标。", aroundStarted));
         } else if ("skipped".equals(around.status())) {
             warnings.add("高德 Web 服务 Key 未配置，无法查询周边地标。");
         } else {
-            toolTrace.add(trace("search_around", "error", str(around.message())));
+            toolTrace.add(trace("search_around", "error", str(around.message()), aroundStarted));
         }
 
         var body = new LinkedHashMap<String, Object>();
@@ -215,7 +220,7 @@ public class MapIntentService {
      * 高德 inputtips/geocode。返回 map 额外携带 locationText 供 parsed 展示（调用方取走后移除）。
      */
     private Map<String, Object> resolveCenter(Map<String, Object> source, String queryText, String city,
-                                              List<Map<String, Object>> toolTrace, List<String> warnings) {
+                                              List<Map<String, Object>> toolTrace, List<String> warnings, long started) {
         var centerInput = asMap(source.get("center"));
         var longitude = optionalDouble(centerInput.get("longitude"));
         var latitude = optionalDouble(centerInput.get("latitude"));
@@ -233,7 +238,7 @@ public class MapIntentService {
             center.put("coordinateSystem", "GCJ02");
             center.put("source", "map_click");
             center.put("locationText", firstNonEmpty(label, "地图选点"));
-            toolTrace.add(trace("locate_center", "ok", "已使用地图选点「" + center.get("label") + "」为搜索中心。"));
+            toolTrace.add(trace("locate_center", "ok", "已使用地图选点「" + center.get("label") + "」为搜索中心。", started));
             return center;
         }
 
@@ -241,6 +246,7 @@ public class MapIntentService {
         if (locationText.isEmpty()) {
             return null;
         }
+        long geocodeStarted = System.currentTimeMillis();
         var geocode = placeService.resolveLocationGeocodePayload(Map.of("city", city, "address", locationText));
         if (Boolean.TRUE.equals(geocode.get("ok"))) {
             var location = asMap(geocode.get("location"));
@@ -254,11 +260,11 @@ public class MapIntentService {
             center.put("source", firstNonEmpty(str(location.get("source")), "amap_geocode"));
             center.put("locationText", locationText);
             toolTrace.add(trace("geocode", "ok",
-                    "已定位「" + locationText + "」→ " + center.get("label") + "。"));
+                    "已定位「" + locationText + "」→ " + center.get("label") + "。", geocodeStarted));
             return center;
         }
         var code = str(geocode.get("code"));
-        toolTrace.add(trace("geocode", "error", firstNonEmpty(str(geocode.get("summary")), code, "定位失败")));
+        toolTrace.add(trace("geocode", "error", firstNonEmpty(str(geocode.get("summary")), code, "定位失败"), geocodeStarted));
         warnings.add("amap_key_missing".equals(code)
                 ? "高德 Web 服务 Key 未配置，无法定位「" + locationText + "」，已按全城搜索。"
                 : "未能精确定位「" + locationText + "」，已按全城搜索。");
@@ -384,11 +390,12 @@ public class MapIntentService {
         return "已按需求在" + city + "全城为你推荐 " + count + " 套房源，补充位置关键词可获得更精准的周边结果。";
     }
 
-    private Map<String, Object> trace(String tool, String status, String summary) {
+    private Map<String, Object> trace(String tool, String status, String summary, long started) {
         var step = new LinkedHashMap<String, Object>();
         step.put("tool", tool);
         step.put("status", status);
         step.put("summary", summary);
+        step.put("durationMs", System.currentTimeMillis() - started);
         return step;
     }
 }
