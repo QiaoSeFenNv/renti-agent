@@ -256,19 +256,7 @@ function CityWorkspacePage() {
       const anchorLng = Number(place.longitude)
       const anchorLat = Number(place.latitude)
 
-      // 先画一条直线占位，等 API 返回后替换
-      const placeholder = engine.addPolyline({
-        path: [
-          [anchorLng, anchorLat],
-          [listingLng, listingLat],
-        ],
-        color,
-        weight: 4,
-        opacity: 0.4,
-        dashed: true,
-      })
-      connectLinesRef.current.push(placeholder)
-
+      // 路线接口返回前不绘制任何连线，避免先显示锚点到房源的直线后跳成真实公交路线
       listingService
         .commute({
           originLongitude: anchorLng,
@@ -285,15 +273,38 @@ function CityWorkspacePage() {
           const transit = data?.transit
           const tPath = transit?.path
 
-          // 公交虚线：路线成功后替换占位直线
+          // 只在接口返回有效公交路径后绘制，避免空响应或错误响应产生误导性连线。
+          // 天地图公交分段之间可能相隔数百米，不能把相邻分段首尾强行连成一条跳线。
           if (data?.ok && tPath && tPath.length > 1) {
-            connectLinesRef.current.push(engine.addPolyline({
-              path: tPath,
-              color,
-              weight: 4,
-              opacity: 0.9,
-              dashed: true,
-            }))
+            const pathParts = []
+            let currentPart = [tPath[0]]
+            const maxSegmentGapMeters = 300
+            const toMeters = (from, to) => {
+              const latitudeRadians = ((Number(from[1]) + Number(to[1])) / 2) * (Math.PI / 180)
+              const longitudeMeters = (Number(to[0]) - Number(from[0])) * 111320 * Math.cos(latitudeRadians)
+              const latitudeMeters = (Number(to[1]) - Number(from[1])) * 110540
+              return Math.hypot(longitudeMeters, latitudeMeters)
+            }
+            tPath.slice(1).forEach((point) => {
+              const previous = currentPart[currentPart.length - 1]
+              if (toMeters(previous, point) > maxSegmentGapMeters) {
+                if (currentPart.length > 1) pathParts.push(currentPart)
+                currentPart = [point]
+              } else {
+                currentPart.push(point)
+              }
+            })
+            if (currentPart.length > 1) pathParts.push(currentPart)
+
+            pathParts.forEach((path) => {
+              connectLinesRef.current.push(engine.addPolyline({
+                path,
+                color,
+                weight: 4,
+                opacity: 0.9,
+                dashed: true,
+              }))
+            })
             const tMid = tPath[Math.floor(tPath.length * 0.28)]
             if (tMid) {
               const label = makeLabel(transit, '公交 ')
@@ -307,18 +318,9 @@ function CityWorkspacePage() {
               }
             }
           }
-
-          // 无论成功还是失败，都移除占位线；失败时不显示误导性的直线
-          placeholder.remove()
-          const idx = connectLinesRef.current.indexOf(placeholder)
-          if (idx >= 0) connectLinesRef.current.splice(idx, 1)
         })
         .catch(() => {
-          // API 失败时移除占位线，避免留下看似真实的直线
-          if (cancelled) return
-          placeholder.remove()
-          const idx = connectLinesRef.current.indexOf(placeholder)
-          if (idx >= 0) connectLinesRef.current.splice(idx, 1)
+          // API 失败时保持无路线状态，不绘制直线占位
         })
     }
 
