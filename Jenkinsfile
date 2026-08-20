@@ -110,7 +110,7 @@ pipeline {
                 echo "===> 同步 compose 与 nginx 配置到部署目录 ${DEPLOY_DIR}"
                 mkdir -p ${DEPLOY_DIR}/nginx/conf.d ${DEPLOY_DIR}/nginx/html
                 cp -f docker-compose.prod.yml ${DEPLOY_DIR}/docker-compose.yml
-                cp -f renti-agent-front/nginx/default.conf ${DEPLOY_DIR}/nginx/conf.d/default.conf
+                cp -f nginx/renti-gateway.conf ${DEPLOY_DIR}/nginx/conf.d/default.conf
 
                 echo "===> 确保 IMAGE_TAG 写入 .env（不覆盖你已填的密码/密钥）"
                 if [ ! -f ${DEPLOY_DIR}/.env ]; then
