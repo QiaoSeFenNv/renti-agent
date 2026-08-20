@@ -4,6 +4,12 @@ import 'leaflet/dist/leaflet.css'
 import { gcj02ToWgs84, wgs84ToGcj02 } from '../coord.js'
 
 const SUBDOMAINS = ['t0', 't1', 't2', 't3', 't4', 't5', 't6', 't7']
+/** 折线样式 → SVG dashArray：solid 实线 / dashed 长虚线（乘车段）/ dotted 圆点线（步行段） */
+const DASH_ARRAY = {
+  solid: null,
+  dashed: '8 6',
+  dotted: '1 7',
+}
 const ANCHOR_CLASS = {
   bottom: '-translate-x-1/2 -translate-y-full',
   center: '-translate-x-1/2 -translate-y-1/2',
@@ -127,13 +133,16 @@ export function createLeafletEngine({ container, center, zoom, tiandituKey, onTi
       return { remove: () => circle.remove() }
     },
 
-    addPolyline({ path, color = '#477bff', weight = 2, opacity = 0.7, dashed = false }) {
+    addPolyline({ path, color = '#477bff', weight = 2, opacity = 0.7, dashed = false, style }) {
       const latlngs = path.map(([lng, lat]) => toLatLng([lng, lat]))
+      const resolved = style || (dashed ? 'dashed' : 'solid')
       const line = L.polyline(latlngs, {
         color,
         weight,
         opacity,
-        dashArray: dashed ? '6 6' : null,
+        dashArray: DASH_ARRAY[resolved] ?? null,
+        // 点线用圆头，否则短划会被渲染成方块，看不出与虚线的区别
+        lineCap: resolved === 'dotted' ? 'round' : 'butt',
       })
       line.addTo(map)
       return { remove: () => line.remove(), bringToFront: () => line.bringToFront() }

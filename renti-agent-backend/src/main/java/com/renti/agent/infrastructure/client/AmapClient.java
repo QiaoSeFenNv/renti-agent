@@ -306,6 +306,78 @@ public class AmapClient implements MapProvider {
         return AmapResult.success(data);
     }
 
+    /**
+     * 步行路线规划（/v3/direction/walking）：返回距离/时长 + 沿路径坐标。
+     *
+     * <p>高德返回的 polyline 本身就是 GCJ02，无需坐标转换；按 step 分段给出，
+     * 相邻 step 的首尾坐标重复，拼接时去重。</p>
+     */
+    @Override
+    public AmapResult walkingRoute(double originLongitude, double originLatitude,
+                                   double destinationLongitude, double destinationLatitude) {
+        if (!available()) {
+            return AmapResult.skipped();
+        }
+        Map<String, Object> payload;
+        try {
+            payload = requestJson("/v3/direction/walking", Map.of(
+                    "origin", originLongitude + "," + originLatitude,
+                    "destination", destinationLongitude + "," + destinationLatitude));
+        } catch (Exception exception) {
+            return AmapResult.error(exception.getClass().getSimpleName() + ": " + exception.getMessage());
+        }
+        if (!"1".equals(text(payload.get("status")))) {
+            return AmapResult.error(firstNonEmpty(text(payload.get("info")), "walking route failed"));
+        }
+        var route = payload.get("route") instanceof Map<?, ?> map ? map : Map.of();
+        if (!(route.get("paths") instanceof List<?> paths) || paths.isEmpty()
+                || !(paths.get(0) instanceof Map<?, ?> best)) {
+            return AmapResult.empty("no walking route result");
+        }
+        var path = new ArrayList<double[]>();
+        if (best.get("steps") instanceof List<?> steps) {
+            for (var stepItem : steps) {
+                if (stepItem instanceof Map<?, ?> step) {
+                    appendPolyline(path, text(step.get("polyline")));
+                }
+            }
+        }
+        // 只有起终点两个坐标时没有补几何的意义，交给调用方保留天地图原始直线
+        if (path.size() < 3) {
+            return AmapResult.empty("walking route has no detailed polyline");
+        }
+        var data = new LinkedHashMap<String, Object>();
+        data.put("distanceM", optionalInt(best.get("distance")));
+        data.put("durationSeconds", optionalInt(best.get("duration")));
+        data.put("mode", "walking");
+        data.put("source", "amap_walking");
+        data.put("path", path);
+        return AmapResult.success(data);
+    }
+
+    /** "lng,lat;lng,lat;..."（GCJ02 原生）追加进 path，跳过与上一点完全相同的坐标 */
+    private static void appendPolyline(List<double[]> path, String polyline) {
+        if (polyline == null || polyline.isBlank()) {
+            return;
+        }
+        for (var point : polyline.split(";")) {
+            var parts = point.strip().split(",");
+            if (parts.length != 2) {
+                continue;
+            }
+            try {
+                var longitude = Double.parseDouble(parts[0].strip());
+                var latitude = Double.parseDouble(parts[1].strip());
+                var last = path.isEmpty() ? null : path.get(path.size() - 1);
+                if (last != null && last[0] == longitude && last[1] == latitude) {
+                    continue;
+                }
+                path.add(new double[]{longitude, latitude});
+            } catch (NumberFormatException ignored) {
+            }
+        }
+    }
+
     // ------------------------------------------------------------------ helpers
 
     @SuppressWarnings("unchecked")

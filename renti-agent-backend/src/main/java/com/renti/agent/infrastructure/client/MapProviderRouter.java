@@ -1,9 +1,14 @@
 package com.renti.agent.infrastructure.client;
 
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Function;
 
@@ -41,6 +46,16 @@ public class MapProviderRouter implements MapProvider {
             };
     /** 调用计数：provider:capability → 次数，管理页展示配额消耗 */
     private final Map<String, AtomicLong> counters = new ConcurrentHashMap<>();
+    /** 单条通勤线通常只有 2~3 个步行段，小池足够；守护线程避免拖住 JVM 关闭 */
+    private final ExecutorService walkingPool = Executors.newFixedThreadPool(4, runnable -> {
+        var thread = new Thread(runnable, "map-walking-enrich");
+        thread.setDaemon(true);
+        return thread;
+    });
+    /** 补几何是锦上添花：超时就退回天地图原始直线，不拖慢整条通勤查询 */
+    private static final long WALKING_TIMEOUT_SECONDS = 6;
+    /** 接缝小于该距离视为已闭合，不再补点（避免生成重复坐标） */
+    private static final double SEAM_TOLERANCE_METERS = 5;
 
     public MapProviderRouter(RentiProperties properties, TiandituClient tiandituClient,
                              AmapClient amapClient, GeocodeCacheRepository geocodeCacheRepository,
@@ -148,8 +163,140 @@ public class MapProviderRouter implements MapProvider {
     public AmapResult transitRoute(double originLongitude, double originLatitude,
                                    double destinationLongitude, double destinationLatitude, String city) {
         return cached("transit", key(originLongitude, originLatitude, destinationLongitude, destinationLatitude, city),
-                () -> route("transit", provider ->
-                        provider.transitRoute(originLongitude, originLatitude, destinationLongitude, destinationLatitude, city)));
+                () -> withWalkingGeometry(route("transit", provider ->
+                        provider.transitRoute(originLongitude, originLatitude, destinationLongitude, destinationLatitude, city))));
+    }
+
+    @Override
+    public AmapResult walkingRoute(double originLongitude, double originLatitude,
+                                   double destinationLongitude, double destinationLatitude) {
+        return cached("walking", key(originLongitude, originLatitude, destinationLongitude, destinationLatitude),
+                () -> route("walking", provider ->
+                        provider.walkingRoute(originLongitude, originLatitude, destinationLongitude, destinationLatitude)));
+    }
+
+    /**
+     * 给公交结果里的步行段补真实路径几何。
+     *
+     * <p>天地图公交接口的步行段 linePoint 只有起终点两个坐标，直接画出来就是一条横穿
+     * 街区、公园、建筑的直线（实测单段可达 400m 以上）。这里对每个几何缺失的步行段
+     * 并发请求一次步行路线规划（天地图 skipped → 降级高德），把 pathParts 里的 path
+     * 换成沿路坐标，再据此重建扁平 path。</p>
+     *
+     * <p>本方法在 {@link #cached} 的 loader 内执行，补出来的几何随公交结果一起进入
+     * Redis 热缓存，同一组起终点只付一次补齐成本。任一段补齐失败都保留天地图原始直线
+     * 并标记 geometry=straight，由前端渲染成「示意」样式，不影响其余分段。</p>
+     */
+    @SuppressWarnings("unchecked")
+    private AmapResult withWalkingGeometry(AmapResult transit) {
+        if (!transit.isSuccess() || !(transit.dataMap().get("pathParts") instanceof List<?> rawParts) || rawParts.isEmpty()) {
+            return transit;
+        }
+        var parts = new ArrayList<Map<String, Object>>();
+        for (var item : rawParts) {
+            if (item instanceof Map<?, ?> part) {
+                parts.add(new LinkedHashMap<>((Map<String, Object>) part));
+            }
+        }
+        var pending = new LinkedHashMap<Integer, Future<AmapResult>>();
+        for (var index = 0; index < parts.size(); index++) {
+            var part = parts.get(index);
+            var path = coordinates(part.get("path"));
+            // 乘车段的几何一律来自公交供应商本身，不需要也不应该改写
+            if (!"walk".equals(part.get("mode"))) {
+                part.put("geometry", "provider");
+                continue;
+            }
+            // 只补「只有起终点」的步行段：3 个点以上说明上游已经给了可用几何
+            if (path.size() != 2) {
+                part.put("geometry", "provider");
+                continue;
+            }
+            var from = path.get(0);
+            var to = path.get(1);
+            pending.put(index, walkingPool.submit(() -> walkingRoute(from[0], from[1], to[0], to[1])));
+        }
+        for (var entry : pending.entrySet()) {
+            var part = parts.get(entry.getKey());
+            // 此刻 part 里还是天地图原始的两点直线，取来做首尾衔接
+            var original = coordinates(part.get("path"));
+            List<double[]> detailed = List.of();
+            try {
+                var result = entry.getValue().get(WALKING_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+                if (result.isSuccess()) {
+                    detailed = coordinates(result.dataMap().get("path"));
+                }
+            } catch (InterruptedException exception) {
+                Thread.currentThread().interrupt();
+            } catch (Exception exception) {
+                log.debug("walking geometry enrich failed: {}", exception.getMessage());
+            }
+            if (detailed.size() > 2) {
+                part.put("path", stitchEnds(original, detailed));
+                part.put("geometry", "routed");
+            } else {
+                part.put("geometry", "straight");
+            }
+        }
+        var flat = new ArrayList<double[]>();
+        for (var part : parts) {
+            flat.addAll(coordinates(part.get("path")));
+        }
+        var data = new LinkedHashMap<>(transit.dataMap());
+        data.put("pathParts", parts);
+        if (!flat.isEmpty()) {
+            data.put("path", flat);
+        }
+        return AmapResult.success(data);
+    }
+
+    /**
+     * 把补出来的步行几何接回原分段的首尾。
+     *
+     * <p>步行规划会把起终点吸附到最近的可步行道路：房源在小区院内时，返回的路径可能
+     * 停在小区门口（实测差 56m）。不接回去就会在换乘接缝和终点处留下缺口，正是这次
+     * 要消除的那类视觉断裂。</p>
+     */
+    private static List<double[]> stitchEnds(List<double[]> original, List<double[]> detailed) {
+        if (original.size() < 2) {
+            return detailed;
+        }
+        var stitched = new ArrayList<double[]>(detailed.size() + 2);
+        var head = original.get(0);
+        var tail = original.get(original.size() - 1);
+        if (metersBetween(head, detailed.get(0)) > SEAM_TOLERANCE_METERS) {
+            stitched.add(head);
+        }
+        stitched.addAll(detailed);
+        if (metersBetween(tail, detailed.get(detailed.size() - 1)) > SEAM_TOLERANCE_METERS) {
+            stitched.add(tail);
+        }
+        return stitched;
+    }
+
+    /** 等距圆近似：城市尺度（几百米）误差可忽略，只用来判断接缝要不要补点 */
+    private static double metersBetween(double[] from, double[] to) {
+        var latitudeRadians = Math.toRadians((from[1] + to[1]) / 2);
+        var longitudeMeters = (to[0] - from[0]) * 111_320 * Math.cos(latitudeRadians);
+        var latitudeMeters = (to[1] - from[1]) * 110_540;
+        return Math.hypot(longitudeMeters, latitudeMeters);
+    }
+
+    /** 兼容新鲜结果的 double[] 与缓存回读的 List&lt;Number&gt; 两种坐标形状 */
+    private static List<double[]> coordinates(Object value) {
+        if (!(value instanceof List<?> rows)) {
+            return List.of();
+        }
+        var out = new ArrayList<double[]>(rows.size());
+        for (var row : rows) {
+            if (row instanceof double[] pair && pair.length == 2) {
+                out.add(pair);
+            } else if (row instanceof List<?> pair && pair.size() == 2
+                    && pair.get(0) instanceof Number longitude && pair.get(1) instanceof Number latitude) {
+                out.add(new double[]{longitude.doubleValue(), latitude.doubleValue()});
+            }
+        }
+        return out;
     }
 
     /**

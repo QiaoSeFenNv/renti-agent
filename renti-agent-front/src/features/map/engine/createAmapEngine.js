@@ -75,16 +75,20 @@ export async function createAmapEngine({ container, center, zoom }) {
       return { remove: () => circle.setMap(null) }
     },
 
-    addPolyline({ path, color = '#477bff', weight = 3, opacity = 0.8, dashed = false }) {
+    addPolyline({ path, color = '#477bff', weight = 3, opacity = 0.8, dashed = false, style }) {
+      // solid 实线 / dashed 长虚线（乘车段）/ dotted 圆点线（步行段）
+      const resolved = style || (dashed ? 'dashed' : 'solid')
       const line = new AMap.Polyline({
         path,
         strokeColor: color,
         strokeWeight: weight,
         strokeOpacity: opacity,
-        strokeStyle: dashed ? 'dashed' : 'solid',
+        strokeStyle: resolved === 'solid' ? 'solid' : 'dashed',
+        strokeDasharray: resolved === 'dotted' ? [2, 8] : [10, 8],
+        lineCap: resolved === 'dotted' ? 'round' : 'butt',
         zIndex: 220,
         bubble: true,
-        showDir: true,
+        showDir: resolved !== 'dotted',
       })
       map.add(line)
       return { remove: () => line.setMap(null) }

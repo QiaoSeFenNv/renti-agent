@@ -324,8 +324,10 @@ public class TiandituClient implements MapProvider {
         }
         Map<String, Object> bestLine = null;
         int bestDuration = Integer.MAX_VALUE;
+        boolean bestHasPath = false;
         for (var candidate : candidates) {
-            int totalSeconds = 0;
+            int candidateMinutes = 0;
+            var candidateHasPath = false;
             if (candidate.get("segments") instanceof List<?> segments) {
                 for (var segmentItem : segments) {
                     if (!(segmentItem instanceof Map<?, ?> segment) || !(segment.get("segmentLine") instanceof List<?> legs)) {
@@ -333,15 +335,23 @@ public class TiandituClient implements MapProvider {
                     }
                     for (var legItem : legs) {
                         if (legItem instanceof Map<?, ?> leg) {
-                            totalSeconds += intOr(leg.get("segmentTime"), 0);
+                            candidateMinutes += intOr(leg.get("segmentTime"), 0);
+                            if (leg.get("linePoint") instanceof String lp && !lp.isBlank()) {
+                                candidateHasPath = true;
+                            }
                         }
                     }
                 }
             }
-            // 优先选时长最短的方案；同分时保留先遍历到的
-            if (bestLine == null || totalSeconds < bestDuration) {
+            // 带路径的方案优先：选中一个没有 linePoint 的方案会让整条通勤线画不出来。
+            // 同为带路径（或同为不带）时再比时长，时长相同保留先遍历到的。
+            var better = bestLine == null
+                    || (candidateHasPath && !bestHasPath)
+                    || (candidateHasPath == bestHasPath && candidateMinutes < bestDuration);
+            if (better) {
                 bestLine = candidate;
-                bestDuration = totalSeconds;
+                bestDuration = candidateMinutes;
+                bestHasPath = candidateHasPath;
             }
         }
         if (bestLine == null) {
@@ -353,6 +363,7 @@ public class TiandituClient implements MapProvider {
         int walkingDistance = 0;
         var lineNames = new ArrayList<String>();
         var transitPath = new ArrayList<double[]>();
+        var transitPathParts = new ArrayList<Map<String, Object>>();
         if (bestLine.get("segments") instanceof List<?> segments) {
             for (var segmentItem : segments) {
                 if (!(segmentItem instanceof Map<?, ?> segment) || !(segment.get("segmentLine") instanceof List<?> legs)) {
@@ -373,18 +384,18 @@ public class TiandituClient implements MapProvider {
                     if (!walking && !lineName.isEmpty()) {
                         lineNames.add(lineName);
                     }
-                    // 分段路径坐标（linePoint = "lng,lat;lng,lat;..." 的 WGS84 串）
+                    // 按 leg 输出带类型的分段：步行段的 linePoint 只有起终点两个坐标，
+                    // 调用方（MapProviderRouter）据此补真实步行几何，前端据此分样式渲染。
                     if (leg.get("linePoint") instanceof String lp && !lp.isBlank()) {
-                        for (var point : lp.split(";")) {
-                            var parts = point.strip().split(",");
-                            if (parts.length == 2) {
-                                try {
-                                    var wgsLng = Double.parseDouble(parts[0].strip());
-                                    var wgsLat = Double.parseDouble(parts[1].strip());
-                                    transitPath.add(GcjWgsConverter.wgs84ToGcj02(wgsLng, wgsLat));
-                                } catch (NumberFormatException ignored) {
-                                }
-                            }
+                        var legPath = parseTransitPath(lp);
+                        if (!legPath.isEmpty()) {
+                            transitPath.addAll(legPath);
+                            var part = new LinkedHashMap<String, Object>();
+                            part.put("mode", walking ? "walk" : "ride");
+                            part.put("lineName", lineName);
+                            part.put("distanceM", legDistance);
+                            part.put("path", legPath);
+                            transitPathParts.add(part);
                         }
                     }
                 }
@@ -406,8 +417,34 @@ public class TiandituClient implements MapProvider {
         data.put("source", "tianditu_transit");
         if (!transitPath.isEmpty()) {
             data.put("path", transitPath);
+            data.put("pathParts", transitPathParts);
         }
         return AmapResult.success(data);
+    }
+
+    /** 天地图未开放步行路径规划接口（/walk、/walking 均 404）：交由路由降级到高德 */
+    @Override
+    public AmapResult walkingRoute(double originLongitude, double originLatitude,
+                                   double destinationLongitude, double destinationLatitude) {
+        return AmapResult.skipped();
+    }
+
+    private List<double[]> parseTransitPath(String linePoint) {
+        var result = new ArrayList<double[]>();
+        for (var point : linePoint.split(";")) {
+            var parts = point.strip().split(",");
+            if (parts.length != 2) {
+                continue;
+            }
+            try {
+                var wgsLng = Double.parseDouble(parts[0].strip());
+                var wgsLat = Double.parseDouble(parts[1].strip());
+                var gcj = GcjWgsConverter.wgs84ToGcj02(wgsLng, wgsLat);
+                result.add(new double[]{gcj[0], gcj[1]});
+            } catch (NumberFormatException ignored) {
+            }
+        }
+        return result;
     }
 
     // ------------------------------------------------------------------ helpers

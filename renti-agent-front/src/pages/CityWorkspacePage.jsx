@@ -214,7 +214,7 @@ function CityWorkspacePage() {
     }
   }, [mapReady, engineRef, anchors])
 
-  /** 选中房源 → 从每个锚点画公交（虚线）路线 */
+  /** 选中房源 → 从每个锚点画公交（虚线）+ 自驾（实线）两条真实路线 */
   useEffect(() => {
     const engine = engineRef.current
     if (!mapReady || !engine) return undefined
@@ -251,7 +251,7 @@ function CityWorkspacePage() {
       return `${prefix}${parts.filter(Boolean).join(' · ')}`
     }
 
-    /** 为某个锚点请求公交路线 */
+    /** 为某个锚点请求公交 + 自驾两条路线 */
     const fetchRoute = (place, color) => {
       const anchorLng = Number(place.longitude)
       const anchorLat = Number(place.latitude)
@@ -264,45 +264,57 @@ function CityWorkspacePage() {
           destinationLongitude: listingLng,
           destinationLatitude: listingLat,
           city: currentCity,
-          mode: 'transit',
+          mode: 'both',
         })
         .then((data) => {
           // effect 已被清理（StrictMode 重挂载 / 切换房源）→ 丢弃迟到的响应，
           // 既不画新线也不改 ref，否则会和下一轮的占位线/路线重叠
           if (cancelled) return
           const transit = data?.transit
-          const tPath = transit?.path
+          const tPath = Array.isArray(transit?.path) ? transit.path : []
+          const driving = data?.driving
+          const dPath = Array.isArray(driving?.path) ? driving.path : []
 
-          // 只在接口返回有效公交路径后绘制，避免空响应或错误响应产生误导性连线。
-          // 天地图公交分段之间可能相隔数百米，不能把相邻分段首尾强行连成一条跳线。
-          if (data?.ok && tPath && tPath.length > 1) {
-            const pathParts = []
-            let currentPart = [tPath[0]]
-            const maxSegmentGapMeters = 300
-            const toMeters = (from, to) => {
-              const latitudeRadians = ((Number(from[1]) + Number(to[1])) / 2) * (Math.PI / 180)
-              const longitudeMeters = (Number(to[0]) - Number(from[0])) * 111320 * Math.cos(latitudeRadians)
-              const latitudeMeters = (Number(to[1]) - Number(from[1])) * 110540
-              return Math.hypot(longitudeMeters, latitudeMeters)
-            }
-            tPath.slice(1).forEach((point) => {
-              const previous = currentPart[currentPart.length - 1]
-              if (toMeters(previous, point) > maxSegmentGapMeters) {
-                if (currentPart.length > 1) pathParts.push(currentPart)
-                currentPart = [point]
-              } else {
-                currentPart.push(point)
+          // 自驾实线：更粗更实，作为公交虚线的底衬（先画，公交压在上面）
+          if (data?.ok && dPath.length > 1) {
+            connectLinesRef.current.push(engine.addPolyline({
+              path: dPath,
+              color,
+              weight: 5,
+              opacity: 1,
+              style: 'solid',
+            }))
+            const dMid = dPath[Math.floor(dPath.length * 0.72)]
+            if (dMid) {
+              const label = makeLabel(driving, '自驾 ')
+              if (label) {
+                connectLinesRef.current.push(engine.addMarker({
+                  lnglat: dMid,
+                  anchor: 'bottom',
+                  zIndex: 240,
+                  html: `<span class="whitespace-nowrap rounded-full px-2.5 py-1 text-[12px] font-bold text-white ring-2 shadow-lg" style="background:${color}">${escapeHtml(label)}</span>`,
+                }))
               }
-            })
-            if (currentPart.length > 1) pathParts.push(currentPart)
+            }
+          }
 
-            pathParts.forEach((path) => {
+          // 公交：按后端给的分段类型分别渲染。天地图公交接口的步行段原本只有起终点
+          // 两个坐标，后端已用步行路线规划补成沿路几何（geometry=routed）；补不到的
+          // 仍是直线（geometry=straight），画成圆点线表示「示意」，不冒充真实路径。
+          if (data?.ok && tPath.length > 1) {
+            const parts = Array.isArray(transit?.pathParts) && transit.pathParts.length > 0
+              ? transit.pathParts
+              : [{ mode: 'ride', path: tPath }]
+            parts.forEach((part) => {
+              const path = Array.isArray(part?.path) ? part.path : []
+              if (path.length < 2) return
+              const walking = part?.mode === 'walk'
               connectLinesRef.current.push(engine.addPolyline({
                 path,
                 color,
-                weight: 4,
-                opacity: 0.9,
-                dashed: true,
+                weight: walking ? 3 : 4,
+                opacity: walking ? 0.6 : 0.9,
+                style: walking ? 'dotted' : 'dashed',
               }))
             })
             const tMid = tPath[Math.floor(tPath.length * 0.28)]
@@ -313,7 +325,7 @@ function CityWorkspacePage() {
                   lnglat: tMid,
                   anchor: 'bottom',
                   zIndex: 240,
-                  html: `<span class="whitespace-nowrap rounded-full px-2.5 py-1 text-[12px] font-bold ring-2 shadow-lg backdrop-blur" style="background:#111827;color:#fff">${label}</span>`,
+                  html: `<span class="whitespace-nowrap rounded-full px-2.5 py-1 text-[12px] font-bold ring-2 shadow-lg backdrop-blur" style="background:#111827;color:#fff">${escapeHtml(label)}</span>`,
                 }))
               }
             }

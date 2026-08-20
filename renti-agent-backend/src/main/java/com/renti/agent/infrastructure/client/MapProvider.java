@@ -1,7 +1,7 @@
 package com.renti.agent.infrastructure.client;
 
 /**
- * 地图服务能力接口：六个能力与 {@link AmapClient} 现有方法一一对应。
+ * 地图服务能力接口：七个能力与 {@link AmapClient} 现有方法一一对应。
  *
  * <p>约定：所有出入参坐标一律 GCJ02；实现内部如需其它坐标系（如天地图 CGCS2000）
  * 自行转换，调用方无感。返回统一使用 {@link AmapClient.AmapResult}
@@ -35,4 +35,14 @@ public interface MapProvider {
     /** 公交/地铁路线规划 */
     AmapClient.AmapResult transitRoute(double originLongitude, double originLatitude,
                                        double destinationLongitude, double destinationLatitude, String city);
+
+    /**
+     * 两点步行路线（含沿路径坐标）。
+     *
+     * <p>天地图未开放步行规划接口，公交结果里的步行段只给起终点两个坐标；
+     * 直接画出来就是一条横穿街区的直线。本能力用于给这些步行段补真实几何，
+     * 不支持的供应商返回 skipped 由路由降级到下一家。</p>
+     */
+    AmapClient.AmapResult walkingRoute(double originLongitude, double originLatitude,
+                                       double destinationLongitude, double destinationLatitude);
 }
