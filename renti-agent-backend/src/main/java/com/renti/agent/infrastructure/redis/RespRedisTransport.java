@@ -64,6 +64,11 @@ public class RespRedisTransport implements RedisTransport {
     }
 
     @Override
+    public void flushdb() {
+        connection.sync().flushdb();
+    }
+
+    @Override
     public String infoMemory() {
         return connection.sync().info("memory");
     }

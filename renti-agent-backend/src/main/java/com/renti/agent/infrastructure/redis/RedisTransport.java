@@ -41,6 +41,9 @@ public interface RedisTransport extends AutoCloseable {
     /** 当前库的键总数 */
     long dbsize();
 
+    /** 清空当前库所有键 */
+    void flushdb();
+
     /** INFO memory 原文（用于回显内存水位） */
     String infoMemory();
 

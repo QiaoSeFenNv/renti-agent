@@ -81,12 +81,7 @@ public class MapProviderRouter implements MapProvider {
 
     /** 当前生效的供应商链（已启用 + 按序），供管理页与降级路由使用 */
     public List<MapProvider> providerChain() {
-        var order = integrationSettings.mapProviderOrder(configuredProvider());
-        var chain = new java.util.ArrayList<MapProvider>();
-        for (var nameItem : order) {
-            chain.add("amap".equals(nameItem) ? amapClient : tiandituClient);
-        }
-        return chain;
+        return providerChain(configuredProvider());
     }
 
     public MapProvider providerByName(String providerName) {
@@ -340,10 +335,24 @@ public class MapProviderRouter implements MapProvider {
 
     // ------------------------------------------------------------------ routing
 
+    private List<MapProvider> providerChain(String fallbackPrimary) {
+        var order = integrationSettings.mapProviderOrder(fallbackPrimary);
+        var chain = new java.util.ArrayList<MapProvider>();
+        for (var nameItem : order) {
+            chain.add("amap".equals(nameItem) ? amapClient : tiandituClient);
+        }
+        return chain;
+    }
+
     private AmapResult route(String capability, Function<MapProvider, AmapResult> call) {
+        // 公交路线（transit）优先查高德，因为高德返回完整沿路几何、天地图是抽稀几何；
+        // 其他能力跟随管理端配置的供应商顺序（默认天地图优先）。
+        var chain = "transit".equals(capability)
+                ? List.of(amapClient, tiandituClient)
+                : providerChain();
         AmapResult last = null;
         MapProvider lastTried = null;
-        for (var provider : providerChain()) {
+        for (var provider : chain) {
             if (!provider.available()) {
                 continue;
             }

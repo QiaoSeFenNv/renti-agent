@@ -257,7 +257,8 @@ public class AmapClient implements MapProvider {
         return AmapResult.success(data);
     }
 
-    /** 公交/地铁路线规划（/v3/direction/transit/integrated），取最优方案摘要 */
+    /** 公交/地铁路线规划（/v3/direction/transit/integrated），返回完整路径坐标与分段。 */
+    @Override
     public AmapResult transitRoute(double originLongitude, double originLatitude,
                                    double destinationLongitude, double destinationLatitude, String city) {
         if (!available()) {
@@ -281,28 +282,78 @@ public class AmapClient implements MapProvider {
                 || !(transits.get(0) instanceof Map<?, ?> best)) {
             return AmapResult.empty("no transit route result");
         }
+
         var lines = new ArrayList<String>();
+        var transitPath = new ArrayList<double[]>();
+        var transitPathParts = new ArrayList<Map<String, Object>>();
+        int totalDistance = 0;
+
         if (best.get("segments") instanceof List<?> segments) {
-            for (var segment : segments) {
-                if (!(segment instanceof Map<?, ?> seg) || !(seg.get("bus") instanceof Map<?, ?> bus)
-                        || !(bus.get("buslines") instanceof List<?> buslines) || buslines.isEmpty()
-                        || !(buslines.get(0) instanceof Map<?, ?> line)) {
+            for (var segmentItem : segments) {
+                if (!(segmentItem instanceof Map<?, ?> seg)) {
                     continue;
                 }
-                var name = text(line.get("name"));
-                if (!name.isEmpty()) {
-                    lines.add(name);
+                // 步行段：steps[].polyline
+                if (seg.get("walking") instanceof Map<?, ?> walking) {
+                    var walkPath = new ArrayList<double[]>();
+                    int walkDistance = 0;
+                    if (walking.get("steps") instanceof List<?> steps) {
+                        for (var stepItem : steps) {
+                            if (stepItem instanceof Map<?, ?> step) {
+                                appendPolyline(walkPath, text(step.get("polyline")));
+                                walkDistance += intOr((Object) step.get("distance"), 0);
+                            }
+                        }
+                    }
+                    if (!walkPath.isEmpty()) {
+                        transitPath.addAll(walkPath);
+                        totalDistance += walkDistance;
+                        var part = new LinkedHashMap<String, Object>();
+                        part.put("mode", "walk");
+                        part.put("lineName", "");
+                        part.put("distanceM", walkDistance);
+                        part.put("path", walkPath);
+                        transitPathParts.add(part);
+                    }
+                }
+                // 公交/地铁段：buslines[0].polyline
+                if (seg.get("bus") instanceof Map<?, ?> bus) {
+                    if (bus.get("buslines") instanceof List<?> buslines && !buslines.isEmpty()
+                            && buslines.get(0) instanceof Map<?, ?> busline) {
+                        var name = text(busline.get("name"));
+                        if (!name.isEmpty()) {
+                            lines.add(name);
+                        }
+                        var ridePath = new ArrayList<double[]>();
+                        appendPolyline(ridePath, text(busline.get("polyline")));
+                        if (!ridePath.isEmpty()) {
+                            transitPath.addAll(ridePath);
+                            int rideDistance = intOr((Object) busline.get("distance"), 0);
+                            totalDistance += rideDistance;
+                            var part = new LinkedHashMap<String, Object>();
+                            part.put("mode", "ride");
+                            part.put("lineName", name);
+                            part.put("distanceM", rideDistance);
+                            part.put("path", ridePath);
+                            transitPathParts.add(part);
+                        }
+                    }
                 }
             }
         }
+
         var data = new LinkedHashMap<String, Object>();
-        data.put("distanceM", optionalInt(best.get("distance")));
+        data.put("distanceM", totalDistance > 0 ? totalDistance : optionalInt(best.get("distance")));
         data.put("durationSeconds", optionalInt(best.get("duration")));
         data.put("walkingDistanceM", optionalInt(best.get("walking_distance")));
         data.put("cost", text(best.get("cost")));
         data.put("lines", lines);
         data.put("mode", "transit");
         data.put("source", "amap_transit");
+        if (!transitPath.isEmpty()) {
+            data.put("path", transitPath);
+            data.put("pathParts", transitPathParts);
+        }
         return AmapResult.success(data);
     }
 
@@ -455,5 +506,17 @@ public class AmapClient implements MapProvider {
             }
         }
         return "";
+    }
+
+    /** 字符串/数字统一取整暂存值 */
+    private static int intOr(Object value, int fallback) {
+        if (value == null || "".equals(value)) {
+            return fallback;
+        }
+        try {
+            return (int) Double.parseDouble(String.valueOf(value));
+        } catch (NumberFormatException exception) {
+            return fallback;
+        }
     }
 }

@@ -48,6 +48,35 @@ public class RedisAdminController {
         return body;
     }
 
+    /** 清空全部 Redis 实例数据（FLUSHDB）——上线前清理旧缓存用，会丢失所有缓存/限流/锁状态 */
+    @PostMapping("/redis-flush")
+    public Map<String, Object> flush(@CurrentAdmin AdminPrincipal admin) {
+        var config = integrationSettings.redis();
+        var cleared = 0;
+        var failed = new ArrayList<String>();
+        for (var instance : config.instances()) {
+            var instanceCleared = router.onInstance(instance.name(), transport -> {
+                transport.flushdb();
+                return true;
+            });
+            if (Boolean.TRUE.equals(instanceCleared)) {
+                cleared++;
+            } else {
+                failed.add(instance.name());
+            }
+        }
+        log.info("Admin {} flushed Redis cluster: {}/{} instance(s) cleared{}", admin.username(),
+                cleared, config.instances().size(), failed.isEmpty() ? "" : ", failed=" + failed);
+        var body = new LinkedHashMap<String, Object>();
+        body.put("ok", true);
+        body.put("cleared", cleared);
+        body.put("failed", failed);
+        body.put("summary", config.instances().isEmpty()
+                ? "未配置任何 Redis 实例。"
+                : "已清空 " + cleared + "/" + config.instances().size() + " 个实例。" + (failed.isEmpty() ? "" : " 失败实例：" + failed));
+        return body;
+    }
+
     /** 单实例探活：写一个 10 秒过期的探针键并读回，确认既能连上也能写 */
     private Map<String, Object> probe(IntegrationSettingsService.RedisInstance instance, String keyPrefix) {
         var row = new LinkedHashMap<String, Object>();

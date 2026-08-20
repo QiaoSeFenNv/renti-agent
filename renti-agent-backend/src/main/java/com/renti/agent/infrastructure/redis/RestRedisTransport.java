@@ -86,6 +86,11 @@ public class RestRedisTransport implements RedisTransport {
     }
 
     @Override
+    public void flushdb() {
+        execute("FLUSHDB");
+    }
+
+    @Override
     public String infoMemory() {
         var result = execute("INFO", "memory");
         return result == null ? "" : String.valueOf(result);
