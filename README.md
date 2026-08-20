@@ -94,12 +94,8 @@ npm run dev
 - 🎯 通勤时间分析与生活配套评估
 - 📈 管理后台：数据采集、审核、观测
 
-## 文档
-
-- [后端架构规范](renti-agent-backend/docs/CONVENTIONS.md)
-- [API 契约](renti-agent-backend/docs/API-CONTRACT.md)
-- [AI 服务契约](renti-agent-backend/docs/AGENT-SERVICE-CONTRACT.md)
-- [前端设计规范](renti-agent-front/docs/DESIGN-SPEC.md)
+## 友联
+linux.do 社区 — 活跃的中文 AI/技术交流社区，学习和使用了很多ai编程方案。
 
 ## 许可证
 
