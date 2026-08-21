@@ -64,6 +64,12 @@ renti-agent-front/review.js
 *.png
 *.jpeg
 
+# README 产品截图（需要随仓库发布）
+!assets/images/
+!assets/images/*.png
+!assets/images/*.jpg
+!assets/images/*.jpeg
+
 # 空文件，防止误提交
 save_import.json
 
