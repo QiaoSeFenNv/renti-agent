@@ -53,8 +53,29 @@ public class IntegrationSettingsService {
         }
     }
 
-    /** 地图供应商 Key：DB 优先、env 兜底，改后即时生效 */
-    public record MapKeys(String tiandituServerKey, String amapWebServiceKey) {
+    /**
+     * 地图供应商 Key：DB 优先、env 兜底，改后即时生效。
+     * 每个供应商支持多 Key（号池），按序调用，429/失效自动切下一把。
+     * tiandituServerKey/amapWebServiceKey 为兼容旧单 key 字段（取第一把），
+     * tiandituServerKeys/amapWebServiceKeys 为号池完整列表（优先）。
+     */
+    public record MapKeys(String tiandituServerKey, List<String> tiandituServerKeys,
+                          String amapWebServiceKey, List<String> amapWebServiceKeys) {
+
+        public MapKeys {
+            // 标准化：列表为空但单 key 存在时，用单 key 构造列表
+            if ((tiandituServerKeys == null || tiandituServerKeys.isEmpty())
+                    && tiandituServerKey != null && !tiandituServerKey.isBlank()) {
+                tiandituServerKeys = List.of(tiandituServerKey);
+            }
+            if ((amapWebServiceKeys == null || amapWebServiceKeys.isEmpty())
+                    && amapWebServiceKey != null && !amapWebServiceKey.isBlank()) {
+                amapWebServiceKeys = List.of(amapWebServiceKey);
+            }
+            // 确保返回不可变列表
+            tiandituServerKeys = tiandituServerKeys == null ? List.of() : List.copyOf(tiandituServerKeys);
+            amapWebServiceKeys = amapWebServiceKeys == null ? List.of() : List.copyOf(amapWebServiceKeys);
+        }
     }
 
     /**
@@ -241,12 +262,28 @@ public class IntegrationSettingsService {
         return result;
     }
 
-    /** 地图 Key：DB（mapProviders 段）配置，无 env 兜底 */
+    /** 地图 Key：DB（mapProviders 段）配置，无 env 兜底。支持号池（列表）与旧单 key（字符串）两种形态 */
+    @SuppressWarnings("unchecked")
     public MapKeys mapKeys() {
         var section = section("mapProviders");
+        var tiandituLegacy = str(section, "tiandituServerKey", "");
+        var amapLegacy = str(section, "amapWebServiceKey", "");
         return new MapKeys(
-                str(section, "tiandituServerKey", ""),
-                str(section, "amapWebServiceKey", ""));
+                tiandituLegacy,
+                stringList(section, "tiandituServerKeys"),
+                amapLegacy,
+                stringList(section, "amapWebServiceKeys"));
+    }
+
+    /** 读取配置里的字符串列表字段（号池形态） */
+    private List<String> stringList(Map<String, Object> section, String key) {
+        if (section.get(key) instanceof List<?> list) {
+            return list.stream()
+                    .map(String::valueOf)
+                    .filter(item -> !item.isBlank())
+                    .toList();
+        }
+        return List.of();
     }
 
     /**

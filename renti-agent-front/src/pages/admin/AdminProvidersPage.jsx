@@ -3,7 +3,6 @@ import Badge from '../../components/ui/Badge.jsx'
 import Button from '../../components/ui/Button.jsx'
 import { Card, CardBody, CardHeader } from '../../components/ui/Card.jsx'
 import { SelectField, TextField } from '../../components/ui/Input.jsx'
-import SecretField from '../../features/admin/components/SecretField.jsx'
 import { ErrorBar, SuccessBar } from '../../features/admin/components/Notice.jsx'
 import { LoadingBlock } from '../../components/ui/Feedback.jsx'
 import { useAsyncData, useFlash } from '../../features/admin/hooks.js'
@@ -164,11 +163,14 @@ function AdminProvidersPage() {
   const turnstileProviders = turnstileDraft ?? (Array.isArray(read(integrations?.turnstile, 'providers')) ? integrations.turnstile.providers : [])
   const mapProviders = mapDraft ?? (Array.isArray(mapData?.providers) ? mapData.providers : [])
 
-  // 地图数据加载后，用实际 key 原文预填 mapKeys 草稿（仅首次）
+  // 地图数据加载后，用实际 key 原文预填 mapKeys 草稿（仅首次）——号池形态预填为数组
   useEffect(() => {
     if (mapData?.providers && Object.keys(mapKeys).length === 0) {
       const initial = {}
-      mapData.providers.forEach((row) => { if (row.key) initial[row.name] = row.key })
+      mapData.providers.forEach((row) => {
+        if (Array.isArray(row.keysList) && row.keysList.length > 0) initial[row.name] = row.keysList
+        else if (row.key) initial[row.name] = [row.key]
+      })
       if (Object.keys(initial).length > 0) setMapKeys(initial)
     }
   }, [mapData])
@@ -236,7 +238,7 @@ function AdminProvidersPage() {
       await apiClient.put('/api/admin/map-providers', {
         order: mapProviders.map((r) => r.name),
         enabled: Object.fromEntries(mapProviders.map((r) => [r.name, Boolean(r.enabled)])),
-        keys: Object.fromEntries(Object.entries(mapKeys).map(([k, v]) => [k, String(v || '').trim()]).filter(([, v]) => v !== '')),
+        keys: Object.fromEntries(Object.entries(mapKeys).map(([k, v]) => [k, Array.isArray(v) ? v : String(v || '').trim()]).filter(([, v]) => (Array.isArray(v) ? v.length > 0 : v !== ''))),
       })
       showFlash('地图提供商已保存并即时生效'); setMapDraft(null); setMapKeys({}); reloadMap()
     } catch (e) { setSaveError(e) } finally { setSaving(false) }
@@ -419,26 +421,7 @@ function AdminProvidersPage() {
             <div className="space-y-3">
               {mapProviders.length === 0 && <p className="py-2 text-xs text-ink-400">暂无提供商</p>}
               {mapProviders.map((row, index) => (
-                <div key={row.name} className="cel-ink bg-crest/5 p-4">
-                  <div className="mb-2 flex flex-wrap items-center gap-3">
-                    <label className="flex items-center gap-2 text-sm font-medium text-ink-800">
-                      <input type="checkbox" checked={Boolean(row.enabled)} onChange={() => toggleMap(row.name)} className="accent-track" />
-                      <span className="font-mono">#{index + 1}</span> {row.label}
-                    </label>
-                    <span className="ml-auto flex gap-1">
-                      <Button size="sm" variant="ghost" disabled={index === 0} onClick={() => moveMap(index, -1)}>上移</Button>
-                      <Button size="sm" variant="ghost" disabled={index === mapProviders.length - 1} onClick={() => moveMap(index, 1)}>下移</Button>
-                    </span>
-                  </div>
-                  <SecretField
-                    label={`服务端 Key${row.keyMasked ? '' : '（当前未配置）'}`}
-                    value={mapKeys[row.name] ?? ''}
-                    onChange={(v) => setMapKeys((prev) => ({ ...prev, [row.name]: v }))}
-                    placeholder="留空则不修改；填 - 表示清空该 Key"
-                    configured={row.keyConfigured}
-                    maskedValue={row.keyMasked}
-                  />
-                </div>
+                <MapProviderKeysEditor key={row.name} row={row} index={index} values={mapKeys} onChange={setMapKeys} onToggle={() => toggleMap(row.name)} onMove={moveMap} total={mapProviders.length} />
               ))}
               {/* 天地图瓦片 Key 池 */}
               <TileKeyPoolSection />
@@ -467,6 +450,54 @@ function AdminProvidersPage() {
           )}
         </CardBody>
       </Card>
+    </div>
+  )
+}
+
+/** 地图供应商服务端 Key 号池编辑器：多行输入，每行一个 Key，按行序调用 429/失效自动切下一把 */
+function MapProviderKeysEditor({ row, index, values, onChange, onToggle, onMove, total }) {
+  const [text, setText] = useState(() => {
+    const val = values[row.name]
+    return Array.isArray(val) ? val.join('\n') : String(val || '')
+  })
+
+  // 依赖 values 变化时同步本地文本（外部 reload 回填）
+  useEffect(() => {
+    const val = values[row.name]
+    const next = Array.isArray(val) ? val.join('\n') : String(val || '')
+    if (next !== text) setText(next)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [values])
+
+  const update = (nextText) => {
+    setText(nextText)
+    const keys = nextText.split('\n').map((k) => k.trim()).filter(Boolean)
+    onChange((prev) => ({ ...prev, [row.name]: keys }))
+  }
+
+  return (
+    <div className="cel-ink bg-crest/5 p-4">
+      <div className="mb-2 flex flex-wrap items-center gap-3">
+        <label className="flex items-center gap-2 text-sm font-medium text-ink-800">
+          <input type="checkbox" checked={Boolean(row.enabled)} onChange={onToggle} className="accent-track" />
+          <span className="font-mono">#{index + 1}</span> {row.label}
+        </label>
+        <span className="ml-auto flex gap-1">
+          <Button size="sm" variant="ghost" disabled={index === 0} onClick={() => onMove(index, -1)}>上移</Button>
+          <Button size="sm" variant="ghost" disabled={index === total - 1} onClick={() => onMove(index, 1)}>下移</Button>
+        </span>
+      </div>
+      {row.keyPoolSize > 0 && <Badge tone={row.keyConfigured ? 'success' : 'warning'}>号池 {row.keyPoolSize} 把</Badge>}
+      {row.keyConfigured ? <Badge tone="success">Key 已配置</Badge> : <Badge tone="warning">Key 未配置</Badge>}
+      <label className="mb-1 mt-2 block text-xs text-ink-500">服务端 Key 号池（每行一个 Key，按行序调用，429/失效自动切下一把；全部失效才降级到下一家）</label>
+      <textarea
+        value={text}
+        onChange={(e) => update(e.target.value)}
+        rows={Math.max(2, Math.min(text.split('\n').length + 1, 6))}
+        placeholder="每行输入一个服务端 Key"
+        className="w-full rounded-lg bg-white/[0.03] px-3 py-2 font-mono text-xs text-ink-900 ring-1 ring-white/10 focus:outline-none focus:ring-brand-500 scrollbar-thin"
+        spellCheck="false"
+      />
     </div>
   )
 }

@@ -47,15 +47,21 @@ public class MapProviderAdminController {
         for (var known : KNOWN) {
             var name = known.get("name");
             var provider = mapProviderRouter.providerByName(name);
-            var key = "amap".equals(name) ? keys.amapWebServiceKey() : keys.tiandituServerKey();
+            var keyList = "amap".equals(name) ? keys.amapWebServiceKeys() : keys.tiandituServerKeys();
+            var key = keyList.isEmpty()
+                    ? ("amap".equals(name) ? keys.amapWebServiceKey() : keys.tiandituServerKey())
+                    : keyList.get(0);
             var row = new LinkedHashMap<String, Object>();
             row.put("name", name);
             row.put("label", known.get("label"));
             row.put("enabled", chainNames.contains(name));
             row.put("order", chainNames.indexOf(name) >= 0 ? chainNames.indexOf(name) : KNOWN.size());
             row.put("keyConfigured", provider.available());
+            row.put("keyPoolSize", keyList.size());
             row.put("keyMasked", mask(key));
-            row.put("key", key); // 原文，前端用 password 类型展示，点击显示可查看
+            row.put("key", key); // 第一把 key 原文，前端兼容旧逻辑用
+            row.put("keysMaskedList", keyList.stream().map(MapProviderAdminController::mask).toList());
+            row.put("keysList", keyList); // 完整原文数组（仅管理员会话，前端回填多行输入用）
             var calls = new LinkedHashMap<String, Long>();
             counters.forEach((counterKey, value) -> {
                 if (counterKey.startsWith(name + ":")) {
@@ -93,8 +99,8 @@ public class MapProviderAdminController {
             mapProviders.put("enabled", normalized);
         }
         if (source.get("keys") instanceof Map<?, ?> keys) {
-            applyKey(mapProviders, "tiandituServerKey", keys.get("tianditu"));
-            applyKey(mapProviders, "amapWebServiceKey", keys.get("amap"));
+            applyKeys(mapProviders, "tiandituServerKeys", keys.get("tianditu"));
+            applyKeys(mapProviders, "amapWebServiceKeys", keys.get("amap"));
         }
         config.put("mapProviders", mapProviders);
         integrationSettings.saveRawConfig(config);
@@ -103,7 +109,28 @@ public class MapProviderAdminController {
         return providers(admin);
     }
 
-    /** 空值不覆盖（前端不回显原文）；"-" 清空 */
+    /** 空值不覆盖（前端不回显原文）；"-" 清空。单字符串兼容打包为单元素列表，列表直接保存 */
+    private void applyKeys(Map<String, Object> section, String field, Object value) {
+        if (value == null) {
+            return;
+        }
+        if (value instanceof List<?> list) {
+            var normalized = list.stream()
+                    .map(String::valueOf)
+                    .filter(k -> !k.isBlank())
+                    .map(k -> "-".equals(k) ? "" : k) // 空串会被过滤，此处意义不大，保留原样
+                    .toList();
+            section.put(field, normalized);
+            return;
+        }
+        var text = String.valueOf(value).strip();
+        if (text.isEmpty()) {
+            return;
+        }
+        section.put(field, "-".equals(text) ? List.of() : List.of(text));
+    }
+
+    /** 兼容旧 applyKey（单 key 场景，号池迁移后仍保留生僻调用路径） */
     private void applyKey(Map<String, Object> section, String field, Object value) {
         var text = value == null ? "" : String.valueOf(value).strip();
         if (text.isEmpty()) {

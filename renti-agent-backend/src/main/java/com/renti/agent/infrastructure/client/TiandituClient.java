@@ -66,7 +66,7 @@ public class TiandituClient implements MapProvider {
 
     @Override
     public boolean available() {
-        return !serverKey().isBlank();
+        return !serverKeys().isEmpty();
     }
 
     /** 地址文本 → 坐标（/geocoder?ds=），返回 GCJ02 */
@@ -82,7 +82,7 @@ public class TiandituClient implements MapProvider {
                 ? cleanCity + cleanAddress : cleanAddress;
         Map<String, Object> payload;
         try {
-            payload = getJson("/geocoder?ds=" + encode("{\"keyWord\":\"" + escapeJson(keyword) + "\"}") + "&tk=" + serverKey());
+            payload = getJson("/geocoder?ds=" + encode("{\"keyWord\":\"" + escapeJson(keyword) + "\"}") + "&tk=");
         } catch (Exception exception) {
             return AmapResult.error(exception.getClass().getSimpleName() + ": " + exception.getMessage());
         }
@@ -119,7 +119,7 @@ public class TiandituClient implements MapProvider {
                 + "\",\"start\":0,\"count\":" + bounded + "}";
         Map<String, Object> payload;
         try {
-            payload = getJson("/v2/search?postStr=" + encode(post) + "&type=query&tk=" + serverKey());
+            payload = getJson("/v2/search?postStr=" + encode(post) + "&type=query&tk=");
         } catch (Exception exception) {
             return AmapResult.error(exception.getClass().getSimpleName() + ": " + exception.getMessage());
         }
@@ -155,7 +155,7 @@ public class TiandituClient implements MapProvider {
         Map<String, Object> payload;
         try {
             payload = getJson("/geocoder?postStr=" + encode("{\"lon\":" + wgs[0] + ",\"lat\":" + wgs[1] + ",\"ver\":1}")
-                    + "&type=geocode&tk=" + serverKey());
+                    + "&type=geocode&tk=");
         } catch (Exception exception) {
             return AmapResult.error(exception.getClass().getSimpleName() + ": " + exception.getMessage());
         }
@@ -196,7 +196,7 @@ public class TiandituClient implements MapProvider {
                     + ",\"pointLonlat\":\"" + wgs[0] + "," + wgs[1] + "\",\"queryType\":3,\"start\":0,\"count\":" + bounded + "}";
             Map<String, Object> payload;
             try {
-                payload = getJson("/v2/search?postStr=" + encode(post) + "&type=query&tk=" + serverKey());
+                payload = getJson("/v2/search?postStr=" + encode(post) + "&type=query&tk=");
             } catch (Exception exception) {
                 log.warn("tianditu around search failed for '{}': {}", word, exception.getMessage());
                 failures++;
@@ -239,7 +239,7 @@ public class TiandituClient implements MapProvider {
         String xml;
         try {
             xml = getText("/drive?postStr=" + encode("{\"orig\":\"" + orig[0] + "," + orig[1]
-                    + "\",\"dest\":\"" + dest[0] + "," + dest[1] + "\",\"style\":\"0\"}") + "&type=search&tk=" + serverKey());
+                    + "\",\"dest\":\"" + dest[0] + "," + dest[1] + "\",\"style\":\"0\"}") + "&type=search&tk=");
         } catch (Exception exception) {
             return AmapResult.error(exception.getClass().getSimpleName() + ": " + exception.getMessage());
         }
@@ -300,7 +300,7 @@ public class TiandituClient implements MapProvider {
         try {
             payload = getJson("/transit?postStr=" + encode("{\"startposition\":\"" + orig[0] + "," + orig[1]
                     + "\",\"endposition\":\"" + dest[0] + "," + dest[1] + "\",\"linetype\":\"1\"}")
-                    + "&type=busline&tk=" + serverKey());
+                    + "&type=busline&tk=");
         } catch (Exception exception) {
             return AmapResult.error(exception.getClass().getSimpleName() + ": " + exception.getMessage());
         }
@@ -457,28 +457,6 @@ public class TiandituClient implements MapProvider {
                         .orElse("156310000"));
     }
 
-    private Map<String, Object> getJson(String pathAndQuery) throws Exception {
-        var body = getText(pathAndQuery);
-        var value = objectMapper.readValue(body, Map.class);
-        var result = new LinkedHashMap<String, Object>();
-        for (var entry : ((Map<?, ?>) value).entrySet()) {
-            result.put(String.valueOf(entry.getKey()), entry.getValue());
-        }
-        return result;
-    }
-
-    /** 天地图 postStr 含 JSON 花括号，Spring UriBuilder 会误当模板变量：整串预编码后用 URI 直连。
-     *  UA 必须是非浏览器工具型：浏览器 UA 会被要求换浏览器 key（403 301013），Java 默认 UA 会被 WAF 拦（500）。 */
-    private String getText(String pathAndQuery) {
-        var response = client().get()
-                .uri(URI.create(baseUrl() + pathAndQuery))
-                .header("User-Agent", "curl/8.19.0")
-                .header("Accept", "*/*")
-                .retrieve()
-                .body(String.class);
-        return response == null ? "" : response;
-    }
-
     private List<Map<String, Object>> pois(Map<String, Object> payload) {
         var out = new ArrayList<Map<String, Object>>();
         if (payload.get("pois") instanceof List<?> rows) {
@@ -557,9 +535,94 @@ public class TiandituClient implements MapProvider {
                 ? "http://api.tianditu.gov.cn" : tianditu.baseUrl();
     }
 
-    /** Key 取自配置中心（管理端「地图供应商」页） */
-    private String serverKey() {
-        return integrationSettings.mapKeys().tiandituServerKey();
+    /** Key 取自配置中心（管理端「地图供应商」页），号池按序轮询 */
+    private List<String> serverKeys() {
+        var keys = integrationSettings.mapKeys();
+        return keys.tiandituServerKeys().isEmpty()
+                ? (keys.tiandituServerKey().isBlank() ? List.of() : List.of(keys.tiandituServerKey()))
+                : keys.tiandituServerKeys();
+    }
+
+    /** 号池轮询游标：成功一次向前移一位，下次请求从不同 key 打头（分摊 QPS） */
+    private final java.util.concurrent.atomic.AtomicInteger cursor = new java.util.concurrent.atomic.AtomicInteger();
+
+    /** 当前请求应使用的 key（从游标位置开始） */
+    private String currentKey() {
+        var keys = serverKeys();
+        if (keys.isEmpty()) return "";
+        return keys.get(Math.abs(cursor.get() % keys.size()));
+    }
+
+    /** 成功时旋转游标，下次从不同 key 打头 */
+    private void rotate() {
+        var keys = serverKeys();
+        if (keys.size() > 1) {
+            cursor.updateAndGet(v -> (v + 1) % keys.size());
+        }
+    }
+
+    /** 带号池重试的 GET 请求：依次尝试各 key，全部失败抛异常 */
+    private Map<String, Object> getJson(String pathAndQuery) throws Exception {
+        var keys = serverKeys();
+        if (keys.isEmpty()) throw new IllegalStateException("天地图 Key 未配置。");
+        String lastError = "";
+        var start = Math.abs(cursor.get() % keys.size());
+        for (int i = 0; i < keys.size(); i++) {
+            var idx = (start + i) % keys.size();
+            var key = keys.get(idx);
+            var url = pathAndQuery.replace("&tk=", "&tk=" + key);
+            try {
+                var body = doGetText(url);
+                var value = objectMapper.readValue(body, Map.class);
+                var result = new LinkedHashMap<String, Object>();
+                for (var entry : ((Map<?, ?>) value).entrySet()) {
+                    result.put(String.valueOf(entry.getKey()), entry.getValue());
+                }
+                rotate();
+                return result;
+            } catch (Exception exception) {
+                lastError = exception.getClass().getSimpleName() + ": " + exception.getMessage();
+                log.warn("[tianditu] key #{} 失败({}), 尝试下一把", idx + 1, exception.getMessage());
+            }
+        }
+        throw new IllegalStateException("所有天地图 Key 均失败：" + lastError);
+    }
+
+    /** 带号池重试的 GET 文本请求 */
+    private String getText(String pathAndQuery) {
+        var keys = serverKeys();
+        if (keys.isEmpty()) throw new IllegalStateException("天地图 Key 未配置。");
+        String lastError = "";
+        var start = Math.abs(cursor.get() % keys.size());
+        for (int i = 0; i < keys.size(); i++) {
+            var idx = (start + i) % keys.size();
+            var key = keys.get(idx);
+            var url = pathAndQuery.replace("&tk=", "&tk=" + key);
+            try {
+                var response = doGetText(url);
+                rotate();
+                return response;
+            } catch (Exception exception) {
+                lastError = exception.getClass().getSimpleName() + ": " + exception.getMessage();
+                log.warn("[tianditu] key #{} 失败({}), 尝试下一把", idx + 1, exception.getMessage());
+            }
+        }
+        throw new IllegalStateException("所有天地图 Key 均失败：" + lastError);
+    }
+
+    private String doGetText(String url) {
+        var response = client().get()
+                .uri(URI.create(url))
+                .header("User-Agent", "curl/8.19.0")
+                .header("Accept", "*/*")
+                .retrieve()
+                .body(String.class);
+        return response == null ? "" : response;
+    }
+
+    private static String maskKey(String key) {
+        if (key == null || key.length() < 8) return key == null ? "" : key;
+        return key.substring(0, 4) + "****" + key.substring(key.length() - 4);
     }
 
     private static String encode(String value) {

@@ -72,7 +72,7 @@ public class AmapClient implements MapProvider {
     }
 
     public boolean available() {
-        return !apiKey().isBlank();
+        return !apiKeys().isEmpty();
     }
 
     /** 地址文本 → 坐标（/v3/geocode/geo） */
@@ -433,17 +433,43 @@ public class AmapClient implements MapProvider {
 
     @SuppressWarnings("unchecked")
     private Map<String, Object> requestJson(String path, Map<String, String> params) {
-        var response = client().get()
-                .uri(uriBuilder -> {
-                    var builder = uriBuilder.path(path)
-                            .queryParam("key", apiKey())
-                            .queryParam("output", "json");
-                    params.forEach(builder::queryParam);
-                    return builder.build();
-                })
-                .retrieve()
-                .body(Map.class);
-        return response == null ? Map.of() : response;
+        Map<String, Object> response = null;
+        var keys = apiKeys();
+        if (keys.isEmpty()) {
+            throw new IllegalStateException("高德 Key 未配置。");
+        }
+        // 号池：按行序调用，失败/限流自动切下一把 key（同请求内重试）
+        String lastError = "";
+        for (var key : keys) {
+            try {
+                response = client().get()
+                        .uri(uriBuilder -> {
+                            var builder = uriBuilder.path(path)
+                                    .queryParam("key", key)
+                                    .queryParam("output", "json");
+                            params.forEach(builder::queryParam);
+                            return builder.build();
+                        })
+                        .retrieve()
+                        .body(Map.class);
+                if (response != null && "1".equals(response.get("status"))) {
+                    rotate();
+                    return response;
+                }
+                var info = response == null ? "" : String.valueOf(response.get("info"));
+                // 限流/无效 key 标记可重试，其余失败也放行（个别能力 status!=1 是业务空结果）
+                if (info.contains("QPS") || info.contains("INVALID_USER_KEY") || info.contains("DAILY_QUERY_OVER_LIMIT")) {
+                    lastError = "key 限流/失效: " + info;
+                    log.warn("[amap] key {} 失败({}), 尝试下一把", mask(key), info);
+                    continue;
+                }
+                return response;
+            } catch (Exception exception) {
+                lastError = exception.getClass().getSimpleName() + ": " + exception.getMessage();
+                log.warn("[amap] key {} 请求失败({}), 尝试下一把", mask(key), exception.getMessage());
+            }
+        }
+        throw new IllegalStateException("所有高德 Key 均失败：" + lastError);
     }
 
     private RestClient client() {
@@ -460,9 +486,27 @@ public class AmapClient implements MapProvider {
         return restClient;
     }
 
-    /** Key 取自配置中心（管理端「地图供应商」页） */
-    private String apiKey() {
-        return integrationSettings.mapKeys().amapWebServiceKey();
+    /** 号池完整列表（配置中心，优先号池字段） */
+    private List<String> apiKeys() {
+        var keys = integrationSettings.mapKeys();
+        return keys.amapWebServiceKeys().isEmpty()
+                ? (keys.amapWebServiceKey().isBlank() ? List.of() : List.of(keys.amapWebServiceKey()))
+                : keys.amapWebServiceKeys();
+    }
+
+    /** 号池轮询游标：成功一次向前移一位，下次请求从不同 key 打头（分摊 QPS） */
+    private final java.util.concurrent.atomic.AtomicInteger cursor = new java.util.concurrent.atomic.AtomicInteger();
+
+    private void rotate() {
+        var keys = apiKeys();
+        if (keys.size() > 1) {
+            cursor.updateAndGet(v -> (v + 1) % keys.size());
+        }
+    }
+
+    private static String mask(String key) {
+        if (key == null || key.length() < 8) return key == null ? "" : key;
+        return key.substring(0, 4) + "****" + key.substring(key.length() - 4);
     }
 
     private static double[] parseLocation(Object value) {
