@@ -21,6 +21,12 @@ export const adminService = {
   // 账号与安全
   changeAdminPassword: (payload) => apiClient.post('/api/admin/change-password', payload),
 
+  // 地图提供商（服务端 Key + 天地图瓦片 Key 池）
+  getMapProviders: () => apiClient.get('/api/admin/map-providers'),
+  updateMapProviders: (payload) => apiClient.put('/api/admin/map-providers', payload),
+  getTileKeys: () => apiClient.get('/api/admin/map-providers/tile-keys'),
+  updateTileKeys: (payload) => apiClient.put('/api/admin/map-providers/tile-keys', payload),
+
   // 观测：日志 / trace / 交互 / 审计
   getLogs: (params) => apiClient.get('/api/admin/logs', { params }),
   clearLogs: (kind) => apiClient.delete('/api/admin/logs', { params: kind ? { kind } : {} }),

@@ -112,6 +112,46 @@ public class MapProviderAdminController {
         section.put(field, "-".equals(text) ? "" : text);
     }
 
+    // ---------------------------------------------------------------- 天地图瓦片 Key 池
+
+    /** 天地图前端瓦片 Key 池（掩码展示，供管理端查看） */
+    @GetMapping("/tile-keys")
+    public Map<String, Object> tileKeys(@CurrentAdmin AdminPrincipal admin) {
+        var keys = integrationSettings.tiandituTileKeys();
+        var masked = keys.stream().map(MapProviderAdminController::mask).toList();
+        var body = new LinkedHashMap<String, Object>();
+        body.put("ok", true);
+        body.put("keys", keys);
+        body.put("keysMasked", masked);
+        body.put("poolSize", keys.size());
+        return body;
+    }
+
+    /**
+     * 更新天地图瓦片 Key 池：传入完整 key 列表，覆盖保存。
+     * 空数组表示清空池（前端回落环境变量）。
+     */
+    @PutMapping("/tile-keys")
+    public Map<String, Object> updateTileKeys(@CurrentAdmin AdminPrincipal admin,
+                                               @RequestBody(required = false) Map<String, Object> payload) {
+        var source = payload == null ? Map.<String, Object>of() : payload;
+        var config = new LinkedHashMap<>(integrationSettings.rawConfig());
+        var mapProviders = config.get("mapProviders") instanceof Map<?, ?> existing
+                ? new LinkedHashMap<String, Object>(castMap(existing)) : new LinkedHashMap<String, Object>();
+        if (source.get("keys") instanceof List<?> keys) {
+            var normalized = keys.stream()
+                    .map(String::valueOf)
+                    .filter(k -> !k.isBlank())
+                    .toList();
+            mapProviders.put("tiandituTileKeys", normalized);
+        }
+        config.put("mapProviders", mapProviders);
+        integrationSettings.saveRawConfig(config);
+        log.info("Admin {} updated tianditu tile key pool: {} keys", admin.username(),
+                mapProviders.get("tiandituTileKeys") instanceof List<?> list ? list.size() : 0);
+        return tileKeys(admin);
+    }
+
     /** 只露头尾，便于确认「填的是哪一把」而不泄露原文 */
     private static String mask(String key) {
         var clean = key == null ? "" : key.strip();

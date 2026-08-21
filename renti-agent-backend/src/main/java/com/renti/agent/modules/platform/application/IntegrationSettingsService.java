@@ -249,6 +249,23 @@ public class IntegrationSettingsService {
                 str(section, "amapWebServiceKey", ""));
     }
 
+    /**
+     * 天地图前端瓦片 Key 池：存放在 mapProviders.tiandituTileKeys 数组中。
+     * 前端启动时随机取一个使用，池中多个 Key 分摊 QPS 避免 429。
+     * 管理员可在「接口提供商」页管理池中 Key。
+     */
+    @SuppressWarnings("unchecked")
+    public List<String> tiandituTileKeys() {
+        var section = section("mapProviders");
+        if (section.get("tiandituTileKeys") instanceof List<?> list) {
+            return list.stream()
+                    .map(String::valueOf)
+                    .filter(key -> !key.isBlank())
+                    .toList();
+        }
+        return List.of();
+    }
+
     /** 系统运行参数：DB（system 段）配置，无 env 兜底 */
     public SystemSettings system() {
         var section = section("system");

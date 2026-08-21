@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 
 import { createLeafletEngine } from '../features/map/engine/createLeafletEngine.js'
 import { createAmapEngine } from '../features/map/engine/createAmapEngine.js'
+import { fetchTiandituTileKey } from './useLeafletMap.js'
 
 /** 当前地图供应商（tianditu | amap） */
 export const MAP_PROVIDER = (import.meta.env.VITE_MAP_PROVIDER || 'tianditu').toLowerCase()
@@ -32,12 +33,14 @@ export function useCityMap({ center = [121.4737, 31.2304], zoom = 12 } = {}) {
         if (activeProvider === 'amap') {
           engine = await createAmapEngine({ container, center, zoom })
         } else {
+          // 从后端 Key 池随机取一个天地图瓦片 Key，分摊 QPS 避免 429
+          const tiandituKey = await fetchTiandituTileKey()
           // 天地图：传入 onTileError 回调，瓦片连续失败时触发降级
           engine = createLeafletEngine({
             container,
             center,
             zoom,
-            tiandituKey: import.meta.env.VITE_TIANDITU_WEB_KEY,
+            tiandituKey,
             onTileError: (err) => {
               if (fallbackTriggeredRef.current || disposed) return
               fallbackTriggeredRef.current = true

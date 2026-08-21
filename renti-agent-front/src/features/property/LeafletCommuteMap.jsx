@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 
 import Button from '../../components/ui/Button.jsx'
 import { EmptyState } from '../../components/ui/Feedback.jsx'
-import useLeafletMap from '../../hooks/useLeafletMap.js'
+import useLeafletMap, { fetchTiandituTileKey } from '../../hooks/useLeafletMap.js'
 import { userService } from '../../services/userService.js'
 import { escapeHtml, formatDistance, toNumber } from '../workspace/utils.js'
 import { gcj02ToWgs84, wgs84ToGcj02 } from '../map/coord.js'
@@ -30,6 +30,19 @@ function LeafletCommuteMap({ commuteMap, onTileError }) {
   const hasMap = targetOk || propertyOk
   const hasTargetDistance = commuteMap?.hasTargetDistance !== false
 
+  const [tiandituKey, setTiandituKey] = useState('')
+
+  // 初始化时从后端 Key 池随机取一个天地图瓦片 Key，分摊 QPS 避免 429
+  useEffect(() => {
+    let cancelled = false
+    fetchTiandituTileKey().then((key) => {
+      if (!cancelled) setTiandituKey(key)
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
   const initialCenter = propertyOk
     ? [toNumber(property.longitude), toNumber(property.latitude)]
     : targetOk
@@ -38,6 +51,7 @@ function LeafletCommuteMap({ commuteMap, onTileError }) {
   const { containerRef, mapRef, L, ready, error } = useLeafletMap({
     center: gcj02ToWgs84(initialCenter[0], initialCenter[1]),
     zoom: 14,
+    tiandituKey,
     onTileError: (err) => {
       console.warn('[LeafletCommuteMap] 天地图瓦片加载失败', err)
       // 向父组件传递降级信号

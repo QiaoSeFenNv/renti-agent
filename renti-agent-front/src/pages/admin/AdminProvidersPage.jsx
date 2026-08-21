@@ -5,6 +5,7 @@ import { Card, CardBody, CardHeader } from '../../components/ui/Card.jsx'
 import { SelectField, TextField } from '../../components/ui/Input.jsx'
 import SecretField from '../../features/admin/components/SecretField.jsx'
 import { ErrorBar, SuccessBar } from '../../features/admin/components/Notice.jsx'
+import { LoadingBlock } from '../../components/ui/Feedback.jsx'
 import { useAsyncData, useFlash } from '../../features/admin/hooks.js'
 import { pick, read } from '../../features/admin/utils.js'
 import apiClient from '../../services/apiClient.js'
@@ -439,6 +440,8 @@ function AdminProvidersPage() {
                   />
                 </div>
               ))}
+              {/* 天地图瓦片 Key 池 */}
+              <TileKeyPoolSection />
             </div>
           )}
 
@@ -464,6 +467,70 @@ function AdminProvidersPage() {
           )}
         </CardBody>
       </Card>
+    </div>
+  )
+}
+
+/** 天地图瓦片 Key 池管理：多行输入，每行一个 Key，多个 Key 分摊前端瓦片 QPS 避免 429 */
+function TileKeyPoolSection() {
+  const [flash, showFlash] = useFlash()
+  const { loading, error, data, reload } = useAsyncData(() => apiClient.get('/api/admin/map-providers/tile-keys'), [])
+  const [keysText, setKeysText] = useState('')
+  const [dirty, setDirty] = useState(false)
+  const [saving, setSaving] = useState(false)
+
+  // 初始化时把后端 keys 填入文本框（仅首次）
+  useEffect(() => {
+    if (data?.keys && !dirty) {
+      setKeysText(Array.isArray(data.keys) ? data.keys.join('\n') : '')
+    }
+  }, [data, dirty])
+
+  const save = async () => {
+    if (saving) return
+    setSaving(true)
+    try {
+      const keys = keysText.split('\n').map((k) => k.trim()).filter(Boolean)
+      const result = await apiClient.put('/api/admin/map-providers/tile-keys', { keys })
+      if (result?.ok === false) throw new Error(result?.summary || '保存失败')
+      setDirty(false)
+      showFlash(`已保存 ${keys.length} 个天地图瓦片 Key。`)
+      reload()
+    } catch (err) {
+      showFlash(err?.message || '保存失败')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <div className="mt-4 rounded-xl bg-white/[0.03] p-4 ring-1 ring-white/[0.06]">
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <p className="text-sm font-medium text-ink-800">天地图瓦片 Key 池</p>
+          <p className="mt-0.5 text-xs text-ink-500">每行一个 Key，前端启动时随机取一个，多个 Key 分摊用户 QPS 避免 429。池为空时回落 VITE_TIANDITU_WEB_KEY。</p>
+        </div>
+        <Button size="sm" loading={saving} disabled={!dirty || saving} onClick={save}>保存</Button>
+      </div>
+      {flash && <p className="mb-2 text-xs text-emerald-600">{flash}</p>}
+      {error && <ErrorBar error={error} onRetry={reload} />}
+      {loading && <LoadingBlock text="正在加载 Key 池…" className="py-4" />}
+      {!loading && !error && (
+        <div className="space-y-2">
+          <p className="text-xs text-ink-400">
+            当前池大小：<Badge tone="brand">{data?.poolSize ?? 0}</Badge>
+            {data?.keysMasked?.length > 0 && <span className="ml-2 font-mono">{data.keysMasked.join(', ')}</span>}
+          </p>
+          <textarea
+            value={keysText}
+            onChange={(e) => { setKeysText(e.target.value); setDirty(true) }}
+            placeholder={'每行输入一个天地图 Web Key\n例如 abc123def456...'}
+            rows={4}
+            className="w-full rounded-lg bg-white/[0.03] px-3 py-2 font-mono text-xs text-ink-900 ring-1 ring-white/10 focus:outline-none focus:ring-brand-500 scrollbar-thin"
+            spellCheck="false"
+          />
+        </div>
+      )}
     </div>
   )
 }
