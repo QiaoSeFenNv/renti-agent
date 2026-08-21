@@ -75,37 +75,50 @@ function InstanceModal({ open, onClose, city = '', instance = null, onSaved, onF
 /* ---- ConfigSection（含行内状态） ---- */
 function ConfigSection({ store, onFlash }) {
   const isPlatform = store !== 'userImport'
-  const { loading, error, data, reload } = useAsyncData(() => adminService.getGraphConfig(store), [store])
+  const { loading, error, data, reload, setData } = useAsyncData(() => adminService.getGraphConfig(store), [store])
   const [modal, setModal] = useState(null); const [deleting, setDeleting] = useState('')
-  const [draft, setDraft] = useState(null); const [saving, setSaving] = useState(false)
+  const [saving, setSaving] = useState(false)
   const [saveError, setSaveError] = useState(null)
 
-  if (!isPlatform && !loading && !error && data && draft === null) {
-    setDraft({ neo4jUri: read(data, 'neo4jUri', ''), neo4jUsername: read(data, 'neo4jUsername', 'neo4j'), neo4jPassword: read(data, 'neo4jPassword') ?? '', neo4jDatabase: read(data, 'neo4jDatabase', 'neo4j'), enabled: read(data, 'enabled') !== false })
+  // 用户导入库：表单直接读写 data 副本，不缓存 draft，避免旧值残留
+  const setF = (k, v) => setData((prev) => {
+    if (!prev) return prev
+    const updated = { ...prev, [k]: v }
+    return updated
+  })
+  const save = async () => {
+    if (!data) return
+    setSaving(true); setSaveError(null)
+    try {
+      const payload = { neo4jUri: read(data, 'neo4jUri', ''), neo4jUsername: read(data, 'neo4jUsername', 'neo4j'), neo4jPassword: read(data, 'neo4jPassword', ''), neo4jDatabase: read(data, 'neo4jDatabase', 'neo4j'), enabled: read(data, 'enabled') !== false }
+      await adminService.updateGraphConfig(store, payload)
+      onFlash?.('配置已保存')
+      reload()
+    } catch (err) { setSaveError(err) }
+    finally { setSaving(false) }
   }
-  const setF = (k, v) => setDraft((p) => ({ ...p, [k]: v }))
-  const save = async () => { setSaving(true); setSaveError(null); try { await adminService.updateGraphConfig(store, { ...draft }); onFlash?.('配置已保存'); setDraft(null); reload() } catch (err) { setSaveError(err) } finally { setSaving(false) } }
   const del = async (c) => { if (!window.confirm(`确认删除实例 ${c}？`)) return; setDeleting(c); try { await adminService.deleteGraphInstance(store, c); onFlash('实例已删除'); reload() } catch { onFlash('删除失败') } finally { setDeleting('') } }
 
   if (!isPlatform) {
     if (loading) return <LoadingBlock text="正在加载配置…" className="py-8" />
     if (error) return <ErrorBar error={error} onRetry={reload} />
+    if (!data) return <LoadingBlock text="正在加载配置…" className="py-8" />
     return (
       <Card>
-        <CardHeader title="用户导入库 · 图谱连接" description="独立 Neo4j 图谱（与平台物理隔离）" actions={<Button size="sm" loading={saving} onClick={save} disabled={!draft}>保存配置</Button>} />
+        <CardHeader title="用户导入库 · 图谱连接" description="独立 Neo4j 图谱（与平台物理隔离）" actions={<Button size="sm" loading={saving} onClick={save}>保存配置</Button>} />
         <CardBody className="space-y-4">
           {saveError && <ErrorBar error={saveError} />}
           <div className="flex flex-wrap items-center gap-2">
             {read(data, 'enabled') !== false ? <Badge tone="success">已启用</Badge> : <Badge tone="danger">未启用</Badge>}
             <InstanceStatusBadge store={store} />
           </div>
-          {draft && (<div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <TextField label="Neo4j URI" value={draft.neo4jUri} onChange={(e) => setF('neo4jUri', e.target.value)} placeholder="neo4j+s://…" />
-            <TextField label="用户名" value={draft.neo4jUsername} onChange={(e) => setF('neo4jUsername', e.target.value)} />
-            <SecretField label="密码" value={draft.neo4jPassword} onChange={(v) => setF('neo4jPassword', v)} configured={Boolean(read(data, 'apiKeyConfigured'))} />
-            <TextField label="Database" value={draft.neo4jDatabase} onChange={(e) => setF('neo4jDatabase', e.target.value)} />
-            <label className="flex items-center gap-2 text-sm text-ink-700"><input type="checkbox" checked={draft.enabled} onChange={(e) => setF('enabled', e.target.checked)} className="h-4 w-4 rounded accent-brand-500" />启用</label>
-          </div>)}
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <TextField label="Neo4j URI" value={read(data, 'neo4jUri', '')} onChange={(e) => setF('neo4jUri', e.target.value)} placeholder="neo4j+s://…" />
+            <TextField label="用户名" value={read(data, 'neo4jUsername', 'neo4j')} onChange={(e) => setF('neo4jUsername', e.target.value)} />
+            <SecretField label="密码" value={read(data, 'neo4jPassword', '')} onChange={(v) => setF('neo4jPassword', v)} configured={Boolean(read(data, 'apiKeyConfigured'))} />
+            <TextField label="Database" value={read(data, 'neo4jDatabase', 'neo4j')} onChange={(e) => setF('neo4jDatabase', e.target.value)} />
+            <label className="flex items-center gap-2 text-sm text-ink-700"><input type="checkbox" checked={read(data, 'enabled') !== false} onChange={(e) => setF('enabled', e.target.checked)} className="h-4 w-4 rounded accent-brand-500" />启用</label>
+          </div>
         </CardBody>
       </Card>
     )
