@@ -12,6 +12,7 @@ export const userService = {
   testPersonalLlm: () => apiClient.post('/api/user/personal-llm/test'),
 
   getNotifications: () => apiClient.get('/api/user/notifications'),
+  getUnreadNotificationCount: () => apiClient.get('/api/user/notifications/unread-count'),
   readNotification: (id) => apiClient.post(`/api/user/notifications/${id}/read`),
   readAllNotifications: () => apiClient.post('/api/user/notifications/read-all'),
 

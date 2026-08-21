@@ -1,5 +1,6 @@
 package com.renti.agent.modules.user.api;
 
+import java.util.LinkedHashMap;
 import java.util.Map;
 
 import com.renti.agent.common.annotation.CurrentUser;
@@ -191,6 +192,15 @@ public class UserController {
     @GetMapping("/notifications")
     public Map<String, Object> listNotifications(@CurrentUser UserPrincipal user) {
         return notificationService.userListPayload(user.id());
+    }
+
+    /** 仅返回未读计数（轻量轮询用，头像红点） */
+    @GetMapping("/notifications/unread-count")
+    public Map<String, Object> unreadCount(@CurrentUser UserPrincipal user) {
+        var body = new LinkedHashMap<String, Object>();
+        body.put("ok", true);
+        body.put("unreadCount", notificationService.unreadCount(user.id()));
+        return body;
     }
 
     @PostMapping("/notifications/read-all")

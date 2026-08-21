@@ -41,6 +41,19 @@ public class NotificationService {
         return body;
     }
 
+    /** 未读公告数（头像红点用，轻量查询） */
+    @Transactional(readOnly = true)
+    public long unreadCount(Long userId) {
+        var readIds = readAtByNotificationId(userId).keySet();
+        long count = 0;
+        for (NotificationEntity notification : notificationRepository.findByPublishedTrueOrderByCreatedAtDescIdDesc()) {
+            if (!readIds.contains(notification.getId())) {
+                count++;
+            }
+        }
+        return count;
+    }
+
     /** POST /api/user/notifications/read-all */
     @Transactional
     public Map<String, Object> markAllReadPayload(Long userId) {

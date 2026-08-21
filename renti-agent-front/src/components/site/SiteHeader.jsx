@@ -4,6 +4,7 @@ import { AnimatePresence, motion, useReducedMotion } from 'framer-motion'
 
 import { useThemePreference } from '../../hooks/useTheme.js'
 import { useAuthStore } from '../../store/authStore.js'
+import { userService } from '../../services/userService.js'
 import Button from '../ui/Button.jsx'
 
 /** 站点 logo：渐变描边暗色方块 + 房子火花 */
@@ -113,10 +114,27 @@ function SiteHeader({ onOpenChangePassword }) {
   const [scrolled, setScrolled] = useState(false)
   const [menuOpen, setMenuOpen] = useState(false)
   const menuRef = useRef(null)
+  const [unreadCount, setUnreadCount] = useState(0)
 
   useEffect(() => {
     if (status === 'idle') fetchSession()
   }, [status, fetchSession])
+
+  // 登录态下轮询未读公告数（头像红点）；未登录不请求
+  useEffect(() => {
+    if (status !== 'authenticated') return undefined
+    const load = async () => {
+      try {
+        const data = await userService.getUnreadNotificationCount()
+        if (data?.ok) setUnreadCount(Number(data.unreadCount) || 0)
+      } catch {
+        /* 静默忽略（网络/权限问题不阻塞导航） */
+      }
+    }
+    load()
+    const timer = setInterval(load, 60_000)
+    return () => clearInterval(timer)
+  }, [status])
 
   useEffect(() => {
     const onScroll = () => setScrolled(window.scrollY > 8)
@@ -199,11 +217,23 @@ function SiteHeader({ onOpenChangePassword }) {
                 aria-expanded={menuOpen}
                 className="flex items-center gap-2 rounded-full py-1 pl-1 pr-3 ring-1 ring-transparent transition hover:bg-white/[0.06] hover:ring-white/10"
               >
-                <span
-                  className="flex h-8 w-8 items-center justify-center rounded-full bg-brand-gradient text-sm font-semibold text-white shadow-glow"
-                  aria-hidden="true"
-                >
+                <span className="relative flex h-8 w-8 items-center justify-center rounded-full bg-brand-gradient text-sm font-semibold text-white shadow-glow" aria-hidden="true">
                   {avatarChar}
+                  {unreadCount > 0 && (
+                    <button
+                      type="button"
+                      onClick={(event) => {
+                        event.stopPropagation()
+                        setMenuOpen(false)
+                        navigate('/workspace?tab=notifications')
+                      }}
+                      aria-label={`${unreadCount} 条未读公告，前往通知页查看`}
+                      title={`${unreadCount} 条未读公告`}
+                      className="absolute -right-1 -top-1 flex h-5 min-w-5 items-center justify-center rounded-full bg-rose-500 px-1 text-[10px] font-bold leading-none text-white ring-2 ring-surface transition hover:bg-rose-600 hover:scale-110"
+                    >
+                      {unreadCount > 99 ? '99+' : unreadCount}
+                    </button>
+                  )}
                 </span>
                 <span className="max-w-[8rem] truncate text-sm font-medium text-ink-700">{nickname}</span>
                 <svg
