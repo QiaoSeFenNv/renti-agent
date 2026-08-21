@@ -3,6 +3,7 @@ import Badge from '../../components/ui/Badge.jsx'
 import Button from '../../components/ui/Button.jsx'
 import { Card, CardBody, CardHeader } from '../../components/ui/Card.jsx'
 import { SelectField, TextField } from '../../components/ui/Input.jsx'
+import SecretField from '../../features/admin/components/SecretField.jsx'
 import { ErrorBar, SuccessBar } from '../../features/admin/components/Notice.jsx'
 import { LoadingBlock } from '../../components/ui/Feedback.jsx'
 import { useAsyncData, useFlash } from '../../features/admin/hooks.js'
@@ -238,7 +239,9 @@ function AdminProvidersPage() {
       await apiClient.put('/api/admin/map-providers', {
         order: mapProviders.map((r) => r.name),
         enabled: Object.fromEntries(mapProviders.map((r) => [r.name, Boolean(r.enabled)])),
-        keys: Object.fromEntries(Object.entries(mapKeys).map(([k, v]) => [k, Array.isArray(v) ? v : String(v || '').trim()]).filter(([, v]) => (Array.isArray(v) ? v.length > 0 : v !== ''))),
+        keys: Object.fromEntries(Object.entries(mapKeys)
+          .map(([k, v]) => [k, Array.isArray(v) ? v.map((x) => String(x).trim()).filter(Boolean) : String(v || '').trim()])
+          .filter(([, v]) => (Array.isArray(v) ? v.length > 0 : v !== ''))),
       })
       showFlash('地图提供商已保存并即时生效'); setMapDraft(null); setMapKeys({}); reloadMap()
     } catch (e) { setSaveError(e) } finally { setSaving(false) }
@@ -471,7 +474,8 @@ function MapProviderKeysEditor({ row, index, values, onChange, onToggle, onMove,
 
   const update = (nextText) => {
     setText(nextText)
-    const keys = nextText.split('\n').map((k) => k.trim()).filter(Boolean)
+    // 保留末尾空行（回车后未输入下一把 key 时不被吃掉），保存时由后端过滤空值
+    const keys = nextText.split('\n').map((k) => k.trim())
     onChange((prev) => ({ ...prev, [row.name]: keys }))
   }
 
