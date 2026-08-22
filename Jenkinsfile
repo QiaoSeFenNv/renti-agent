@@ -65,20 +65,8 @@ pipeline {
                   -f renti-agent-backend/agent-service/Dockerfile \
                   renti-agent-backend/agent-service
 
-                echo "===> 构建 front 镜像（地图变量从部署目录 .env 读取）"
-                # 只读 VITE_ 变量，不影响其它环境变量
-                VITE_TIANDITU_WEB_KEY=$(sed -n 's/^VITE_TIANDITU_WEB_KEY=//p' ${DEPLOY_DIR}/.env | tr -d '"' | head -1)
-                VITE_MAP_PROVIDER=$(sed -n 's/^VITE_MAP_PROVIDER=//p' ${DEPLOY_DIR}/.env | tr -d '"' | head -1)
-                VITE_AMAP_JS_KEY=$(sed -n 's/^VITE_AMAP_JS_KEY=//p' ${DEPLOY_DIR}/.env | tr -d '"' | head -1)
-                VITE_AMAP_SECURITY_JS_CODE=$(sed -n 's/^VITE_AMAP_SECURITY_JS_CODE=//p' ${DEPLOY_DIR}/.env | tr -d '"' | head -1)
-                docker build \
-                  -t ghcr.io/${GHCR_NS}/renti-agent-front:${IMAGE_TAG} \
-                  -f renti-agent-front/Dockerfile \
-                  --build-arg VITE_TIANDITU_WEB_KEY="${VITE_TIANDITU_WEB_KEY}" \
-                  --build-arg VITE_MAP_PROVIDER="${VITE_MAP_PROVIDER:-tianditu}" \
-                  --build-arg VITE_AMAP_JS_KEY="${VITE_AMAP_JS_KEY}" \
-                  --build-arg VITE_AMAP_SECURITY_JS_CODE="${VITE_AMAP_SECURITY_JS_CODE}" \
-                  renti-agent-front
+                # 前端不再由 Jenkins 构建：已迁移 Cloudflare Pages，
+                # Pages 从 GitHub 自动拉取 master 构建 renti-agent-front/dist。
                 '''
             }
         }
@@ -90,14 +78,11 @@ pipeline {
                 echo "${GHCR_TOKEN}" | docker login ghcr.io -u "${GHCR_USER}" --password-stdin
                 docker push ghcr.io/${GHCR_NS}/renti-agent-backend:${IMAGE_TAG}
                 docker push ghcr.io/${GHCR_NS}/renti-agent-service:${IMAGE_TAG}
-                docker push ghcr.io/${GHCR_NS}/renti-agent-front:${IMAGE_TAG}
                 # 同时打 latest，方便首次部署 / 回滚
                 docker tag  ghcr.io/${GHCR_NS}/renti-agent-backend:${IMAGE_TAG}  ghcr.io/${GHCR_NS}/renti-agent-backend:latest
                 docker tag  ghcr.io/${GHCR_NS}/renti-agent-service:${IMAGE_TAG} ghcr.io/${GHCR_NS}/renti-agent-service:latest
-                docker tag  ghcr.io/${GHCR_NS}/renti-agent-front:${IMAGE_TAG}   ghcr.io/${GHCR_NS}/renti-agent-front:latest
                 docker push ghcr.io/${GHCR_NS}/renti-agent-backend:latest
                 docker push ghcr.io/${GHCR_NS}/renti-agent-service:latest
-                docker push ghcr.io/${GHCR_NS}/renti-agent-front:latest
                 docker logout ghcr.io
                 '''
             }
