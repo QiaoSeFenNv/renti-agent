@@ -6,7 +6,6 @@ target/
 .gitignore
 README.md
 docs/
-scripts/
 agent-service/.venv/
 agent-service/__pycache__/
 agent-service/**/__pycache__/
