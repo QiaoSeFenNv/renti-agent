@@ -27,9 +27,22 @@ RUN set -eux; \
       sed -i 's|http://archive.ubuntu.com|https://mirrors.aliyun.com|g; s|http://security.ubuntu.com|https://mirrors.aliyun.com|g; s|http://ports.ubuntu.com|https://mirrors.aliyun.com|g' /etc/apt/sources.list; \
     fi
 RUN apt-get update \
- && apt-get install -y --no-install-recommends curl tzdata \
+ && apt-get install -y --no-install-recommends curl tzdata xz-utils \
  && rm -rf /var/lib/apt/lists/* \
  && ln -snf /usr/share/zoneinfo/$TZ /etc/localtime && echo $TZ > /etc/timezone
+
+# Node.js 20 运行时：房源采集脚本（scripts/*_ingest.cjs）由后端以子进程调用
+# （见 modules/ingestion/application/NodeCrawlerRunner）。npmmirror 镜像下载，国内快。
+RUN set -eux; \
+    curl -fsSL https://npmmirror.com/mirrors/node/v20.18.1/node-v20.18.1-linux-x64.tar.xz -o /tmp/node.tar.xz; \
+    tar -xJf /tmp/node.tar.xz -C /usr/local --strip-components=1; \
+    rm -f /tmp/node.tar.xz; \
+    node --version
+
+# 采集脚本（含 lib 公共库与探测笔记）。
+# 注：自如脚本需 puppeteer-core 驱动本机 Chrome，容器暂未装 Chrome——
+# 自如源运行会按设计降级为 failed 任务，贝壳/链家/魔方/冠寓/Wellcee 五个源不受影响。
+COPY scripts /app/scripts
 
 COPY --from=builder /build/target/*.jar app.jar
 
