@@ -96,6 +96,50 @@ public class RerankClient {
         }
     }
 
+    /**
+     * 逐个探活池内渠道（管理端「测试连通」用）：每个渠道独立发一次最小重排，
+     * 返回每环的可用性与延迟，不触发降级链。
+     */
+    public List<Map<String, Object>> probeProviders() {
+        var rows = new java.util.ArrayList<Map<String, Object>>();
+        var providers = settings.rag().rerankProviders();
+        if (providers == null) {
+            return rows;
+        }
+        for (var raw : providers) {
+            if (!(raw instanceof Map<?, ?>)) {
+                continue;
+            }
+            var pm = (Map<String, Object>) raw;
+            var url = pm.get("url") == null ? "" : String.valueOf(pm.get("url")).strip();
+            var apiKey = pm.get("apiKey") == null ? "" : String.valueOf(pm.get("apiKey")).strip();
+            var model = pm.get("model") == null ? "" : String.valueOf(pm.get("model")).strip();
+            var row = new LinkedHashMap<String, Object>();
+            row.put("name", model.isBlank() ? url : model);
+            row.put("url", url);
+            var startedAt = System.nanoTime();
+            try {
+                if (url.isEmpty() || apiKey.isEmpty() || model.isEmpty()) {
+                    throw new IllegalStateException("配置不完整（URL / API Key / 模型存在缺失）");
+                }
+                var result = callRerank(url, apiKey, model, "上海租房", List.of("静安一居室", "浦东两居室"), 2);
+                var ok = result.containsKey("results");
+                row.put("ok", ok);
+                if (ok && result.get("results") instanceof List<?> list) {
+                    row.put("scores", list.size());
+                } else if (!ok) {
+                    row.put("error", "响应缺少 results 字段");
+                }
+            } catch (Exception exception) {
+                row.put("ok", false);
+                row.put("error", exception.getMessage() == null ? "未知错误" : exception.getMessage());
+            }
+            row.put("latencyMs", (System.nanoTime() - startedAt) / 1_000_000);
+            rows.add(row);
+        }
+        return rows;
+    }
+
     /** base 未以 rerank 路径结尾时追加 /v1/rerank（OpenAI 兼容网关格式） */
     static String rerankUrl(String baseUrl) {
         var clean = (baseUrl == null ? "" : baseUrl).strip();

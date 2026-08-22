@@ -137,6 +137,46 @@ public class JinaEmbeddingClient {
         return "unknown";
     }
 
+    /**
+     * 逐个探活池内渠道（管理端「测试连通」用）：每个渠道独立发一次最小嵌入，
+     * 绕过缓存与降级链，真实反映每一环的可用性。
+     */
+    public List<Map<String, Object>> probeProviders() {
+        var rows = new ArrayList<Map<String, Object>>();
+        var providers = settings.rag().embeddingProviders();
+        if (providers == null) {
+            return rows;
+        }
+        for (var raw : providers) {
+            if (!(raw instanceof Map<?, ?>)) {
+                continue;
+            }
+            var pm = (Map<String, Object>) raw;
+            var kind = pm.get("kind") == null ? "openai" : String.valueOf(pm.get("kind")).strip();
+            var url = pm.get("url") == null ? "" : String.valueOf(pm.get("url")).strip();
+            var apiKey = pm.get("apiKey") == null ? "" : String.valueOf(pm.get("apiKey")).strip();
+            var model = pm.get("model") == null ? "" : String.valueOf(pm.get("model")).strip();
+            var row = new LinkedHashMap<String, Object>();
+            row.put("name", model.isBlank() ? url : model);
+            row.put("url", url);
+            var startedAt = System.nanoTime();
+            try {
+                if (url.isEmpty() || apiKey.isEmpty() || model.isEmpty()) {
+                    throw new IllegalStateException("配置不完整（URL / API Key / 模型存在缺失）");
+                }
+                var vectors = remoteEmbedding(List.of("连通性测试"), "retrieval.query", url, apiKey, model, "jina".equals(kind));
+                row.put("ok", !vectors.isEmpty() && !vectors.get(0).isEmpty());
+                row.put("dimensions", vectors.isEmpty() || vectors.get(0).isEmpty() ? 0 : vectors.get(0).size());
+            } catch (Exception exception) {
+                row.put("ok", false);
+                row.put("error", exception.getMessage() == null ? "未知错误" : exception.getMessage());
+            }
+            row.put("latencyMs", (System.nanoTime() - startedAt) / 1_000_000);
+            rows.add(row);
+        }
+        return rows;
+    }
+
     @SuppressWarnings("unchecked")
     private List<List<Double>> remoteEmbedding(List<String> texts, String task,
                                                String url, String apiKey, String model, boolean sendTask) {

@@ -39,47 +39,31 @@ public class ProviderTestController {
     private final HttpClientFactory httpClientFactory;
     private final ObjectMapper objectMapper;
 
-    /** 嵌入测试：用固定短文本按当前生效链做一次嵌入，返回是否可用、向量维数、延迟 */
+    /** 嵌入测试：逐个探活池内渠道（每个号独立发一次最小嵌入），返回可用性、向量维数、延迟 */
     @PostMapping("/embedding-test")
     public Map<String, Object> embeddingTest(@CurrentAdmin AdminPrincipal admin) {
-        var row = new LinkedHashMap<String, Object>();
-        row.put("name", "embedding 链");
-        var startedAt = System.nanoTime();
-        try {
-            var vector = jinaEmbeddingClient.embedQuery("上海 世纪公园 附近 一居室 租房");
-            row.put("ok", vector != null && !vector.isEmpty());
-            row.put("dimensions", vector == null ? 0 : vector.size());
-        } catch (RuntimeException exception) {
-            row.put("ok", false);
-            row.put("error", snippet(exception.getMessage()));
-        }
-        row.put("latencyMs", (System.nanoTime() - startedAt) / 1_000_000);
+        var rows = jinaEmbeddingClient.probeProviders();
+        var okCount = rows.stream().filter(r -> Boolean.TRUE.equals(r.get("ok"))).count();
         var body = new LinkedHashMap<String, Object>();
         body.put("ok", true);
-        body.put("results", List.of(row));
-        body.put("summary", "嵌入链" + (Boolean.TRUE.equals(row.get("ok")) ? "可用。" : "失败。" + row.get("error")));
+        body.put("results", rows);
+        body.put("summary", rows.isEmpty()
+                ? "嵌入池为空，请先在下方添加渠道。"
+                : "已测试 " + rows.size() + " 个嵌入渠道，" + okCount + " 个可用。");
         return body;
     }
 
-    /** 重排测试：用固定 query + 两个文档调用当前重排配置，返回是否可用、score 数 */
+    /** 重排测试：逐个探活池内渠道（每个号独立发一次最小重排），返回可用性、score 数、延迟 */
     @PostMapping("/rerank-test")
     public Map<String, Object> rerankTest(@CurrentAdmin AdminPrincipal admin) {
-        var row = new LinkedHashMap<String, Object>();
-        row.put("name", "rerank 链");
-        var startedAt = System.nanoTime();
-        try {
-            var result = rerankClient.rerank("上海租房", List.of("静安一居室", "浦东两居室"), 2);
-            row.put("ok", result != null && !result.isEmpty());
-            row.put("scores", result.get("results") == null ? 0 : ((List<?>) result.get("results")).size());
-        } catch (RuntimeException exception) {
-            row.put("ok", false);
-            row.put("error", snippet(exception.getMessage()));
-        }
-        row.put("latencyMs", (System.nanoTime() - startedAt) / 1_000_000);
+        var rows = rerankClient.probeProviders();
+        var okCount = rows.stream().filter(r -> Boolean.TRUE.equals(r.get("ok"))).count();
         var body = new LinkedHashMap<String, Object>();
         body.put("ok", true);
-        body.put("results", List.of(row));
-        body.put("summary", "重排链" + (Boolean.TRUE.equals(row.get("ok")) ? "可用。" : "失败。" + row.get("error")));
+        body.put("results", rows);
+        body.put("summary", rows.isEmpty()
+                ? "重排池为空，请先在下方添加渠道。"
+                : "已测试 " + rows.size() + " 个重排渠道，" + okCount + " 个可用。");
         return body;
     }
 
