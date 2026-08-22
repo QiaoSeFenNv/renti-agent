@@ -50,7 +50,7 @@ export function extractItems(data) {
   if (Array.isArray(data)) return data
   if (!data || typeof data !== 'object') return []
   return (
-    pick(data, 'items', 'list', 'records', 'rows', 'data', 'results', 'points', 'candidates', 'listings', 'users', 'logs', 'traces', 'audits', 'notifications') ?? []
+    pick(data, 'items', 'list', 'records', 'rows', 'data', 'results', 'points', 'candidates', 'listings', 'users', 'logs', 'traces', 'audits', 'notifications', 'feedbacks') ?? []
   )
 }
 

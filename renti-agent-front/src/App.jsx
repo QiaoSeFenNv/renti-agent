@@ -32,6 +32,7 @@ const AdminAuditsPage = lazy(() => import('./pages/admin/AdminAuditsPage.jsx'))
 const AdminTracesPage = lazy(() => import('./pages/admin/AdminTracesPage.jsx'))
 const AdminLogsPage = lazy(() => import('./pages/admin/AdminLogsPage.jsx'))
 const AdminNotificationsPage = lazy(() => import('./pages/admin/AdminNotificationsPage.jsx'))
+const AdminFeedbacksPage = lazy(() => import('./pages/admin/AdminFeedbacksPage.jsx'))
 const AdminPipelinePage = lazy(() => import('./pages/admin/AdminPipelinePage.jsx'))
 const AdminProvidersPage = lazy(() => import('./pages/admin/AdminProvidersPage.jsx'))
 const AdminPlatformConfigPage = lazy(() => import('./pages/admin/AdminPlatformConfigPage.jsx'))
@@ -124,6 +125,7 @@ function App() {
             <Route path="traces" element={<AdminTracesPage />} />
             <Route path="logs" element={<AdminLogsPage />} />
             <Route path="notifications" element={<AdminNotificationsPage />} />
+            <Route path="feedbacks" element={<AdminFeedbacksPage />} />
             <Route path="platform-config" element={<AdminPlatformConfigPage />} />
             <Route path="settings" element={<AdminSettingsPage />} />
           </Route>

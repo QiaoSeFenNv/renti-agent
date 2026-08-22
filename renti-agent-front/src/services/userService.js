@@ -16,6 +16,11 @@ export const userService = {
   readNotification: (id) => apiClient.post(`/api/user/notifications/${id}/read`),
   readAllNotifications: () => apiClient.post('/api/user/notifications/read-all'),
 
+  /* ---- 意见反馈 ---- */
+  createFeedback: (content) => apiClient.post('/api/user/feedbacks', { content }),
+  getFeedbacks: () => apiClient.get('/api/user/feedbacks'),
+  deleteFeedback: (id) => apiClient.delete(`/api/user/feedbacks/${id}`),
+
   getFavorites: () => apiClient.get('/api/user/favorites'),
   saveFavorite: (payload) => apiClient.post('/api/user/favorites', payload),
   removeFavorite: (listingId) =>

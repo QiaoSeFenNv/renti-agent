@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 
 import { useAdminAuthStore } from '../store/adminAuthStore.js'
+import { adminService } from '../services/adminService.js'
 
 function NavIcon({ d }) {
   return (
@@ -64,6 +65,7 @@ const NAV_GROUPS = [
     items: [
       { to: '/admin/users', label: '用户管理', icon: 'M16 19v-1a4 4 0 00-4-4H7a4 4 0 00-4 4v1m18 0v-1a4 4 0 00-3-3.87M13 7a3 3 0 11-6 0 3 3 0 016 0zm3-2.87a3 3 0 010 5.74' },
       { to: '/admin/notifications', label: '公告通知', icon: 'M15 17H9m6 0h4l-1.4-2.33a2 2 0 01-.3-1.07V11a5.3 5.3 0 10-10.6 0v2.6a2 2 0 01-.3 1.07L5 17h4m6 0a3 3 0 11-6 0' },
+      { to: '/admin/feedbacks', label: '用户反馈', icon: 'M8 10h.01M12 10h.01M16 10h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0zM7 13h10v4a1 1 0 01-1 1H8a1 1 0 01-1-1v-4z' },
       { to: '/admin/platform-config', label: '平台配置', icon: 'M12 15a3 3 0 100-6 3 3 0 000 6zm7.4-3a7.4 7.4 0 00-.1-1.2l2-1.6-2-3.4-2.4 1a7.4 7.4 0 00-2-1.2L14.5 2h-5l-.4 2.6a7.4 7.4 0 00-2 1.2l-2.4-1-2 3.4 2 1.6a7.4 7.4 0 000 2.4l-2 1.6 2 3.4 2.4-1a7.4 7.4 0 002 1.2l.4 2.6h5l.4-2.6a7.4 7.4 0 002-1.2l2.4 1 2-3.4-2-1.6a7.4 7.4 0 00.1-1.2z' },
       { to: '/admin/settings', label: '账号与安全', icon: 'M19 11H5a1 1 0 00-1 1v8a1 1 0 001 1h14a1 1 0 001-1v-8a1 1 0 00-1-1zM7 11V7a5 5 0 0110 0v4' },
     ],
@@ -80,6 +82,25 @@ function SidebarContent({ onNavigate }) {
   const admin = useAdminAuthStore((state) => state.admin)
   const logout = useAdminAuthStore((state) => state.logout)
   const navigate = useNavigate()
+  // 未读反馈数：进后台拉一次，反馈页操作后通过事件通知刷新
+  const [feedbackUnread, setFeedbackUnread] = useState(0)
+
+  useEffect(() => {
+    let cancelled = false
+    adminService.getFeedbackUnreadCount()
+      .then((data) => { if (!cancelled) setFeedbackUnread(Number(data?.unreadCount) || 0) })
+      .catch(() => { /* 静默：红点失败不阻塞后台 */ })
+    const onFeedbackRead = () => {
+      adminService.getFeedbackUnreadCount()
+        .then((data) => setFeedbackUnread(Number(data?.unreadCount) || 0))
+        .catch(() => {})
+    }
+    window.addEventListener('renti:feedback-read-change', onFeedbackRead)
+    return () => {
+      cancelled = true
+      window.removeEventListener('renti:feedback-read-change', onFeedbackRead)
+    }
+  }, [])
 
   const handleLogout = async () => {
     await logout()
@@ -125,6 +146,15 @@ function SidebarContent({ onNavigate }) {
                         )}
                         <NavIcon d={item.icon} />
                         <span>{item.label}</span>
+                        {/* 用户反馈菜单项：未读数角标 */}
+                        {item.to === '/admin/feedbacks' && feedbackUnread > 0 && (
+                          <span
+                            className="ml-auto flex h-5 min-w-5 items-center justify-center rounded-full bg-coral px-1 font-mono text-[10px] font-bold leading-none text-hull"
+                            title={`${feedbackUnread} 条未读反馈`}
+                          >
+                            {feedbackUnread > 99 ? '99+' : feedbackUnread}
+                          </span>
+                        )}
                       </>
                     )}
                   </NavLink>

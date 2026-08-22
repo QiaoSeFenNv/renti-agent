@@ -6,6 +6,7 @@ import { useThemePreference } from '../../hooks/useTheme.js'
 import { useAuthStore } from '../../store/authStore.js'
 import { userService } from '../../services/userService.js'
 import Button from '../ui/Button.jsx'
+import Modal from '../ui/Modal.jsx'
 
 /** 站点 logo：渐变描边暗色方块 + 房子火花 */
 export function BrandMark({ className = 'h-8 w-8' }) {
@@ -115,6 +116,9 @@ function SiteHeader({ onOpenChangePassword }) {
   const [menuOpen, setMenuOpen] = useState(false)
   const menuRef = useRef(null)
   const [unreadCount, setUnreadCount] = useState(0)
+  const [feedbackOpen, setFeedbackOpen] = useState(false)
+  const [feedbackContent, setFeedbackContent] = useState('')
+  const [feedbackState, setFeedbackState] = useState({ status: 'idle', message: '' })
 
   useEffect(() => {
     if (status === 'idle') fetchSession()
@@ -159,6 +163,31 @@ function SiteHeader({ onOpenChangePassword }) {
     setMenuOpen(false)
     await logout()
     navigate('/')
+  }
+
+  const closeFeedback = () => {
+    setFeedbackOpen(false)
+    setFeedbackContent('')
+    setFeedbackState({ status: 'idle', message: '' })
+  }
+
+  const handleFeedbackSubmit = async () => {
+    if (!feedbackContent.trim()) {
+      setFeedbackState({ status: 'error', message: '请填写反馈内容' })
+      return
+    }
+    setFeedbackState({ status: 'loading', message: '' })
+    try {
+      const data = await userService.createFeedback(feedbackContent)
+      if (data && data.ok === false) {
+        setFeedbackState({ status: 'error', message: data.summary || '提交失败，请稍后重试。' })
+        return
+      }
+      setFeedbackState({ status: 'success', message: data.summary || '反馈已提交，感谢你的建议！' })
+      setTimeout(closeFeedback, 1200)
+    } catch (err) {
+      setFeedbackState({ status: 'error', message: err.message || '提交失败，请稍后重试。' })
+    }
   }
 
   return (
@@ -267,6 +296,13 @@ function SiteHeader({ onOpenChangePassword }) {
                   </button>
                   <button
                     type="button"
+                    onClick={() => { setMenuOpen(false); setFeedbackOpen(true) }}
+                    className="cel-menu-item block w-full px-4 py-2 text-left text-sm transition"
+                  >
+                    意见反馈
+                  </button>
+                  <button
+                    type="button"
                     onClick={handleLogout}
                     className="block w-full px-4 py-2 text-left text-sm text-rose-700 transition hover:bg-rose-500/15"
                   >
@@ -287,6 +323,54 @@ function SiteHeader({ onOpenChangePassword }) {
           )}
         </div>
       </div>
+
+      {/* 意见反馈弹窗 */}
+      <Modal
+        open={feedbackOpen}
+        onClose={closeFeedback}
+        title="意见反馈"
+        size="sm"
+        footer={(
+          <>
+            <Button variant="secondary" onClick={closeFeedback}>取消</Button>
+            <Button
+              type="submit"
+              form="site-feedback-form"
+              loading={feedbackState.status === 'loading'}
+              disabled={feedbackState.status === 'success'}
+            >
+              提交反馈
+            </Button>
+          </>
+        )}
+      >
+        <form
+          id="site-feedback-form"
+          onSubmit={(event) => { event.preventDefault(); handleFeedbackSubmit() }}
+          className="space-y-3"
+        >
+          <div>
+            <label htmlFor="site-feedback-content" className="mb-1.5 block text-[length:var(--label-fs)] font-medium text-ink-700">
+              反馈内容
+            </label>
+            <textarea
+              id="site-feedback-content"
+              rows={5}
+              maxLength={500}
+              placeholder="欢迎反馈问题或建议（最多 500 字）"
+              className="cel-field field-surface w-full rounded-[var(--radius-field)] border-2 border-abyss px-3 py-2.5 text-[length:var(--field-fs)] transition duration-75 placeholder:text-ink-400 focus:border-track focus:shadow-fresnel"
+              value={feedbackContent}
+              onChange={(event) => setFeedbackContent(event.target.value)}
+            />
+            <p className="mt-1 text-right text-[11px] text-ink-400">{feedbackContent.length}/500</p>
+          </div>
+          {feedbackState.message && (
+            <p className={`text-sm ${feedbackState.status === 'success' ? 'text-emerald-600' : 'text-rose-600'}`} role="status">
+              {feedbackState.message}
+            </p>
+          )}
+        </form>
+      </Modal>
 
       {/* 移动端导航 */}
       <nav

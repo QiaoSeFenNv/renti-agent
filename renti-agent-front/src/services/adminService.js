@@ -46,6 +46,13 @@ export const adminService = {
   updateNotification: (id, payload) => apiClient.put(`/api/admin/notifications/${id}`, payload),
   deleteNotification: (id) => apiClient.delete(`/api/admin/notifications/${id}`),
 
+  // 用户反馈
+  getFeedbacks: () => apiClient.get('/api/admin/feedbacks'),
+  getFeedbackUnreadCount: () => apiClient.get('/api/admin/feedbacks/unread-count'),
+  markFeedbackRead: (id) => apiClient.post(`/api/admin/feedbacks/${id}/read`),
+  markAllFeedbackRead: () => apiClient.post('/api/admin/feedbacks/read-all'),
+  deleteFeedback: (id) => apiClient.delete(`/api/admin/feedbacks/${id}`),
+
   // 用户导入房源管理
   getImportedListings: (params) => apiClient.get('/api/admin/imported-listings', { params }),
   reindexImportedListing: (id) => apiClient.post(`/api/admin/imported-listings/${id}/reindex`, {}),
