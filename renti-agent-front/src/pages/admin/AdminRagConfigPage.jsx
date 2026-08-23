@@ -35,6 +35,7 @@ function AdminRagConfigPage() {
       llmRerankEnabled: Boolean(read(config, 'llmRerankEnabled')),
       llmRerankTopN: read(config, 'llmRerankTopN', 12),
       embeddingProviders: read(config, 'embeddingProviders') ?? [],
+      embeddingModelTag: read(config, 'embeddingModelTag') ?? '',
       rerankProviders: read(config, 'rerankProviders') ?? [],
     })
   }
@@ -82,6 +83,7 @@ function AdminRagConfigPage() {
   /** 只保存「向量化工具」模块自己的字段 */
   const handleSaveEmbedding = () => doSave({
     embeddingProviders: draft.embeddingProviders,
+    embeddingModelTag: draft.embeddingModelTag,
   }, '向量化配置已保存')
 
   /** 只保存「检索与重排序」模块自己的字段 */
@@ -147,6 +149,27 @@ function AdminRagConfigPage() {
                 ))}
                 <Button size="sm" variant="secondary" onClick={() => addProv('embeddingProviders', { kind: 'openai', url: '', apiKey: '', model: '' })}>+ 添加嵌入渠道</Button>
               </div>
+              <div className="rounded-xl bg-ink-50 p-4">
+                <TextField
+                  label="库内向量模型标识（embeddingModelTag）"
+                  value={draft.embeddingModelTag}
+                  onChange={(e) => setField('embeddingModelTag', e.target.value)}
+                  placeholder="如：@cf/qwen/qwen3-embedding-0.6b —— 与向量库里存量向量一致的模型名"
+                />
+                <p className="mt-2 text-xs leading-5 text-ink-500">
+                  声明向量库现有 {''}数据是用哪个模型生成的。检索时模型名与此不一致的渠道会被直接跳过，
+                  避免查询向量与库存向量跨模型错位导致搜索结果静默劣化。
+                  <span className="font-medium">换模型必须先全量重建向量库，再把此处改成新模型名。</span>
+                  留空表示不检查（不推荐）。
+                </p>
+                {(draft.embeddingProviders || []).some((prov) => (prov.model || '').trim() && (prov.model || '').trim().toLowerCase() !== String(draft.embeddingModelTag || '').trim().toLowerCase()) && (
+                  <p className="mt-2 rounded-lg bg-rose-500/10 px-3 py-2 text-xs leading-5 text-rose-700">
+                    ⚠ 当前有渠道的「模型」与上方标识不一致——这些渠道在检索时将被跳过。若这是刚换了新模型的场景，请确认向量库已按新模型全量重建。
+                  </p>
+                )}
+              </div>
+            </CardBody>
+          </Card>
             </CardBody>
           </Card>
 

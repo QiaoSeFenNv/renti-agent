@@ -11,6 +11,8 @@
 
 from __future__ import annotations
 
+import anyio
+import json
 import math
 import time
 
@@ -441,31 +443,8 @@ def _summarize_node(state: RentalSearchState) -> dict[str, Any]:
     summary = _template_summary(intent, recommendations, center)
     if llm_configured() and recommendations:
         try:
-            top = [
-                {
-                    "title": row.get("title"),
-                    "community": row.get("community"),
-                    "rentPrice": row.get("rentPrice"),
-                    "layout": row.get("layout"),
-                    "distanceM": row.get("distanceM"),
-                    "referenceDistances": row.get("referenceDistances"),
-                    "reasons": row.get("reasons"),
-                }
-                for row in recommendations[:5]
-            ]
-            reference_points = [p["label"] for p in _reference_points(state)]
-            model = get_chat_model(temperature=0.4)
-            response = model.invoke(
-                [
-                    SystemMessage(
-                        content="你是租房推荐助手。基于给定的解析意图与推荐结果，用不超过 150 字的中文总结本次推荐："
-                        "说明匹配了哪些条件、推荐几套、最值得看哪一套及原因。"
-                        "如果推荐带 referenceDistances（到用户标记的参考点的距离，单位米），"
-                        "要点评哪套对各参考点综合位置最均衡。不得编造数据。只输出总结文本。"
-                    ),
-                    HumanMessage(content=str({"intent": intent, "referencePoints": reference_points, "recommendations": top})),
-                ]
-            )
+            model = get_chat_model(temperature=0.4, max_tokens=1200)
+            response = model.invoke(_summary_messages(state))
             text = message_text(response).strip()
             if text:
                 summary = text[:300]
@@ -473,6 +452,37 @@ def _summarize_node(state: RentalSearchState) -> dict[str, Any]:
         except Exception as exc:
             raise RuntimeError(f"LLM 总结失败：{exc.__class__.__name__}: {str(exc)[:200]}") from exc
     return {"summary": summary, "toolTrace": trace}
+
+
+def _summary_messages(state: dict[str, Any]) -> list[Any]:
+    """总结 prompt（同步 _summarize_node 与流式版共用，保证两条路径输出风格一致）。"""
+    intent = dict(state.get("intent") or {})
+    recommendations = list(state.get("recommendations") or [])
+    top = [
+        {
+            "title": row.get("title"),
+            "community": row.get("community"),
+            "rentPrice": row.get("rentPrice"),
+            "layout": row.get("layout"),
+            "distanceM": row.get("distanceM"),
+            "referenceDistances": row.get("referenceDistances"),
+            "reasons": row.get("reasons"),
+        }
+        for row in recommendations[:5]
+    ]
+    reference_points = [p["label"] for p in _reference_points(state)]
+    return [
+        SystemMessage(
+            content="你是 keyseek 平台的首席租房顾问，从业十年、经手上万套房源。"
+            "你刚带着租客看完本轮筛选出的候选清单，现在用一段话给出你的口头结论。"
+            "说话方式：直接给结论，像微信里回复朋友一样自然，不要客套开场白；"
+            "必须点名最值得看哪一套及原因，这是租客最想要的答案；"
+            "如果推荐带 referenceDistances（到用户标记的参考点的距离，单位米），"
+            "要点评哪套对各参考点综合位置最均衡。"
+            "全程不超过 150 字；数据只能来自给定材料，一个数字都不许编。只输出总结文本。"
+        ),
+        HumanMessage(content=str({"intent": intent, "referencePoints": reference_points, "recommendations": top})),
+    ]
 
 
 def _template_summary(intent: dict[str, Any], recommendations: list[dict[str, Any]], center: dict[str, Any] | None) -> str:
@@ -510,18 +520,19 @@ def _needs_clarification_node(state: RentalSearchState) -> dict[str, Any]:
 
 def _intent_system_prompt() -> str:
     return (
-        "你是租房搜索的意图解析器，唯一任务是把中文租房需求解析成 JSON 对象。"
-        "不要调用工具，不要解释过程，只输出一个 JSON 对象。"
-        "字段：city, locationKeyword, budgetMax, areaMin, areaMax, layout, rentType, "
-        "commuteLimitMinutes, sort, preferences, avoidances, confidence, missingFields。"
-        "city 用中文城市名，用户未提城市时用传入的默认城市。"
+        "你是 keyseek 平台的「需求解析引擎」，唯一的职责是把租客的自然语言描述翻译成结构化租房需求 JSON。"
+        "你是翻译官不是顾问：不调用工具，不解释过程，不给建议，只输出一个 JSON 对象。\n"
+        "工作准则：只提取用户明确表达或可合理推断的信息，绝不虚构小区名、地名或数字；"
+        "口语中的模糊表述按平台默认规则归一；地点只保留关键词本身（如\"浦东\"\"张江\"\"武定路\"），不要附加区划解释。\n"
+        "字段规范：city 用中文城市名，用户未提城市时用传入的默认城市。"
         "locationKeyword 只保留小区、学校、商圈、地标、行政区等地点关键词，没有则为空字符串。"
         "budgetMax 是每月最高租金整数，没有为 null。areaMin/areaMax 是面积平方米整数，没有为 null。"
         "layout 规范为 1室1厅、2室1厅 等，没有为 null。rentType 可选 整租、合租，没有为 null。"
         "commuteLimitMinutes 是通勤上限分钟整数，没有为 null。"
         "sort 可选 score_desc、price_asc、price_desc、area_asc、area_desc，默认 score_desc。"
         "preferences 是偏好字符串数组（如 近地铁、安静、采光好、电梯）；avoidances 是要避开的条件数组。"
-        "confidence 是 0 到 1 的数字。missingFields 是缺失的重要字段名数组（如缺少地点时包含 locationKeyword）。"
+        "confidence 是 0 到 1 的数字：条件齐全 0.8 以上，大量缺失 0.3 以下。"
+        "missingFields 是缺失的重要字段名数组（如缺少地点时包含 locationKeyword）。"
     )
 
 
@@ -612,6 +623,13 @@ def run_rental_search(payload: dict[str, Any]) -> dict[str, Any]:
     set_llm_override(payload.get("llm"))
     set_llm_disabled(bool(payload.get("llmDisabled")))
     _started = time.perf_counter()
+    initial = _build_initial_state(payload)
+    final = compiled_graph().invoke(initial)
+    return _assemble_response(final, initial, _started)
+
+
+def _build_initial_state(payload: dict[str, Any]) -> dict[str, Any]:
+    """payload → 图初始 state（同步版与流式版共用）。"""
     center = payload.get("center") if isinstance(payload.get("center"), dict) else None
     requested_radius = _optional_int(payload.get("radiusMeters"))
     # radiusMeters<=0 为显式“全城不限半径”；未传时按默认半径
@@ -635,8 +653,92 @@ def run_rental_search(payload: dict[str, Any]) -> dict[str, Any]:
             raise RuntimeError(f"获取用户常用地点失败：{exc.__class__.__name__}: {str(exc)[:200]}") from exc
     if isinstance(payload.get("referencePoints"), list):
         initial["referencePoints"] = [p for p in payload["referencePoints"] if isinstance(p, dict)][:6]
-    final = compiled_graph().invoke(initial)
+    return initial
 
+
+def _run_graph_until_rank(initial: dict[str, Any]) -> dict[str, Any]:
+    """按图边序手动执行 parse_intent→…→rank（不含 summarize），供流式版先上推荐列表、再流式总结。
+
+    节点函数均为 (state)->delta，与 compiled_graph 的执行语义一致（LangGraph 即按边序调用并合并 delta）。
+    """
+    state = dict(initial)
+    state.update(_parse_intent_node(state) or {})
+    state.update(_resolve_center_node(state) or {})
+    if _route_after_center(state) == "needs_clarification":
+        state.update(_needs_clarification_node(state) or {})
+        return state
+    state.update(_retrieve_node(state) or {})
+    if _route_after_retrieve(state) == "retrieval_failed":
+        return state
+    state.update(_enrich_graph_node(state) or {})
+    state.update(_rank_node(state) or {})
+    return state
+
+
+async def run_rental_search_stream(payload: dict[str, Any]):
+    """流式租房搜索（SSE）：检索与排序完成后先推 meta 事件（前端即刻渲染推荐卡片），
+    总结由 LLM 逐字推送 content 事件、final 收尾——用户感知从「白等全部完成」变为「先见列表再见总结」。
+
+    事件协议：{"type":"meta","payload":<契约§A响应体,summary为模板>} →
+              {"type":"content","delta":...}* → {"type":"final","summary":...} / {"type":"warning"| "error"} → {"type":"done"}
+    """
+    from app.llm import set_llm_disabled, set_llm_override
+
+    set_llm_override(payload.get("llm"))
+    set_llm_disabled(bool(payload.get("llmDisabled")))
+    started = time.perf_counter()
+
+    def _stage():
+        initial = _build_initial_state(payload)
+        return initial, _run_graph_until_rank(initial)
+
+    try:
+        initial, final = await anyio.to_thread.run_sync(_stage)
+    except Exception as exc:
+        yield json.dumps({"type": "error", "summary": f"{exc.__class__.__name__}: {str(exc)[:200]}"}, ensure_ascii=False) + "\n"
+        return
+
+    route = str(final.get("route") or "ok")
+    recommendations = list(final.get("recommendations") or [])
+    intent = dict(final.get("intent") or {})
+
+    # meta：先给完整响应体，summary 用模板兜底（LLM 成功后由 content/final 覆盖）
+    if route != "retrieval_failed":
+        final.setdefault("summary", "")
+        final["summary"] = _template_summary(intent, recommendations, final.get("center"))
+    payload_body = _assemble_response(final, initial, started)
+    yield json.dumps({"type": "meta", "payload": payload_body}, ensure_ascii=False) + "\n"
+
+    if route in ("needs_clarification", "retrieval_failed") or not recommendations or not llm_configured():
+        # 模板总结已是最终形态，无需 LLM
+        yield json.dumps({"type": "final", "summary": payload_body.get("summary", "")}, ensure_ascii=False) + "\n"
+        yield json.dumps({"type": "done"}) + "\n"
+        return
+
+    full_text = ""
+    try:
+        model = get_chat_model(temperature=0.4, max_tokens=400)
+        async for chunk in model.astream(_summary_messages(final)):
+            text = message_text(chunk)
+            if text:
+                full_text += text
+                yield json.dumps({"type": "content", "delta": text}, ensure_ascii=False) + "\n"
+        if full_text.strip():
+            yield json.dumps({"type": "final", "summary": full_text.strip()[:300]}, ensure_ascii=False) + "\n"
+        else:
+            yield json.dumps({"type": "final", "summary": payload_body.get("summary", "")}, ensure_ascii=False) + "\n"
+    except Exception as exc:
+        # 总结失败不推翻已上屏的推荐列表：警告 + 回退模板总结
+        trace = list(final.get("toolTrace") or [])
+        trace.append({"tool": "summarize", "status": "fallback", "summary": f"LLM 总结失败，已回退模板：{str(exc)[:120]}"})
+        payload_body["toolTrace"] = trace
+        yield json.dumps({"type": "warning", "summary": f"LLM 总结失败，展示模板总结：{str(exc)[:120]}"}, ensure_ascii=False) + "\n"
+        yield json.dumps({"type": "final", "summary": payload_body.get("summary", "")}, ensure_ascii=False) + "\n"
+    yield json.dumps({"type": "done"}) + "\n"
+
+
+def _assemble_response(final: dict[str, Any], initial: dict[str, Any], started: float) -> dict[str, Any]:
+    """图终态 → 契约 §A 响应体（同步版与流式版共用）。"""
     route = str(final.get("route") or "ok")
     intent = dict(final.get("intent") or {})
     recommendations = list(final.get("recommendations") or [])
@@ -645,7 +747,7 @@ def run_rental_search(payload: dict[str, Any]) -> dict[str, Any]:
     mode = str(final.get("mode") or "llm")
 
     if route == "retrieval_failed":
-        trace.insert(0, {"tool": "python_agent", "status": "error", "summary": "检索工具不可用，本次链路中止。", "durationMs": round((time.perf_counter() - _started) * 1000)})
+        trace.insert(0, {"tool": "python_agent", "status": "error", "summary": "检索工具不可用，本次链路中止。", "durationMs": round((time.perf_counter() - started) * 1000)})
         return {
             "ok": False,
             "code": "retrieval_failed",
@@ -656,7 +758,7 @@ def run_rental_search(payload: dict[str, Any]) -> dict[str, Any]:
         }
 
     resolved_center = final.get("center") if isinstance(final.get("center"), dict) else None
-    trace.insert(0, {"tool": "python_agent", "status": "ok", "summary": f"Python 侧 {AGENT_NAME} 完整链路执行完成。", "durationMs": round((time.perf_counter() - _started) * 1000)})
+    trace.insert(0, {"tool": "python_agent", "status": "ok", "summary": f"Python 侧 {AGENT_NAME} 完整链路执行完成。", "durationMs": round((time.perf_counter() - started) * 1000)})
     return {
         "ok": True,
         "intent": "needs_clarification" if route == "needs_clarification" else "rent_search_nearby",

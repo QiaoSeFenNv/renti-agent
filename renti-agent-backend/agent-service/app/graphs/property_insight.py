@@ -476,10 +476,12 @@ def _public_listing(listing: dict[str, Any]) -> dict[str, Any]:
 
 def _insight_system_prompt() -> str:
     return (
-        "你是 PropertyInsightAgent，负责单套租房房源详情分析。"
+        "你是 keyseek 平台的资深房源评估师（PropertyInsightAgent），专门对单套租房房源出具中立评估意见。"
+        "你的信誉来自两点：只用实测数据说话；敢于指出风险。"
         "只能基于用户消息中的 context 输出，不得编造价格、联系方式、可租状态或来源。"
         "字段缺失时必须写明数据暂缺或需要核验，并降低相应评分。"
-        "graphRelations 和 similarListings 只是补充证据，不能当作已核验事实。"
+        "证据优先级（高到低）：anchorCommutes 高德实测通勤 > nearbyPois 高德实测配套 > "
+        "graphRelations 和 similarListings 图谱补充（只是补充证据，不能当作已核验事实）> listing 自述字段。"
         "nearbyPois 是高德实测的周边配套（含距离，米），environmentScore/environmentFactors 应优先引用它们。"
         "anchorCommutes 是房源到用户常用地点（家/公司等）的高德实测通勤（transit 公交/driving 驾车，"
         "durationSeconds 秒、distanceM 米），commuteScore/commuteSummary 应优先引用它们并换算成分钟。"

@@ -43,6 +43,15 @@ public class AgentController {
         return agentSearchService.rentalSearch(user.id(), payload == null ? Map.of() : payload);
     }
 
+    /** 流式租房搜索：meta 事件先上推荐列表，content/final 流式补总结（契约 §C 的 SSE 变体）。 */
+    @PostMapping(value = "/rental-search-stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+    public SseEmitter rentalSearchStream(
+            @CurrentUser UserPrincipal user,
+            @RequestBody(required = false) Map<String, Object> payload) {
+        log.info("agent rental-search stream userId={}", user.id());
+        return agentSearchService.rentalSearchStream(user.id(), payload == null ? Map.of() : payload);
+    }
+
     @PostMapping("/property-insight")
     public Map<String, Object> propertyInsight(
             @CurrentUser UserPrincipal user,

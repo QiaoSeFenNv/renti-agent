@@ -323,6 +323,77 @@ function SyncSection({ store, onFlash }) {
   )
 }
 
+/* ---- KeepAliveSection (platform only)：Neo4j Aura 保活 + 容量水位 ---- */
+function KeepAliveSection({ onFlash }) {
+  const { loading, error, data, reload } = useAsyncData(() => adminService.getNeo4jKeepAlive(), [])
+  const [rounds, setRounds] = useState(1)
+  const [busy, setBusy] = useState(false)
+  const results = read(data, 'results') ?? []
+  const fmt = (v) => (v === null || v === undefined ? '—' : Number(v).toLocaleString())
+  const ranAt = read(data, 'ranAt')
+  const run = async () => {
+    setBusy(true)
+    try { await adminService.runNeo4jKeepAlive(Number(rounds) || 1); onFlash('保活完成'); reload() }
+    catch (err) { onFlash('保活失败：' + (err?.message || '未知错误')) }
+    finally { setBusy(false) }
+  }
+  return (
+    <Card>
+      <CardHeader title="Neo4j 保活" description="Aura Free 闲置 72h 自动暂停；每日 23:03 自动探活并记录节点/关系水位（关系上限 400k）"
+        actions={<>
+          <FilterSelect label="" value={rounds} onChange={(e) => setRounds(Number(e.target.value))} className="w-28">
+            <option value={1}>写读删 ×1</option>
+            <option value={3}>写读删 ×3</option>
+            <option value={5}>写读删 ×5</option>
+          </FilterSelect>
+          <Button size="sm" loading={busy} onClick={run}>立即保活</Button>
+        </>} />
+      <CardBody className="space-y-3">
+        {error && <ErrorBar error={error} onRetry={reload} />}
+        {loading && <LoadingBlock text="正在加载保活状态…" className="py-6" />}
+        {!loading && !error && results.length === 0 && (
+          <EmptyState title="尚未运行" description={read(data, 'summary') || '等待每日定时任务或手动触发'} className="py-6" />
+        )}
+        {results.length > 0 && (
+          <>
+            <div className="flex flex-wrap items-center gap-2 text-xs text-ink-400">
+              {read(data, 'allOk') ? <Badge tone="success">全部正常</Badge> : <Badge tone="danger">存在异常</Badge>}
+              <span>最近运行 {ranAt ? new Date(ranAt).toLocaleString('zh-CN', { hour12: false }) : '—'}</span>
+              <span>总耗时 {fmt(read(data, 'durationMs'))} ms</span>
+            </div>
+            <div className="overflow-x-auto rounded-xl ring-1 ring-white/[0.06] scrollbar-thin">
+              <table className="min-w-full divide-y divide-white/[0.06] text-sm">
+                <thead>
+                  <tr>{['城市', '状态', '节点', '关系', '写读删', '耗时', '错误'].map((h) => (
+                    <th key={h} className="whitespace-nowrap px-4 py-2.5 text-left text-xs font-semibold uppercase tracking-wide text-ink-400">{h}</th>
+                  ))}</tr>
+                </thead>
+                <tbody className="divide-y divide-white/[0.06]">
+                  {results.map((r) => {
+                    const rels = Number(read(r, 'relationships'))
+                    const nearLimit = Number.isFinite(rels) && rels > 360000
+                    return (
+                      <tr key={read(r, 'city')} className="hover:bg-white/[0.04]">
+                        <td className="px-4 py-2.5 font-medium text-ink-900">{read(r, 'city')}</td>
+                        <td className="px-4 py-2.5">{read(r, 'ok') ? <Badge tone="success">正常</Badge> : <Badge tone="danger">异常</Badge>}</td>
+                        <td className="px-4 py-2.5 text-ink-700">{fmt(read(r, 'nodes'))}</td>
+                        <td className="px-4 py-2.5 text-ink-700">{fmt(read(r, 'relationships'))}{nearLimit && <span className="ml-1 text-[11px] text-ink-400" title="接近 400k 关系上限">⚠ 近上限</span>}</td>
+                        <td className="px-4 py-2.5 text-ink-500">×{read(r, 'writeRounds')}</td>
+                        <td className="px-4 py-2.5 text-ink-500">{fmt(read(r, 'latencyMs'))} ms</td>
+                        <td className="max-w-xs truncate px-4 py-2.5 text-xs text-ink-500" title={read(r, 'error') || ''}>{read(r, 'error') || '—'}</td>
+                      </tr>
+                    )
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </>
+        )}
+      </CardBody>
+    </Card>
+  )
+}
+
 function ListingPicker({ open, onClose, onImport }) {
   const [query, setQuery] = useState(''); const [applied, setApplied] = useState('')
   const [page, setPage] = useState(1); const [selected, setSelected] = useState(() => new Set())
@@ -373,6 +444,7 @@ function AdminGraphStorePage() {
         {isPlatform && <SyncSection store={store} onFlash={showFlash} />}
         <CypherSection store={store} />
       </div>
+      {isPlatform && <KeepAliveSection onFlash={showFlash} />}
     </div>
   )
 }

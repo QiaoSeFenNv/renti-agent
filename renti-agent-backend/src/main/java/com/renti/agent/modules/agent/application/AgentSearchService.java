@@ -5,6 +5,7 @@ import java.util.Map;
 
 import org.springframework.stereotype.Service;
 
+import com.renti.agent.common.exception.BusinessException;
 import com.renti.agent.infrastructure.client.AgentServiceClient;
 import com.renti.agent.modules.admin.application.AgentTraceService;
 import com.renti.agent.modules.admin.application.RetrievalAuditService;
@@ -42,25 +43,10 @@ public class AgentSearchService {
 
         Map<String, Object> result;
         String errorMessage = null;
+        boolean quotaExhausted = false;
         try {
-            // LLM override 只随出站请求发送，不进入 request（避免 apiKey 被审计/交互日志落库）；
-            // 个人 Key 不扣额度；平台 Key 先扣额度，额度不足则本次禁用平台 LLM（Python 走规则/检索路径）。
-            var outbound = new LinkedHashMap<>(request);
-            var userSettings = userSettingsService.getSettings(userId);
-            var llm = AgentPayloads.resolveLlm(integrationSettings, userSettings, "searchModel",
-                    AgentPayloads.text(payload.get("modelProfile"),
-                            AgentPayloads.text(userSettings.get("modelProfile"), "balanced")));
-            var personal = !AgentPayloads.personalLlm(userSettings).isEmpty();
-            if (!llm.isEmpty() && personal) {
-                outbound.put("llm", llm);
-            } else if (!llm.isEmpty()) {
-                if (llmQuotaService.tryConsume(userId)) {
-                    outbound.put("llm", llm);
-                } else {
-                    outbound.put("llmDisabled", true);
-                    log.info("llm quota exhausted, rental-search degraded userId={}", userId);
-                }
-            }
+            var outbound = resolveOutbound(userId, payload, request);
+            quotaExhausted = Boolean.TRUE.equals(outbound.get("quotaExhausted"));
             result = agentServiceClient.rentalSearch(outbound);
             if (!Boolean.TRUE.equals(result.get("ok"))) {
                 var reason = AgentPayloads.text(result.get("summary"), AgentPayloads.text(result.get("code"), "ok:false"));
@@ -72,10 +58,126 @@ public class AgentSearchService {
             log.warn("Agent 服务调用异常，走降级链路 userId={} error={}", userId, errorMessage);
             result = fallbackService.fallback(userId, request, errorMessage);
         }
+        if (quotaExhausted) {
+            // 配额耗尽必须让用户知情（对齐 property-chat 的告知模式），不再静默给出无 AI 版本
+            result.put("quotaExhausted", true);
+            result.put("summary", AgentPayloads.text(result.get("summary")) + QUOTA_NOTICE);
+        }
 
         long durationMs = System.currentTimeMillis() - started;
         recordCrossCutting(userId, request, result, durationMs, errorMessage);
         return result;
+    }
+
+    /**
+     * 流式租房搜索：检索完成后的 meta 事件（完整响应体）先透传给前端渲染列表，
+     * 总结逐字转发；Python 侧失败时回退同步降级链路，把结果包装成单条 meta 事件补发。
+     * 横切记录在流结束后用收到的 meta/final 聚合执行。
+     */
+    public org.springframework.web.servlet.mvc.method.annotation.SseEmitter rentalSearchStream(
+            Long userId, Map<String, Object> payload) {
+        var emitter = new org.springframework.web.servlet.mvc.method.annotation.SseEmitter(300_000L);
+        var objectMapper = new com.fasterxml.jackson.databind.ObjectMapper();
+        var started = System.currentTimeMillis();
+        var request = buildRequest(userId, payload);
+
+        emitter.onTimeout(emitter::complete);
+        emitter.onError(emitter::completeWithError);
+
+        var task = new Thread(() -> {
+            Map<String, Object> finalResult = null;
+            String errorMessage = null;
+            try {
+                var outbound = resolveOutbound(userId, payload, request);
+                boolean streamQuotaExhausted = Boolean.TRUE.equals(outbound.get("quotaExhausted"));
+                var collected = new java.util.LinkedHashMap<String, Map<String, Object>>();
+                agentServiceClient.rentalSearchStream(outbound, line -> {
+                    try {
+                        var event = objectMapper.readValue(line, Map.class);
+                        collected.put(String.valueOf(event.get("type")), event);
+                        emitter.send(org.springframework.web.servlet.mvc.method.annotation.SseEmitter.event().data(line));
+                    } catch (Exception e) {
+                        log.warn("流式搜索事件转发失败: {}", e.getMessage());
+                    }
+                });
+                // meta 是完整响应体；final 携带 LLM 总结全文——合并成横切与降级判断用的最终结果
+                var meta = collected.get("meta");
+                if (meta instanceof Map<?, ?> m && m.get("payload") instanceof Map<?, ?> body) {
+                    @SuppressWarnings("unchecked")
+                    var merged = new LinkedHashMap<String, Object>((Map<String, Object>) body);
+                    var fin = collected.get("final");
+                    if (fin != null && fin.get("summary") != null) {
+                        merged.put("summary", fin.get("summary"));
+                    }
+                    if (streamQuotaExhausted) {
+                        merged.put("quotaExhausted", true);
+                        merged.put("summary", AgentPayloads.text(merged.get("summary")) + QUOTA_NOTICE);
+                    }
+                    finalResult = merged;
+                } else {
+                    // Python 侧连 meta 都没发（如 LLM 未配置直接报错）——与同步版对齐走降级链路，
+                    // 把降级结果包装成 meta/final 补发给前端，保证前端两种路径拿到同构事件
+                    log.info("流式搜索未收到 meta，走降级链路 userId={}", userId);
+                    finalResult = fallbackService.fallback(userId, request, "stream_incomplete");
+                    emitter.send(org.springframework.web.servlet.mvc.method.annotation.SseEmitter.event()
+                            .data(objectMapper.writeValueAsString(Map.of("type", "meta", "payload", finalResult))));
+                    emitter.send(org.springframework.web.servlet.mvc.method.annotation.SseEmitter.event()
+                            .data(objectMapper.writeValueAsString(Map.of("type", "final", "summary",
+                                    finalResult.get("summary") == null ? "" : finalResult.get("summary")))));
+                }
+                emitter.complete();
+            } catch (Exception e) {
+                errorMessage = e.getMessage();
+                log.warn("流式搜索异常，走降级链路 userId={} error={}", userId, errorMessage);
+                try {
+                    finalResult = fallbackService.fallback(userId, request, errorMessage);
+                    emitter.send(org.springframework.web.servlet.mvc.method.annotation.SseEmitter.event()
+                            .data(objectMapper.writeValueAsString(Map.of("type", "meta", "payload", finalResult))));
+                    emitter.send(org.springframework.web.servlet.mvc.method.annotation.SseEmitter.event()
+                            .data(objectMapper.writeValueAsString(Map.of("type", "final", "summary", finalResult.get("summary") == null ? "" : finalResult.get("summary")))));
+                    emitter.complete();
+                } catch (Exception inner) {
+                    emitter.completeWithError(inner);
+                }
+            }
+            if (finalResult != null) {
+                recordCrossCutting(userId, request, finalResult, System.currentTimeMillis() - started, errorMessage);
+            }
+        }, "rental-search-stream-" + userId);
+        task.setDaemon(true);
+        task.start();
+        return emitter;
+    }
+
+    /** 配额耗尽的用户可见提示（对齐 PropertyChatService 的告知模式） */
+    private static final String QUOTA_NOTICE =
+            "\n（提示：你的平台 AI 额度已用完，本次结果为基础版本、不含 AI 分析。可在账号设置中配置个人 LLM Key 恢复完整能力。）";
+
+    /**
+     * 出站请求构造：request + LLM override（只随出站发送，不进审计/日志）。
+     * 个人 Key 不扣额度；平台 Key 扣额度，额度耗尽打上 quotaExhausted 标记——
+     * 调用方据此在结果中注入用户可见的提示（不再静默降级）。
+     */
+    private Map<String, Object> resolveOutbound(Long userId, Map<String, Object> payload,
+                                                Map<String, Object> request) {
+        var outbound = new LinkedHashMap<>(request);
+        var userSettings = userSettingsService.getSettings(userId);
+        var llm = AgentPayloads.resolveLlm(integrationSettings, userSettings, "searchModel",
+                AgentPayloads.text(payload.get("modelProfile"),
+                        AgentPayloads.text(userSettings.get("modelProfile"), "balanced")));
+        var personal = !AgentPayloads.personalLlm(userSettings).isEmpty();
+        if (!llm.isEmpty() && personal) {
+            outbound.put("llm", llm);
+        } else if (!llm.isEmpty()) {
+            if (llmQuotaService.tryConsume(userId)) {
+                outbound.put("llm", llm);
+            } else {
+                outbound.put("llmDisabled", true);
+                outbound.put("quotaExhausted", true);
+                log.info("llm quota exhausted, rental-search degraded userId={}", userId);
+            }
+        }
+        return outbound;
     }
 
     private Map<String, Object> buildRequest(Long userId, Map<String, Object> payload) {

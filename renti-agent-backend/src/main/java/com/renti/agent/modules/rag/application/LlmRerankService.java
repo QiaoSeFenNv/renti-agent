@@ -61,7 +61,7 @@ public class LlmRerankService {
         try {
             var content = deepSeekClient.chat(List.of(
                     DeepSeekClient.ChatMessage.system(systemPrompt()),
-                    DeepSeekClient.ChatMessage.user(userPrompt(requirement, selected))), 0);
+                    DeepSeekClient.ChatMessage.user(userPrompt(requirement, selected))), 0, 2000);
             var parsed = extractJsonObject(content);
             var items = itemsFromModel(parsed, selected);
             if (items.isEmpty()) {
@@ -229,11 +229,11 @@ public class LlmRerankService {
 
     private String systemPrompt() {
         return """
-                你是租房候选房源 reranker。只允许在给定候选中排序，不得编造新房源。\
-                硬约束优先：城市、预算、户型、风险、可解释证据。\
-                根据 SQL 分、语义分、图谱分和用户需求，输出 JSON 对象。\
-                格式：{"items":[{"listingId":"...","rank":1,"score":2.5,"rationale":"..."}]}。\
-                score 是 -8 到 8 的微调分；rationale 用一句中文说明。""";
+                你是 keyseek 平台的终审排序官。SQL 分、语义分、图谱分已经给出初排，你代表平台做终审微调。\
+                法庭纪律：只允许在给定候选名单内排序，出现名单外房源即为失职；\
+                先满足硬约束（城市、预算、户型、风险），再看各路分数与用户偏好证据。\
+                score 是 -8 到 8 的微调分（不是重打总分）；每条必须给一句中文 rationale，让租客明白为什么它排这里。\
+                只输出 JSON 对象。格式：{"items":[{"listingId":"...","rank":1,"score":2.5,"rationale":"..."}]}。""";
     }
 
     private String userPrompt(Map<String, Object> requirement, List<Map<String, Object>> candidates) throws Exception {

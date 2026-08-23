@@ -149,6 +149,7 @@ function AdminProvidersPage() {
   // LLM 模式：常见厂家（点商家胶囊追加降级链）/ 自定义（PoolEditor 全字段手填）
   const [llmMode, setLlmMode] = useState('vendor')
   const [embDraft, setEmbDraft] = useState(null)
+  const [modelTagDraft, setModelTagDraft] = useState(null)
   const [rerankDraft, setRerankDraft] = useState(null)
   const [searchDraft, setSearchDraft] = useState(null)
   const [mapDraft, setMapDraft] = useState(null)
@@ -158,6 +159,7 @@ function AdminProvidersPage() {
 
   const llmProviders = llmDraft ?? (Array.isArray(read(integrations?.llm, 'providers')) ? integrations.llm.providers : [])
   const embeddingProviders = embDraft ?? (Array.isArray(read(rag, 'embeddingProviders')) ? rag.embeddingProviders : [])
+  const embeddingModelTag = modelTagDraft ?? String(read(rag, 'embeddingModelTag') ?? '')
   const rerankProviders = rerankDraft ?? (Array.isArray(read(rag, 'rerankProviders')) ? rag.rerankProviders : [])
   const searchEngines = searchDraft ?? (Array.isArray(read(integrations?.search, 'engines')) ? integrations.search.engines : [])
   const visionProviders = visionDraft ?? (Array.isArray(read(integrations?.vision, 'providers')) ? integrations.vision.providers : [])
@@ -222,8 +224,8 @@ function AdminProvidersPage() {
   const saveEmbedding = async () => {
     setSaving(true); setSaveError(null)
     try {
-      await adminService.updateRagConfig({ embeddingProviders })
-      showFlash('嵌入渠道已保存'); setEmbDraft(null); reloadRag()
+      await adminService.updateRagConfig({ embeddingProviders, embeddingModelTag: embeddingModelTag })
+      showFlash('嵌入渠道已保存'); setEmbDraft(null); setModelTagDraft(null); reloadRag()
     } catch (e) { setSaveError(e) } finally { setSaving(false) }
   }
   const saveRerank = async () => {
@@ -415,7 +417,29 @@ function AdminProvidersPage() {
               )}
             </div>
           )}
-          {tab === 'embedding' && <PoolEditor rows={embeddingProviders} onChange={setEmbDraft} fields={EMBEDDING_FIELDS} empty={{ kind: 'openai', url: '', apiKey: '', model: '' }} />}
+          {tab === 'embedding' && (
+            <div className="space-y-3">
+              <PoolEditor rows={embeddingProviders} onChange={setEmbDraft} fields={EMBEDDING_FIELDS} empty={{ kind: 'openai', url: '', apiKey: '', model: '' }} />
+              <div className="rounded-xl bg-ink-50 p-4">
+                <TextField
+                  label="库内向量模型标识（embeddingModelTag）"
+                  value={embeddingModelTag}
+                  onChange={(e) => setModelTagDraft(e.target.value)}
+                  placeholder="向量库现有数据是用哪个模型生成的，照抄上方渠道的「模型」名"
+                />
+                <p className="mt-2 text-xs leading-5 text-ink-500">
+                  检索时「模型」与此标识不一致的渠道会被直接跳过，避免查询向量与库存向量跨模型错位导致搜索结果静默劣化。
+                  <span className="font-medium">换嵌入模型必须先全量重建向量库，再把此处改成新模型名。</span>
+                  留空表示不检查（不推荐）。
+                </p>
+                {(embeddingProviders || []).some((prov) => (prov.model || '').trim() && (prov.model || '').trim().toLowerCase() !== embeddingModelTag.trim().toLowerCase()) && (
+                  <p className="mt-2 rounded-lg bg-rose-500/10 px-3 py-2 text-xs leading-5 text-rose-700">
+                    ⚠ 有渠道的「模型」与上方标识不一致——这些渠道在检索时将被跳过。若刚换了新模型，请确认向量库已按新模型全量重建后再填写。
+                  </p>
+                )}
+              </div>
+            </div>
+          )}
           {tab === 'rerank' && <PoolEditor rows={rerankProviders} onChange={setRerankDraft} fields={RERANK_FIELDS} empty={{ url: '', apiKey: '', model: '' }} />}
           {tab === 'search' && <PoolEditor rows={searchEngines} onChange={setSearchDraft} fields={SEARCH_FIELDS} empty={{ name: '', provider: 'langsearch', apiKey: '', endpoint: '', enabled: true, monthlyQuota: 0 }} />}
           {tab === 'vision' && <PoolEditor rows={visionProviders} onChange={setVisionDraft} fields={VISION_FIELDS} empty={{ name: '', provider: 'openai', baseUrl: 'https://apihub.agnes-ai.com/v1', model: 'agnes-image-20-flash', apiKey: '', enabled: true, timeoutSeconds: 30 }} />}

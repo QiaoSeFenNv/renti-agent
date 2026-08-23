@@ -26,9 +26,12 @@ import org.springframework.web.bind.annotation.RestController;
 @RequiredArgsConstructor
 public class LlmPoolTestController {
 
-    /** 最小探活提示：只要模型回一个字就算通 */
+    /**
+     * 最小探活提示：明确约束只回一词。早期用裸 "ping"，免费网关背后的模型会自由发挥出数百字
+     * 科普（生成即时间），探活从 2s 膨胀到 14s——指令约束 + max_tokens 双保险把时长封顶。
+     */
     private static final List<DeepSeekClient.ChatMessage> PING = List.of(
-            DeepSeekClient.ChatMessage.user("ping"));
+            DeepSeekClient.ChatMessage.user("请只回复两个字母：OK。不要任何解释、标点或其他内容。"));
 
     private final IntegrationSettingsService integrationSettings;
     private final LlmGateway llmGateway;
@@ -45,7 +48,7 @@ public class LlmPoolTestController {
             var startedAt = System.nanoTime();
             try {
                 var reply = llmGateway.chat(new LlmGateway.LlmEndpoint(member.provider(), member.baseUrl(),
-                        member.apiKey(), member.chatModel(), member.timeoutSeconds()), PING, 0.0);
+                        member.apiKey(), member.chatModel(), member.timeoutSeconds(), 16), PING, 0.0);
                 row.put("ok", true);
                 row.put("reply", snippet(reply));
             } catch (RuntimeException exception) {
@@ -59,6 +62,8 @@ public class LlmPoolTestController {
         var body = new LinkedHashMap<String, Object>();
         body.put("ok", true);
         body.put("results", rows);
+        // 近期真实业务调用的滚动统计（区别于上面的即时探活），供池排序决策参考
+        body.put("latencyStats", DeepSeekClient.latencyStats());
         body.put("summary", chain.isEmpty()
                 ? "配置池为空（当前回落单端点配置）。"
                 : "已测试 " + rows.size() + " 个端点，"

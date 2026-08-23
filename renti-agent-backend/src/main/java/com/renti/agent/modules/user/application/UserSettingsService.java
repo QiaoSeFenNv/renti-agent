@@ -85,10 +85,12 @@ public class UserSettingsService {
             return err;
         }
         var baseUrl = resolveBaseUrl(settings, mode);
-        var endpoint = new LlmGateway.LlmEndpoint(provider, baseUrl, apiKey, model, 30.0);
+        var endpoint = new LlmGateway.LlmEndpoint(provider, baseUrl, apiKey, model, 30.0, 16);
         var startedAt = System.currentTimeMillis();
         try {
-            var reply = llmGateway.chat(endpoint, List.of(DeepSeekClient.ChatMessage.user("ping")), 0.0);
+            // 探活指令明确约束输出：裸 "ping" 会被部分模型自由发挥成数百字科普，测试从秒级膨胀到十几秒
+            var reply = llmGateway.chat(endpoint,
+                    List.of(DeepSeekClient.ChatMessage.user("请只回复两个字母：OK。不要任何解释、标点或其他内容。")), 0.0);
             var body = new LinkedHashMap<String, Object>();
             body.put("ok", reply != null && !reply.isBlank());
             body.put("reply", snippet(reply));

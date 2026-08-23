@@ -146,7 +146,7 @@ public class IntegrationSettingsService {
             int candidatePoolMultiplier, boolean mqeEnabled, int mqeQueryCount, boolean hydeEnabled,
             boolean llmRerankEnabled, int llmRerankTopN, String queryExpansionProvider,
             List<?> embeddingProviders, List<?> rerankProviders,
-            String proxyUrl, double timeoutSeconds) {
+            String proxyUrl, double timeoutSeconds, String embeddingModelTag) {
     }
 
     /** Neo4j 配置：默认实例 + 按城市的独立实例（instances，键为城市名） */
@@ -411,7 +411,8 @@ public class IntegrationSettingsService {
                 list(section, "embeddingProviders"),
                 list(section, "rerankProviders"),
                 str(section, "proxyUrl", ""),
-                num(section, "timeoutSeconds", 15.0));
+                num(section, "timeoutSeconds", 15.0),
+                str(section, "embeddingModelTag", ""));
     }
 
     public Neo4jSettings neo4j() {

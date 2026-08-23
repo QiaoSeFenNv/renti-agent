@@ -80,6 +80,14 @@ public class AgentServiceClient {
         return post("/agent/rental-search", payload);
     }
 
+    /**
+     * 流式租房搜索（SSE）：Python 在检索完成后先推 {"type":"meta","payload":{...完整响应体}}，
+     * 再逐字推 {"type":"content","delta"} 总结，{"type":"final"/"done"} 收尾。
+     */
+    public void rentalSearchStream(Map<String, Object> payload, Consumer<String> onLine) {
+        streamLines("/agent/rental-search-stream", payload, onLine);
+    }
+
     public Map<String, Object> propertyInsight(Map<String, Object> payload) {
         return post("/agent/property-insight", payload);
     }
@@ -116,7 +124,8 @@ public class AgentServiceClient {
             var body = objectMapper.writeValueAsBytes(withRuntimeConfig(payload));
             var request = HttpRequest.newBuilder()
                     .uri(URI.create(agentBaseUrl().replaceAll("/+$", "") + path))
-                    .timeout(Duration.ofSeconds(120))
+                    // 外层超时必须大于 Python 侧 llm_timeout(120s)，否则内层还没报错外层先掐线，错误信息失真
+                    .timeout(Duration.ofSeconds(135))
                     .header("Content-Type", MediaType.APPLICATION_JSON_VALUE)
                     .POST(HttpRequest.BodyPublishers.ofByteArray(body))
                     .build();

@@ -20,24 +20,28 @@ class ToolError(Exception):
     """Spring 工具端点调用失败。"""
 
 
-# 线程级共享 httpx 客户端：避免每工具调用新建 TCP 连接（3 次握手），
-# 同时保证线程安全（每个线程独立连接池）。
-_thread_local = threading.local()
+# 模块级共享 httpx 客户端（httpx.Client 线程安全）：keep-alive 连接全进程复用。
+# 曾用 thread_local——检索节点每次开新线程池→新线程→新建 TCP 连接，而在 Windows 上
+# 每条新建回环连接都可能触发安全软件拦截检查（实测单次 0.4~5.5s 且方差极大），
+# 导致 SQL/向量工具在图内稳定比直调慢一个数量级。改全局单例后连接只建一次。
+_client: httpx.Client | None = None
 
 
 def _get_client() -> httpx.Client:
-    if not hasattr(_thread_local, "client"):
-        _thread_local.client = httpx.Client(
+    global _client
+    if _client is None:
+        _client = httpx.Client(
             proxy=None,
             timeout=settings.tool_timeout_seconds,
             limits=httpx.Limits(max_keepalive_connections=10, max_connections=10),
         )
-    return _thread_local.client
+    return _client
 
 
 def _post(path: str, payload: dict[str, Any]) -> dict[str, Any]:
     url = settings.spring_base_url.rstrip("/") + path
     headers = {"X-Internal-Token": settings.internal_token}
+    _t0 = time.perf_counter()
     try:
         # 工具端点是本机 Spring 服务：显式不走代理，避免父进程 HTTP_PROXY 劫持本地请求
         client = _get_client()
@@ -45,9 +49,13 @@ def _post(path: str, payload: dict[str, Any]) -> dict[str, Any]:
         response.raise_for_status()
         data = response.json()
     except Exception as exc:
+        import sys as _sys
+        print(f"[tools] {path} FAILED {(time.perf_counter()-_t0)*1000:.0f}ms: {str(exc)[:120]}", file=_sys.stderr, flush=True)
         raise ToolError(f"{exc.__class__.__name__}: {str(exc)[:160]}") from exc
     if not isinstance(data, dict):
         raise ToolError("工具端点返回了非对象 JSON。")
+    import sys as _sys
+    print(f"[tools] {path} {(time.perf_counter()-_t0)*1000:.0f}ms", file=_sys.stderr, flush=True)
     return data
 
 

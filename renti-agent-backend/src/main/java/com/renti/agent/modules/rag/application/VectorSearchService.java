@@ -77,15 +77,33 @@ public class VectorSearchService {
             log.debug("Qdrant payload index ensure skipped: {}", exception.getMessage());
         }
 
+        long t0 = System.currentTimeMillis();
         var queryPlan = expandedSearchQueries(cleanText, rag);
+        long expandMs = System.currentTimeMillis() - t0;
         try {
             var merged = new LinkedHashMap<String, Map<String, Object>>();
-            for (var query : queryPlan) {
-                var vector = jinaEmbeddingClient.embedQuery(query.get("text"));
+            // 全部查询变体（原始 + MQE/HyDE）合并为一次批量嵌入：N 个变体从 N 次往返降为 1 次
+            long embedStart = System.currentTimeMillis();
+            var vectors = jinaEmbeddingClient.embedQueries(
+                    queryPlan.stream().map(q -> q.getOrDefault("text", "")).toList());
+            long embedMs = System.currentTimeMillis() - embedStart;
+            log.info("[vector-search] text='{}' expand={}ms variants={} embed={}ms", cleanText, expandMs,
+                    queryPlan.size(), embedMs);
+            for (int i = 0; i < queryPlan.size(); i++) {
+                var query = queryPlan.get(i);
+                var vector = vectors.get(i);
+                if (vector == null || vector.isEmpty()) {
+                    continue;
+                }
                 var filters = new LinkedHashMap<String, Object>();
                 filters.put("city", city == null ? "" : city);
                 filters.put("status", "active");
+                long searchStart = System.currentTimeMillis();
                 var rows = qdrantClient.search(vector, candidateLimit, filters);
+                log.info("[vector-search] qdrant variant#{} '{}' {}ms rows={}", i + 1,
+                        String.valueOf(query.getOrDefault("text", "")).substring(0,
+                                Math.min(40, String.valueOf(query.getOrDefault("text", "")).length())),
+                        System.currentTimeMillis() - searchStart, rows.size());
                 for (var row : rows) {
                     var match = matchFromRow(row);
                     var listingId = String.valueOf(match.get("listingId"));
@@ -175,11 +193,12 @@ public class VectorSearchService {
             request.put("hydeEnabled", hydeEnabled);
             var content = deepSeekClient.chat(List.of(
                     DeepSeekClient.ChatMessage.system("""
-                            你是租房检索 query expansion 生成器。只输出 JSON。\
-                            根据用户查询生成语义等价但表达多样的 MQE 查询，以及可选 HyDE 假设房源描述。\
-                            不要编造具体不存在的小区名；保留城市、预算、户型、地铁、通勤等硬条件。\
-                            格式：{"mqe":["..."],"hyde":"..."}。"""),
-                    DeepSeekClient.ChatMessage.user(objectMapper.writeValueAsString(request))), 0.2);
+                            你是 keyseek 平台的检索扩写引擎。租客的一句话会被你变成多种检索视角，\
+                            帮助向量库召回更全面。扩写规则：mqe 数组生成语义等价但措辞多样的查询变体，\
+                            保留城市、预算、户型、地铁、通勤等全部硬条件，最多 3 条；\
+                            hyde 字段模拟一条理想房源描述（可选）。不编造具体不存在的小区名；不添加用户没提的条件。\
+                            只输出 JSON：{"mqe":["..."],"hyde":"..."}。"""),
+                    DeepSeekClient.ChatMessage.user(objectMapper.writeValueAsString(request))), 0.2, 1500);
             parsed = extractJsonObject(content);
         } catch (Exception exception) {
             log.debug("LLM query expansion failed, fallback to local templates: {}", exception.getMessage());

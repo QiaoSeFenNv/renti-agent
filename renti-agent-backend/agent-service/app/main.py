@@ -17,7 +17,7 @@ import anyio
 from app.graphs.import_enrich import enrich as enrich_import
 from app.graphs.property_chat import run_property_chat, run_property_chat_stream
 from app.graphs.property_insight import run_property_insight, run_property_insight_stream
-from app.graphs.rental_search import run_rental_search
+from app.graphs.rental_search import run_rental_search, run_rental_search_stream
 from app.redis_shard import set_redis_config
 from app.relay import router as relay_router
 from app.search import set_search_config
@@ -55,6 +55,39 @@ async def rental_search(request: Request) -> dict[str, Any]:
     except Exception as exc:
         logger.exception("rental-search failed")
         return _agent_error(exc)
+
+
+@app.get("/debug/httpx-probe")
+def debug_httpx_probe():
+    """【本地诊断用】在 worker 进程内连打内部工具端点，测 httpx 层真实延迟分布。"""
+    import time
+    from app.tools import _get_client
+    from app.config import settings as _settings
+
+    client = _get_client()
+    cases = {
+        "sql_full": {"city": "Shanghai", "centerLongitude": 121.78, "centerLatitude": 31.09,
+                      "radiusMeters": 2000, "budgetMax": 6500, "limit": 40},
+        "sql_min": {"city": "Shanghai", "limit": 40},
+    }
+    result: dict[str, Any] = {}
+    for name, payload in cases.items():
+        times_ms = []
+        for _ in range(3):
+            t0 = time.perf_counter()
+            try:
+                r = client.post("http://127.0.0.1:8080/internal/agent-tools/search-listings-sql",
+                                json=payload, headers={"X-Internal-Token": "renti-internal-dev-token"},
+                                timeout=_settings.tool_timeout_seconds)
+                n = len(r.json().get("listings") or [])
+            except Exception as exc:
+                n = f"ERR {str(exc)[:60]}"
+            times_ms.append(f"{(time.perf_counter() - t0) * 1000:.0f}ms/{n}")
+        result[name] = times_ms
+    result["spring_base_url"] = _settings.spring_base_url
+    import os as _os
+    result["env_proxies"] = {k: v for k, v in _os.environ.items() if "PROXY" in k.upper()}
+    return result
 
 
 @app.get("/debug/geocode")
@@ -102,6 +135,23 @@ def debug_geocode():
         result["geocode_via_tools"] = f"{time.perf_counter() - t2:.1f}s: TIMEOUT {type(exc).__name__}: {str(exc)[:120]}"
 
     return result
+
+
+@app.post("/agent/rental-search-stream")
+async def rental_search_stream(request: Request):
+    """流式租房搜索：检索完成后先推 meta（推荐列表即刻可渲染），LLM 总结逐字推送。"""
+    payload = await _json_body(request)
+
+    async def event_generator():
+        try:
+            async for line in run_rental_search_stream(payload):
+                yield f"data: {line}\n"
+        except Exception as exc:
+            logger.exception("rental-search-stream failed")
+            import json
+            yield f"data: {json.dumps({'type': 'error', 'summary': f'{exc.__class__.__name__}: {str(exc)[:200]}'}, ensure_ascii=False)}\n\n"
+
+    return StreamingResponse(event_generator(), media_type="text/event-stream")
 
 
 @app.post("/agent/property-insight")

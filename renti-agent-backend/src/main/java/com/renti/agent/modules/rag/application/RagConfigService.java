@@ -58,6 +58,8 @@ public class RagConfigService {
         if (source.containsKey("llmRerankTopN")) rag.put("llmRerankTopN", boundedInt(source.get("llmRerankTopN"), 12, 3, 30));
         if (source.containsKey("embeddingProviders")) rag.put("embeddingProviders", source.get("embeddingProviders"));
         if (source.containsKey("rerankProviders")) rag.put("rerankProviders", source.get("rerankProviders"));
+        // 库内向量模型标识：与渠道 model 不一致的渠道在检索嵌入时被跳过，防止跨模型空间错位静默劣化
+        if (source.containsKey("embeddingModelTag")) rag.put("embeddingModelTag", text(source.get("embeddingModelTag"), ""));
 
         // 敏感 key：显式 clearXxx=true 清空，提交非空值覆盖，否则保留现值
         for (var pair : new String[][]{
@@ -150,6 +152,7 @@ public class RagConfigService {
         body.put("llmRerankEnabled", Boolean.TRUE.equals(rag.get("llmRerankEnabled")));
         body.put("llmRerankTopN", boundedInt(rag.get("llmRerankTopN"), 12, 3, 30));
         body.put("embeddingProviders", rag.get("embeddingProviders") == null ? List.of() : rag.get("embeddingProviders"));
+        body.put("embeddingModelTag", text(rag.get("embeddingModelTag"), ""));
         body.put("rerankProviders", rag.get("rerankProviders") == null ? List.of() : rag.get("rerankProviders"));
         body.put("embeddingConfigured", embeddingConfigured(rag));
         body.put("embeddingAvailable", embeddingAvailable(rag));

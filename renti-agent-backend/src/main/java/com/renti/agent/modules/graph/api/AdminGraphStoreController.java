@@ -8,6 +8,7 @@ import com.renti.agent.modules.auth.application.AdminPrincipal;
 import com.renti.agent.modules.graph.GraphStore;
 import com.renti.agent.modules.graph.application.GraphConfigService;
 import com.renti.agent.modules.graph.application.GraphStoreAdminService;
+import com.renti.agent.modules.graph.application.Neo4jKeepAliveService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.web.bind.annotation.*;
@@ -24,10 +25,38 @@ public class AdminGraphStoreController {
 
     private final GraphStoreAdminService graphStoreAdminService;
     private final GraphConfigService graphConfigService;
+    private final Neo4jKeepAliveService neo4jKeepAliveService;
 
     private GraphStore store(String raw) {
         return "userImport".equalsIgnoreCase(raw) || "user_import".equalsIgnoreCase(raw)
                 ? GraphStore.USER_IMPORT : GraphStore.PLATFORM;
+    }
+
+    /** 手动触发一轮 Neo4j 保活（body.rounds 为写读删轮数，1-5，默认 1；每日 08:37 也会自动跑）。 */
+    @PostMapping("/platform/keep-alive")
+    public Map<String, Object> runKeepAlive(@CurrentAdmin AdminPrincipal admin,
+                                            @RequestBody(required = false) Map<String, Object> payload) {
+        int rounds = 1;
+        if (payload != null && payload.get("rounds") != null) {
+            try {
+                rounds = Integer.parseInt(String.valueOf(payload.get("rounds")).trim());
+            } catch (NumberFormatException ignored) {
+                rounds = 1;
+            }
+        }
+        var run = neo4jKeepAliveService.runAll(rounds);
+        log.info("Admin {} ran Neo4j keep-alive rounds={}", admin.username(), rounds);
+        var body = neo4jKeepAliveService.lastRunPayload();
+        body.put("summary", run.allOk()
+                ? "保活完成：" + run.results().size() + " 个实例全部正常。"
+                : "保活完成，但存在异常实例，详见各实例状态。");
+        return body;
+    }
+
+    /** 最近一轮 Neo4j 保活结果（六城状态/节点/关系水位）。 */
+    @GetMapping("/platform/keep-alive")
+    public Map<String, Object> keepAliveStatus(@CurrentAdmin AdminPrincipal admin) {
+        return neo4jKeepAliveService.lastRunPayload();
     }
 
     @GetMapping("/{store}/status")

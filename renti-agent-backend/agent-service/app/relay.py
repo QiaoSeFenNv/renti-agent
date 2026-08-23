@@ -24,6 +24,16 @@ router = APIRouter(prefix="/internal", tags=["internal-relay"])
 
 DEFAULT_TIMEOUT_SECONDS = float(os.environ.get("RELAY_TIMEOUT_SECONDS") or "60")
 
+# 模块级 Session：复用 TLS 连接，省掉每次请求的握手（impersonate 在 Session 上声明一次即可）
+_session = None
+
+
+def _get_session():
+    global _session
+    if _session is None:
+        _session = cffi_requests.Session(impersonate="chrome")
+    return _session
+
 
 class RelayRequest(BaseModel):
     url: str = Field(min_length=1)
@@ -90,15 +100,16 @@ def relay_neo4j(req: Neo4jRelayRequest) -> dict:
     }
     effective_timeout = req.timeout if req.timeout and req.timeout > 0 else DEFAULT_TIMEOUT_SECONDS
     try:
-        resp = cffi_requests.post(
+        resp = _get_session().post(
             req.url,
             headers=headers,
             json=payload,
-            impersonate="chrome",
             timeout=effective_timeout,
         )
     except Exception as exc:
         logger.warning("relay neo4j connection failed to %s: %s", req.url, exc)
+        global _session
+        _session = None
         raise HTTPException(status_code=502, detail=f"relay connection failed: {exc.__class__.__name__}: {str(exc)[:300]}")
 
     if resp.status_code >= 400:
@@ -120,15 +131,17 @@ def _post_json(url: str, api_key: str, body, timeout: float | None) -> dict:
     }
     effective_timeout = timeout if timeout and timeout > 0 else DEFAULT_TIMEOUT_SECONDS
     try:
-        resp = cffi_requests.post(
+        resp = _get_session().post(
             url,
             headers=headers,
             json=body,
-            impersonate="chrome",
             timeout=effective_timeout,
         )
     except Exception as exc:  # 网络/握手/TLS 失败
         logger.warning("relay connection failed to %s: %s", url, exc)
+        # 连接级失败可能意味着 Session 状态损坏，弃用重建
+        global _session
+        _session = None
         raise HTTPException(status_code=502, detail=f"relay connection failed: {exc.__class__.__name__}: {str(exc)[:300]}")
 
     if resp.status_code != 200:

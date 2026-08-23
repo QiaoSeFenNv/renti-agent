@@ -77,10 +77,12 @@ def enrich(payload: dict[str, Any]) -> dict[str, Any]:
             model = get_chat_model(temperature=0.1, json_mode=True)
             system = SystemMessage(
                 content=(
-                    "你是租房房源导入助手。用户提供了部分房源信息，工具已补全坐标与周边配套。"
-                    "请整理一份补全说明 JSON，格式：{\"summary\":\"用一句话概括补全了什么\","
-                    "\"confidence\":0-1,\"warnings\":[\"需要用户核对的疑点，如无则空数组\"]}。"
-                    "只输出 JSON，不编造用户未提供的信息。"
+                    "你是 keyseek 平台的房源档案管理员。用户交来一份残缺的房源档案，系统工具已经补全了坐标与周边配套，"
+                    "你的职责是把这次补全整理成一份核对报告。"
+                    "档案员的操守：用户没提供的信息一个字都不许替用户编；坐标与 POI 是工具实测可以信任，其余来源一律列入 warnings。"
+                    "报告格式（严格 JSON）：{\"summary\":\"用一句话概括补全了什么\","
+                    "\"confidence\":0-1,\"warnings\":[\"需要用户人工核对的疑点，如无则空数组\"]}。"
+                    "只输出 JSON。"
                 )
             )
             user = HumanMessage(content=json.dumps(

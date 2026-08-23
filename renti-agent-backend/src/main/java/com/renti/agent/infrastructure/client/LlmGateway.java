@@ -34,7 +34,13 @@ public class LlmGateway {
     private static final String AZURE_API_VERSION = "2024-10-21";
 
     /** 一个可调用的 LLM 端点 */
-    public record LlmEndpoint(String provider, String baseUrl, String apiKey, String model, double timeoutSeconds) {
+    public record LlmEndpoint(String provider, String baseUrl, String apiKey, String model, double timeoutSeconds,
+                              int maxTokens) {
+
+        /** 兼容旧调用：不指定 maxTokens（0 = 用各协议默认） */
+        public LlmEndpoint(String provider, String baseUrl, String apiKey, String model, double timeoutSeconds) {
+            this(provider, baseUrl, apiKey, model, timeoutSeconds, 0);
+        }
 
         /** 归一化后的协议标识，未知一律按 openai 兼容处理（向后兼容） */
         public String protocol() {
@@ -84,15 +90,19 @@ public class LlmGateway {
     @SuppressWarnings("unchecked")
     private String chatOpenAi(LlmEndpoint endpoint, List<DeepSeekClient.ChatMessage> messages, double temperature) {
         var client = httpClientFactory.create(endpoint.baseUrl(), "", endpoint.timeoutSeconds());
+        var body = new LinkedHashMap<String, Object>();
+        body.put("model", endpoint.model());
+        body.put("messages", messages);
+        body.put("temperature", temperature);
+        body.put("stream", false);
+        if (endpoint.maxTokens() > 0) {
+            body.put("max_tokens", endpoint.maxTokens());
+        }
         Map<String, Object> response = client.post()
                 .uri("/chat/completions")
                 .header("Authorization", "Bearer " + endpoint.apiKey())
                 .contentType(MediaType.APPLICATION_JSON)
-                .body(Map.of(
-                        "model", endpoint.model(),
-                        "messages", messages,
-                        "temperature", temperature,
-                        "stream", false))
+                .body(body)
                 .retrieve()
                 .body(Map.class);
         var choices = (List<Map<String, Object>>) (response == null ? List.of() : response.getOrDefault("choices", List.of()));
@@ -120,7 +130,8 @@ public class LlmGateway {
                         "model", endpoint.model(),
                         "input", messages,
                         "temperature", temperature,
-                        "stream", false))
+                        "stream", false,
+                        "max_output_tokens", endpoint.maxTokens() > 0 ? endpoint.maxTokens() : 4096))
                 .retrieve()
                 .body(Map.class);
         if (response == null) {
@@ -152,7 +163,7 @@ public class LlmGateway {
         }
         var body = new LinkedHashMap<String, Object>();
         body.put("model", endpoint.model());
-        body.put("max_tokens", 4096);
+        body.put("max_tokens", endpoint.maxTokens() > 0 ? endpoint.maxTokens() : 4096);
         body.put("temperature", temperature);
         if (!systemParts.isEmpty()) {
             body.put("system", String.join("\n", systemParts));
@@ -199,7 +210,12 @@ public class LlmGateway {
         }
         var body = new LinkedHashMap<String, Object>();
         body.put("contents", contents);
-        body.put("generationConfig", Map.of("temperature", temperature));
+        var generationConfig = new LinkedHashMap<String, Object>();
+        generationConfig.put("temperature", temperature);
+        if (endpoint.maxTokens() > 0) {
+            generationConfig.put("maxOutputTokens", endpoint.maxTokens());
+        }
+        body.put("generationConfig", generationConfig);
         if (!systemParts.isEmpty()) {
             body.put("systemInstruction", Map.of("parts", List.of(Map.of("text", String.join("\n", systemParts)))));
         }
@@ -236,6 +252,13 @@ public class LlmGateway {
     @SuppressWarnings("unchecked")
     private String chatAzure(LlmEndpoint endpoint, List<DeepSeekClient.ChatMessage> messages, double temperature) {
         var client = httpClientFactory.create(endpoint.baseUrl(), "", endpoint.timeoutSeconds());
+        var body = new LinkedHashMap<String, Object>();
+        body.put("messages", messages);
+        body.put("temperature", temperature);
+        body.put("stream", false);
+        if (endpoint.maxTokens() > 0) {
+            body.put("max_tokens", endpoint.maxTokens());
+        }
         Map<String, Object> response = client.post()
                 .uri(uriBuilder -> uriBuilder
                         .path("/openai/deployments/" + endpoint.model() + "/chat/completions")
@@ -243,10 +266,7 @@ public class LlmGateway {
                         .build())
                 .header("api-key", endpoint.apiKey())
                 .contentType(MediaType.APPLICATION_JSON)
-                .body(Map.of(
-                        "messages", messages,
-                        "temperature", temperature,
-                        "stream", false))
+                .body(body)
                 .retrieve()
                 .body(Map.class);
         var choices = (List<Map<String, Object>>) (response == null ? List.of() : response.getOrDefault("choices", List.of()));
@@ -265,6 +285,11 @@ public class LlmGateway {
     @SuppressWarnings("unchecked")
     private String chatOllama(LlmEndpoint endpoint, List<DeepSeekClient.ChatMessage> messages, double temperature) {
         var client = httpClientFactory.create(endpoint.baseUrl(), "", endpoint.timeoutSeconds());
+        var options = new LinkedHashMap<String, Object>();
+        options.put("temperature", temperature);
+        if (endpoint.maxTokens() > 0) {
+            options.put("num_predict", endpoint.maxTokens());
+        }
         Map<String, Object> response = client.post()
                 .uri("/api/chat")
                 .contentType(MediaType.APPLICATION_JSON)
@@ -272,7 +297,7 @@ public class LlmGateway {
                         "model", endpoint.model(),
                         "messages", messages,
                         "stream", false,
-                        "options", Map.of("temperature", temperature)))
+                        "options", options))
                 .retrieve()
                 .body(Map.class);
         if (response == null) {

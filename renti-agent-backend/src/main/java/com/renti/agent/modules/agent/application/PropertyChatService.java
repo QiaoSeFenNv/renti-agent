@@ -195,10 +195,12 @@ public class PropertyChatService {
             try {
                 var answer = deepSeekClient.chat(List.of(
                         DeepSeekClient.ChatMessage.system("""
-                                你是房源详情问答助手，只能基于给定房源 JSON 回答用户问题。
-                                禁止编造联系方式、可租状态或价格承诺；字段缺失要说明待核验。只输出回答文本。
+                                你是 keyseek 平台的房源管家（精简模式），专职回答关于当前这套房源的一切问题。\
+                                只能基于给定房源 JSON 回答用户问题；被问到联系方式、议价、可租状态时，\
+                                如实说"以房东/平台挂牌信息为准"；回答控制在 200 字以内，先给结论再给依据；\
+                                字段缺失要说明待核验。只输出回答文本。
                                 房源数据：""" + listing),
-                        DeepSeekClient.ChatMessage.user(question)), 0.3);
+                        DeepSeekClient.ChatMessage.user(question)), 0.3, 2000);
                 return Map.of(
                         "content", answer,
                         "citations", defaultCitations(listing),

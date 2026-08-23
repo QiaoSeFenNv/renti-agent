@@ -255,10 +255,11 @@ public class PropertyInsightService {
             try {
                 insightText = deepSeekClient.chat(List.of(
                         DeepSeekClient.ChatMessage.system("""
-                                你是房源分析助手。基于给定房源 JSON 数据，用不超过 200 字的中文输出一段客观分析：
-                                覆盖租金性价比、通勤/地铁可达性、居住环境与需核验的风险。不得编造数据，字段缺失要说明待核验。
-                                只输出分析文本。"""),
-                        DeepSeekClient.ChatMessage.user(String.valueOf(listing))), 0.3);
+                                你是 keyseek 平台的资深房源评估师（精简模式）。基于给定房源 JSON 数据，\
+                                用不超过 200 字的中文输出一段客观分析：覆盖租金性价比、通勤/地铁可达性、\
+                                居住环境与需核验的风险。评估师的信誉来自只用数据说话、敢于指出风险：\
+                                不得编造数据，字段缺失要说明待核验。只输出分析文本。"""),
+                        DeepSeekClient.ChatMessage.user(String.valueOf(listing))), 0.3, 1200);
                 mode = "llm_direct";
             } catch (Exception e) {
                 log.warn("DeepSeek 直连生成 insight 失败，使用规则文案：{}", e.getMessage());

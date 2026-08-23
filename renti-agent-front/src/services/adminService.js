@@ -130,6 +130,10 @@ export const adminService = {
   getGraphSyncStatus: (store) => apiClient.get(`/api/admin/graph-stores/${store}/sync-status`),
   clearGraph: (store, city) => apiClient.post(`/api/admin/graph-stores/${store}/clear`, {}, { params: { city } }),
 
+  // Neo4j 保活（Aura Free 闲置 72h 暂停；每日 23:03 自动跑，此处手动触发/查状态）
+  getNeo4jKeepAlive: () => apiClient.get('/api/admin/graph-stores/platform/keep-alive'),
+  runNeo4jKeepAlive: (rounds) => apiClient.post('/api/admin/graph-stores/platform/keep-alive', { rounds }),
+
   // 保留旧接口向后兼容
   getNeo4jConfig: () => apiClient.get('/api/admin/graph/neo4j/config'),
   updateNeo4jConfig: (payload) => apiClient.put('/api/admin/graph/neo4j/config', payload),

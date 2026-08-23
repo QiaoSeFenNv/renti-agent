@@ -65,6 +65,49 @@ public class JinaEmbeddingClient {
         return embedSingle(text, "retrieval.passage");
     }
 
+    /**
+     * 批量查询向量（task=retrieval.query）：MQE/HyDE 会把一句话扩成多个查询变体，
+     * 逐条 embedQuery 是 N 次网络往返；本方法先查 Redis 缓存，未命中的合并为一次批量请求。
+     * 返回顺序与入参一致（含空文本占位空向量）。
+     */
+    public List<List<Double>> embedQueries(List<String> texts) {
+        var config = settings.redis();
+        var cacheable = config.enabled() && config.upstreamCache();
+        var model = firstEmbeddingModel(settings.rag().embeddingProviders());
+
+        var results = new ArrayList<List<Double>>(texts.size());
+        var missIndex = new ArrayList<Integer>();
+        var missTexts = new ArrayList<String>();
+        for (var raw : texts) {
+            var text = String.join(" ", (raw == null ? "" : raw).strip().split("\\s+"));
+            List<Double> hit = null;
+            if (!text.isEmpty() && cacheable) {
+                hit = redisCache.get(cacheKey(model, text), VECTOR_TYPE);
+            }
+            results.add(hit);
+            if (hit == null && !text.isEmpty()) {
+                missIndex.add(results.size() - 1);
+                missTexts.add(text);
+            }
+        }
+        if (!missTexts.isEmpty()) {
+            var vectors = embedMany(missTexts, "retrieval.query");
+            for (int i = 0; i < vectors.size() && i < missIndex.size(); i++) {
+                var vector = vectors.get(i);
+                results.set(missIndex.get(i), vector);
+                if (cacheable && vector != null && !vector.isEmpty()) {
+                    redisCache.put(cacheKey(model, missTexts.get(i)), vector, config.embeddingTtlSeconds());
+                }
+            }
+        }
+        return results;
+    }
+
+    private String cacheKey(String model, String text) {
+        return "emb:" + model + ":"
+                + com.renti.agent.infrastructure.redis.RedisCacheService.digest(text);
+    }
+
     /** 批量文档向量：一次请求嵌入多条（task=retrieval.passage），大幅提升全量索引吞吐 */
     public List<List<Double>> embedDocuments(List<String> texts) {
         return embedMany(texts, "retrieval.passage");
@@ -101,7 +144,10 @@ public class JinaEmbeddingClient {
         if (providers == null || providers.isEmpty()) {
             throw new IllegalStateException("嵌入失败：未配置 embeddingProviders。请在「接口提供商 → 嵌入」页添加至少一个渠道。");
         }
-        // 可扩展列表：按顺序依次尝试，任一成功即返回
+        // 可扩展列表：按顺序依次尝试，任一成功即返回。
+        // embeddingModelTag 声明「库内存量向量用什么模型灌的」：查询向量必须同模型才有可比性，
+        // 不一致的渠道直接跳过（而不是算出一个语义空间错误的向量）——切模型必须伴随全量重建并更新 tag。
+        var modelTag = rag.embeddingModelTag() == null ? "" : rag.embeddingModelTag().strip();
         Exception last = null;
         for (var raw : providers) {
             if (!(raw instanceof Map<?, ?>)) {
@@ -115,6 +161,12 @@ public class JinaEmbeddingClient {
             if (url.isEmpty() || apiKey.isEmpty() || model.isEmpty()) {
                 continue;
             }
+            if (!modelTag.isEmpty() && !model.equalsIgnoreCase(modelTag)) {
+                log.warn("embedding provider {} 与库内模型标识 {} 不一致，跳过（避免跨模型向量空间错位）",
+                        model, modelTag);
+                last = new IllegalStateException("渠道 " + model + " 与库内模型 " + modelTag + " 不一致，已跳过");
+                continue;
+            }
             try {
                 return remoteEmbedding(clean, task, url, apiKey, model, "jina".equals(kind));
             } catch (Exception exception) {
@@ -123,7 +175,9 @@ public class JinaEmbeddingClient {
             }
         }
         throw new IllegalStateException("嵌入失败：所有向量化渠道均不可用。"
-                + (last == null ? "" : "：" + last.getMessage()));
+                + (!modelTag.isEmpty() ? "注意：当前库内模型标识为 " + modelTag + "，仅同模型渠道可用。"
+                    + (last == null ? "" : "：" + last.getMessage())
+                  : last == null ? "" : "：" + last.getMessage()));
     }
 
     /** 池中第一个渠道的模型名（embedQuery 缓存 key 用；未配置时返回 unknown，缓存自然失配） */
