@@ -270,7 +270,7 @@ async def run_property_insight_stream(payload: dict[str, Any]):
     full_text = ""
 
     try:
-        model = get_chat_model(temperature=0.2)
+        model = get_chat_model(temperature=0.2, max_tokens=4000)
         messages = [
             SystemMessage(content=_insight_system_prompt()),
             HumanMessage(content=json.dumps({"focus": focus, "context": context}, ensure_ascii=False)),
@@ -295,21 +295,26 @@ async def run_property_insight_stream(payload: dict[str, Any]):
             raise ValueError("LLM 未返回有效 JSON 对象")
         insight = _normalize_insight(insight, listing)
     except Exception as exc:
-        trace.insert(0, {"tool": "property_insight_agent", "status": "error",
-                         "summary": f"LLM 输出解析失败：{exc.__class__.__name__}: {str(exc)[:120]}",
+        trace.insert(0, {"tool": "property_insight_agent", "status": "fallback",
+                         "summary": f"LLM 输出解析失败，回退规则评分：{exc.__class__.__name__}: {str(exc)[:120]}",
                          "durationMs": round((time.perf_counter() - _started) * 1000)})
-        yield json.dumps({"type": "error", "code": "llm_parse_failed",
-                          "summary": f"LLM 输出解析失败：{str(exc)[:200]}"}, ensure_ascii=False) + "\n"
-        return
+        # 不让前端看到 error：已流式吐出的内容仍有价值，用规则评分兜底补全结构化字段
+        mode = "rules_fallback"
+        insight = _normalize_insight({}, listing)
+        insight["status"] = "partial"
+        insight["summary"] = "AI 分析输出解析失败，已回退规则评分。"
+        insight["warnings"] = ["AI 分析输出解析失败，展示为规则评分结果，建议重试一次。"]
+        warnings = insight["warnings"]
 
     from app.llm import get_override_model
     model = get_override_model()
 
     detail_patch = _build_detail_patch(insight, context, mode, model)
     warnings = _string_list(insight.get("warnings"))[:8]
-    trace.insert(0, {"tool": "property_insight_agent", "status": "success",
-                     "summary": "LLM 已生成房源结构化分析。",
-                     "durationMs": round((time.perf_counter() - _started) * 1000)})
+    if mode != "rules_fallback":
+        trace.insert(0, {"tool": "property_insight_agent", "status": "success",
+                         "summary": "LLM 已生成房源结构化分析。",
+                         "durationMs": round((time.perf_counter() - _started) * 1000)})
     result = {
         "ok": True,
         "listingId": listing_id,
@@ -328,7 +333,7 @@ async def run_property_insight_stream(payload: dict[str, Any]):
             "name": AGENT_NAME,
             "version": AGENT_VERSION,
             "mode": mode,
-            "status": "success",
+            "status": "fallback" if mode == "rules_fallback" else "success",
             "provider": provider,
             "model": model,
             "usage": {},

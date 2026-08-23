@@ -206,6 +206,14 @@ def message_text(message: BaseMessage) -> str:
     return str(content or "")
 
 
+def _repair_json_text(text: str) -> str:
+    """容忍 LLM 输出的小语法瑕疵：尾随逗号（{"a":1,} 这类是模型最常见错误，
+    报错形态正是 "Expecting property name enclosed in double quotes"）。"""
+    # 去掉 } 或 ] 前的逗号（含中间空白与换行）
+    text = re.sub(r",\s*([}\]])", r"\1", text)
+    return text
+
+
 def extract_json_object(content: str) -> dict[str, Any]:
     text = (content or "").strip()
     fenced = re.search(r"```(?:json)?\s*(\{.*?\})\s*```", text, flags=re.DOTALL)
@@ -217,7 +225,12 @@ def extract_json_object(content: str) -> dict[str, Any]:
         if start < 0 or end <= start:
             raise ValueError("model did not return a JSON object")
         text = text[start : end + 1]
-    value = json.loads(text)
+    try:
+        value = json.loads(text)
+    except json.JSONDecodeError:
+        # 推理型模型偶尔输出尾随逗号等小瑕疵；先做轻量修复再试一次，
+        # 仍失败才抛错（保留原始报错语义给上层降级）
+        value = json.loads(_repair_json_text(text))
     if not isinstance(value, dict):
         raise ValueError("model JSON is not an object")
     return value
