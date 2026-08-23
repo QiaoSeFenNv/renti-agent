@@ -443,7 +443,7 @@ def _summarize_node(state: RentalSearchState) -> dict[str, Any]:
     summary = _template_summary(intent, recommendations, center)
     if llm_configured() and recommendations:
         try:
-            model = get_chat_model(temperature=0.4, max_tokens=1200)
+            model = get_chat_model(temperature=0.4, max_tokens=2500)
             response = model.invoke(_summary_messages(state))
             text = message_text(response).strip()
             if text:
@@ -717,7 +717,7 @@ async def run_rental_search_stream(payload: dict[str, Any]):
 
     full_text = ""
     try:
-        model = get_chat_model(temperature=0.4, max_tokens=400)
+        model = get_chat_model(temperature=0.4, max_tokens=2500)
         async for chunk in model.astream(_summary_messages(final)):
             text = message_text(chunk)
             if text:
